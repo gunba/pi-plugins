@@ -65,7 +65,7 @@ export function useNewConversation({ host, session, current, created }: {
   const dialog = shown && host && <Modal title="New conversation" close={close}>
     <form onSubmit={event => void create(event)}>
       <label>Name
-        <input aria-label="Name for new conversation" autoFocus maxLength={300} placeholder="Optional: otherwise from the first message"
+        <input aria-label="Name for new conversation" data-autofocus maxLength={300} placeholder="Optional: otherwise from the first message"
           disabled={creating} value={name} onChange={event => setName(event.target.value)} />
       </label>
       {host.computers && <label>Computer
