@@ -158,9 +158,10 @@ watch's ID. pi-codex-wire uses this to wake a conversation when a usage limit re
 - **Restarts.** Commands, and every bash call's command, run in one detached runner process for the agent folder
   (`runner.mjs`): a background command once, writing its log and exit status; a re-run command every `every` seconds,
   writing each changed result as a numbered change: its output, followed by `(exit code N)` when N is not 0, or alone
-  when the command printed nothing, so a quiet command such as `grep -q` or `test` changes, and is judged, by its status. It takes them as files in `~/.pi/agent/watch/runner-1/jobs`, is
-  started by the first, and ends after a minute without any, so until then it runs the version of `runner.mjs` that
-  started it. A command it doesn't take within 10 seconds runs under a runner of its own. On Linux the runner raises
+  when the command printed nothing, so a quiet command such as `grep -q` or `test` changes, and is judged, by its status. It takes them as files in `~/.pi/agent/watch/runner-<digest>/jobs`, where the digest is of `runner.mjs`, so each
+  version of the runner has its own process and an older one leaves once its commands end (one serving watches that
+  never stopped had run an outdated version for days). It is
+  started by the first command and ends after a minute without any. A command it doesn't take within 10 seconds runs under a runner of its own. On Linux the runner raises
   its OOM score to 800, which its commands inherit, so when memory runs out the kernel kills the watched commands
   before Pi. A background command keeps running when Desk restarts or updates a conversation, or when its Pi process
   stops. A re-run command stops with the process unless the conversation is going to sleep (below), and starts again

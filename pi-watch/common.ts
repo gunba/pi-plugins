@@ -1,7 +1,7 @@
 import type { ClassifierContext, ClassifierResult } from "@earendil-works/pi-ai";
 import { getShellConfig, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -29,10 +29,14 @@ export const CATCH_UP_BYTES = 16_384;
 export const KEEP_FILES_MS = 8 * 86_400_000;
 export const RUNNER = join(dirname(fileURLToPath(import.meta.url)), "runner.mjs");
 /**
- * The folder of the process that runs an agent folder's commands (runner.mjs): its lock and its jobs. The name changes
- * with the jobs' format, so a runner process never takes jobs it can't read.
+ * The folder of the process that runs an agent folder's commands (runner.mjs): its lock and its jobs. Its name holds a
+ * digest of runner.mjs (line endings aside, which a Windows checkout may change), so a runner process takes only jobs
+ * of its own version. One process serves every conversation of the agent folder and leaves only after a minute without
+ * commands, which never came on a computer with watches always running: a fixed runner reached no command while the
+ * old process ran on (four days on this computer by 30 Nov 2026). A process for an older version now leaves once the
+ * commands it has end.
  */
-export const RUNNER_FOLDER = "runner-1";
+export const RUNNER_FOLDER = `runner-${createHash("sha256").update(readFileSync(RUNNER, "utf8").replace(/\r\n/g, "\n")).digest("hex").slice(0, 12)}`;
 export const runnerFolder = (agentDir: string) => join(agentDir, "watch", RUNNER_FOLDER);
 /** How long a command waits for the runner process to take it before it runs under a runner of its own. */
 export const TAKE_MS = 10_000;
@@ -315,12 +319,17 @@ export async function launchRunner(spec: WatchSpec, folder: string, shell: Shell
 	spec.run = run;
 }
 
-/** Starts the runner process for `folder` unless one is running; of several started at once, one stays. */
-function startRunner(folder: string): void {
+/** Whether the runner process for `folder` is running and taking jobs. */
+function runnerAlive(folder: string): boolean {
 	try {
 		const runner = JSON.parse(readFileSync(join(folder, "service.json"), "utf8")) as { pid?: number; closing?: boolean };
-		if (runner.pid && !runner.closing && alive(runner.pid)) return;
-	} catch { /* none has run here, or the last one left */ }
+		return !!runner.pid && !runner.closing && alive(runner.pid);
+	} catch { return false; /* none has run here, or the last one left */ }
+}
+
+/** Starts the runner process for `folder` unless one is running; of several started at once, one stays. */
+function startRunner(folder: string): void {
+	if (runnerAlive(folder)) return;
 	// Its working folder is the home folder: on Windows, a process's working folder can't be removed while it runs.
 	const child = spawn(process.execPath, [RUNNER, "--service", folder], { cwd: homedir(), detached: true, stdio: "ignore", windowsHide: true });
 	child.once("error", () => {});
@@ -383,8 +392,15 @@ export function sweep(root: string, options: { inUse?: ReadonlySet<string>; desk
 		for (const name of readdirSync(root)) {
 			const path = join(root, name);
 			try {
-				// The runner process looks after its own folder.
-				if (name.startsWith("runner-")) continue;
+				// The runner process looks after its own folder. An older version's is removed once its process has left, it has
+				// no jobs waiting, and nothing in it changed for 8 days: a conversation still on that version would start it again.
+				if (name.startsWith("runner-")) {
+					let waiting = false;
+					try { waiting = readdirSync(join(path, "jobs")).some(file => file.endsWith(".json")); } catch { /* no jobs folder */ }
+					if (name !== RUNNER_FOLDER && !runnerAlive(path) && !waiting && readdirSync(path).every(entry => old(join(path, entry))))
+						rmSync(path, { recursive: true, force: true });
+					continue;
+				}
 				if (name === DESK_FOLDER) {
 					if (options.desk) for (const file of readdirSync(path)) if (!inUse.has(join(path, file)) && old(join(path, file))) rmSync(join(path, file), { force: true });
 					continue;

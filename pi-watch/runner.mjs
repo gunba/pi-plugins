@@ -3,7 +3,7 @@
 // files changes).
 //
 // One process runs the commands of an agent folder: `node runner.mjs --service <folder>`, where <folder> is
-// <agent folder>/watch/runner-1 (common.ts runnerFolder). Commands come as files in its jobs folder: <run>.json starts
+// <agent folder>/watch/runner-<digest of this file> (common.ts runnerFolder), so each version has a process of its own. Commands come as files in its jobs folder: <run>.json starts
 // one, and the process answers with <run>.taken, holding its process ID; <run>.stop stops it. It takes a job by
 // renaming its file, so a job runs once however many processes look. One process holds the folder's lock; it ends after
 // a minute without jobs, or when the folder is removed. `node runner.mjs <job file>` runs one command alone, for when
