@@ -26,9 +26,10 @@ export async function sessionRoute(core: HostCore, saved: () => SavedSessionInde
 	if (url.pathname === "/api/sessions" && request.method === "POST") {
 		// Validate everything first: a rejected request must not leave a conversation behind.
 		const model = data.model === undefined ? undefined : string(data.model, 300), reasoning = data.reasoning === undefined ? undefined : string(data.reasoning, 20);
+		const name = data.name === undefined ? undefined : string(data.name, 300).trim();
 		const key = core.createSession(string(data.cwd, 4000) || core.options.cwd);
 		const managed = core.sessions.get(key);
-		if (managed && (model || reasoning)) managed.setup = { ...(model ? { model } : {}), ...(reasoning ? { reasoning } : {}) };
+		if (managed && (model || reasoning || name)) managed.setup = { ...(model ? { model } : {}), ...(reasoning ? { reasoning } : {}), ...(name ? { name } : {}) };
 		return reply({ key }, 202);
 	}
 	if (url.pathname === "/api/resume" && request.method === "POST") {

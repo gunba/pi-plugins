@@ -219,6 +219,8 @@ which also contributes to conversation spend.
 
 **Service usage** on that page shows requests, estimated USD, and requests whose cost is unknown, per computer. Parallel's costs come from its responses; classifier and image costs come from native usage in new Desk workers and SDK children; `ask_model` calls are recorded under their provider. ElevenLabs estimates use full audio duration and editable hourly rates. Earlier or external usage is not reconstructed, and estimates are not provider invoices. Codemode model-service costs are already part of conversation totals; background classifier calls may appear only in this table. See [service accounting](../pi-service-usage/README.md) for coverage and storage.
 
+**Name** in New conversation is optional; without one, a conversation is named from its first message. It can be renamed later from the sidebar or its title.
+
 **Project folder** opens the same folder browser in New conversation and Resume.
 It browses the selected computer, with breadcrumbs, parent/home navigation,
 name filtering, hidden-folder controls and optional direct path entry. Recent

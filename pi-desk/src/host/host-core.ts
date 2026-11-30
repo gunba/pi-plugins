@@ -9,7 +9,8 @@ export interface HostOptions { cwd: string; port?: number; dataDir?: string; age
 export interface ModelChoice { model?: string; reasoning?: string }
 export interface ManagedSession { view: SessionView; worker?: SessionWorker; initialized?: boolean; initialGeneration?: string; draining?: Promise<void>; reconciling?: boolean; reconnectAt?: number;
 	/** A new conversation's chosen model, applied once it is ready and before any message is delivered. */
-	setup?: ModelChoice; settingUp?: Promise<void>;
+	/** What the New conversation box chose, applied once its process is ready. */
+	setup?: ModelChoice & { name?: string }; settingUp?: Promise<void>;
 	/** Keep it in the sidebar once its close completes. */
 	keepOnClose?: boolean;
 	/** Its process is being replaced: closing it is the first half of a restart, so it stays open and selected. */

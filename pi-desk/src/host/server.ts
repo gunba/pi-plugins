@@ -752,7 +752,10 @@ export class DeskHost {
 		if (managed.draining || managed.reconciling || !managed.initialized || this.closing || this.checkpoints?.held || this.restoringUpdate || managed.view.state !== "ready"
 			|| !managed.worker || managed.view.controls?.some(control => control.state === "running") || managed.view.snapshot?.compacting) return;
 		if (managed.setup) {
-			if (!managed.settingUp) managed.settingUp = applyModelChoice(managed, managed.setup)
+			const { name, ...choice } = managed.setup;
+			if (!managed.settingUp) managed.settingUp = (name ? managed.worker.command({ kind: "name", name }) : Promise.resolve())
+				.catch(error => console.error(`The chosen name was not applied: ${error instanceof Error ? error.message : String(error)}`))
+				.then(() => applyModelChoice(managed, choice))
 				.catch(error => console.error(`The chosen model was not applied: ${error instanceof Error ? error.message : String(error)}`))
 				.then(() => { managed.setup = undefined; managed.settingUp = undefined; this.drainInputs(managed); });
 			return;
