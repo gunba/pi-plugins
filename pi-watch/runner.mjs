@@ -12,7 +12,8 @@
 // A command runs:
 // - Once: output goes to the log file; when the command ends, its status goes to the exit file, which pi-watch reads
 //   instead of waiting on a process.
-// - Every `every` seconds: each run's output, with its exit status when that is not 0, is compared with the previous
+// - Every `every` seconds: each run's output, with its exit status when that is not 0 or the run printed nothing, is
+//   compared with the previous
 //   run's; a different output is written to the change file as the next numbered change, with the output before it, and
 //   the first run's output as change 1. At its end, the exit file says so. A change file deleted under it ends it: its conversation was removed.
 // At a command's end, if it has one, or when it is stopped, its whole process tree is stopped.
@@ -97,7 +98,9 @@ function run(job, done) {
 				resolve(status ? `${text}${text ? "\n" : ""}(${status})` : text);
 			};
 			child.once("error", error => finished(`could not run: ${error.message}`));
-			child.once("close", code => finished(late ? `stopped after ${Math.round(limit / 1000)} s` : code === 0 ? "" : `exit code ${code}`));
+			// A quiet command (grep -q, test, pgrep -q) says everything by its status. Its success, left empty, was judged
+			// as nothing against wake_when, so a watch for it never woke.
+			child.once("close", code => finished(late ? `stopped after ${Math.round(limit / 1000)} s` : code !== 0 ? `exit code ${code}` : output.trim() ? "" : "exit code 0"));
 		});
 		const loop = async () => {
 			while (!stopping) {

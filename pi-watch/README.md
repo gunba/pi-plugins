@@ -157,7 +157,8 @@ watch's ID. pi-codex-wire uses this to wake a conversation when a usage limit re
   computer that slept still acts on time.
 - **Restarts.** Commands, and every bash call's command, run in one detached runner process for the agent folder
   (`runner.mjs`): a background command once, writing its log and exit status; a re-run command every `every` seconds,
-  writing each changed output as a numbered change. It takes them as files in `~/.pi/agent/watch/runner-1/jobs`, is
+  writing each changed result as a numbered change: its output, followed by `(exit code N)` when N is not 0, or alone
+  when the command printed nothing, so a quiet command such as `grep -q` or `test` changes, and is judged, by its status. It takes them as files in `~/.pi/agent/watch/runner-1/jobs`, is
   started by the first, and ends after a minute without any, so until then it runs the version of `runner.mjs` that
   started it. A command it doesn't take within 10 seconds runs under a runner of its own. On Linux the runner raises
   its OOM score to 800, which its commands inherit, so when memory runs out the kernel kills the watched commands

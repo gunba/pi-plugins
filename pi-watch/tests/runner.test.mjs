@@ -71,6 +71,22 @@ test("a change carries the output before it, and the wake check puts both beside
 	} finally { await remove(dir, watch.pid); }
 });
 
+test("a quiet command's change from failure to success is recorded with its exit code", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "pi-watch-runner-")), runners = runnerFolder(dir), folder = join(dir, "watch", "conversation");
+	const flag = join(dir, "flag");
+	// Like grep -q: prints nothing, and its status says whether the thing is there.
+	const watch = spec("w6", "change", `process.exit(require("node:fs").existsSync(${JSON.stringify(flag)}) ? 0 : 1)`, { every: 1 });
+	try {
+		await launchRunner(watch, folder, node, { runners });
+		await until(() => json(watch.change)?.number === 1, "w6's first change");
+		writeFileSync(flag, "");
+		const change = await until(() => { const next = json(watch.change); return next?.number === 2 && next; }, "w6's second change");
+		assert.deepEqual([change.output, change.before], ["(exit code 0)", "(exit code 1)"]);
+		stopCommand(watch);
+		await exit(watch);
+	} finally { await remove(dir, watch.pid); }
+});
+
 test("a shell command's text is in no process's arguments, where pgrep -f in it would match its own shell", async () => {
 	// Benchmark Agent, 14 November: a watch's `pgrep -f "bundle 80ac25a" >/dev/null && echo running || echo done` went on
 	// printing "running" after the process had ended, and `pkill -f "guard.py"` killed the shell that ran it.
