@@ -45,6 +45,7 @@ import { getPresentation } from "../../pi-ui/index.ts";
 import { SubagentPresentation } from "./presentation.ts";
 import { ACTIVE_LIMIT_ENTRY, parseActiveLimit, savedActiveLimit } from "./limits.ts";
 import { effortSetting } from "../../pi-effort/src/shared.ts";
+import { WATCH_NEWS } from "../../pi-watch/tool.ts";
 
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -450,6 +451,8 @@ export default function subagents(pi: ExtensionAPI): void {
 		providerAuth.clear();
 		await startRuntime(ctx);
 	});
+	// News from a watch of one of this conversation's agents, which can't wake it between its turns.
+	pi.events.on(WATCH_NEWS, agents => { if (Array.isArray(agents)) runtime?.attendWatchNews(agents.filter(agent => typeof agent === "string")); });
 	pi.on("agent_settled", (_event, ctx) => {
 		notices?.flush();
 		// A report appended while the last reply was being written would otherwise wait for Jordan's next message.

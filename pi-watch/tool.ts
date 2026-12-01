@@ -16,6 +16,13 @@ export const WATCH_CHANGED = "pi-watch/changed";
  * watch call would. pi-watch sets `result`: the watch tool's reply, and the ID of the watch it started.
  */
 export const START_WATCH = "pi-watch/start";
+/**
+ * Emitted on the extension event bus, where Desk runs the watches, with the IDs of agents here whose watches have news
+ * that no Pi process is putting in their conversation. A secondary agent's session is open only while it works, so its
+ * own watch can't wake it between turns: the conversation that runs it opens it (pi-agents), and the news then starts
+ * its turn.
+ */
+export const WATCH_NEWS = "pi-watch/news";
 export type WatchRequest = { params: Omit<Params, "close">; ctx: ExtensionContext; label?: string; result?: Promise<{ text: string; id?: string }> };
 
 /** Undelivered wakes wait this long between attempts while the agent is busy or the host holds the conversation. */

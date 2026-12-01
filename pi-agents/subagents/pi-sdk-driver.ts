@@ -41,6 +41,8 @@ type AgentMessage = AgentSession["messages"][number];
 
 /** Summarizer requests may omit sessionId; never fall back to the root thread. */
 const MCP_WAIT_MS = 15_000;
+/** How long attend waits for a turn the child's own extensions start. */
+const OWN_TURN_MS = 20_000;
 const isMcpTool = (name: string) => name.startsWith("mcp__");
 
 export function bindChildProvider(provider: Provider, sessionId: string): Provider {
@@ -147,9 +149,12 @@ class PiSdkChildDriver implements ChildDriver {
 	private readonly followups: FollowupDelivery;
 	private readonly serviceUsage: ServiceUsage;
 	private readonly settleServices: () => Promise<void>;
+	/** The entries the session had when it opened, before its extensions could start a turn (attend). */
+	private readonly openedWith: Set<string>;
 
 	constructor(session: AgentSession, extensionErrors: string[], followups: FollowupDelivery, agentDir: string, presentation?: PresentationScope) {
 		this.session = session;
+		this.openedWith = new Set(session.sessionManager.getEntries().map(entry => entry.id));
 		this.serviceUsage = new ServiceUsage(agentDir);
 		this.settleServices = trackServiceModels(session.modelRuntime, this.serviceUsage, text => console.error(text));
 		this.followups = followups;
@@ -249,6 +254,28 @@ class PiSdkChildDriver implements ChildDriver {
 			if (outcome && consumed.length) outcome.consumedFollowups = consumed;
 			this.runAbort = undefined;
 			unsubscribe();
+		}
+	}
+
+	async attend(onStart: () => void): Promise<RunOutcome | undefined> {
+		const abort = this.runAbort = new AbortController();
+		const since = () => this.session.sessionManager.getEntries().filter(entry => !this.openedWith.has(entry.id));
+		// The watch puts its news in as the session starts, while the driver is still being opened, so its turn may have
+		// started, or even ended, by now; with input waiting, the watch tries again a few seconds later.
+		const replied = () => since().some(entry => entry.type === "message" && entry.message.role === "assistant");
+		try {
+			for (const end = Date.now() + OWN_TURN_MS; this.session.isIdle && !replied() && Date.now() < end && !abort.signal.aborted;)
+				await new Promise(resolve => setTimeout(resolve, 250));
+			if (this.session.isIdle && !replied()) return undefined;
+			onStart();
+			if (!this.session.isIdle) await Promise.race([this.session.waitForIdle(), new Promise(resolve => abort.signal.addEventListener("abort", resolve, { once: true }))]);
+			const entries = since();
+			const messages = entries.flatMap(entry => entry.type === "message" && (entry.message.role === "assistant" || entry.message.role === "toolResult") ? [entry.message] : []);
+			const outcome = outcomeFrom(messages, "", entries.filter(entry => entry.type !== "message"));
+			if (abort.signal.aborted) { outcome.stopReason = "aborted"; delete outcome.errorMessage; }
+			return outcome;
+		} finally {
+			this.runAbort = undefined;
 		}
 	}
 

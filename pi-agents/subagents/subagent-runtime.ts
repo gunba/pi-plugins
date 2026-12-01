@@ -40,7 +40,13 @@ const REPORTS_ARRIVED = "Reports from your agents arrived; they are above. Carry
 export const DESCRIPTOR_VERSION = 2;
 export const DEFAULT_MAX_DEPTH = 3;
 export { DEFAULT_MAX_ACTIVE } from "./limits.ts";
-export const DEFAULT_OPEN_TIMEOUT_MS = 30_000;
+/**
+ * How long opening an agent's session may take: loading its tool extensions, its model's provider and its MCP servers.
+ * On the work laptop one took over 30 seconds, and failed with "The operation was aborted due to timeout".
+ */
+export const DEFAULT_OPEN_TIMEOUT_MS = 120_000;
+/** An agent whose watch news started no turn when it was opened for it is not opened for it again before this. */
+const ATTEND_RETRY_MS = 60_000;
 export const MAX_PARENT_NOTICE_BYTES = 32 * 1024;
 
 export type ThinkingLevel =
@@ -234,6 +240,11 @@ export interface ChildDriver {
 	readonly activity?: string;
 	subscribeActivity?(listener: () => void): () => void;
 	prompt(message: string): Promise<RunOutcome>;
+	/**
+	 * Waits for a turn the child's own extensions start, as its watch does with news for an idle session, calling
+	 * onStart when it starts, and returns its outcome; undefined when none starts.
+	 */
+	attend?(onStart: () => void): Promise<RunOutcome | undefined>;
 	enqueueFollowup(input: FollowupInput): void;
 	receiveNotice(notice: ParentNotice): void;
 	receiveNotices?(notices: ParentNotice[]): void;
@@ -262,7 +273,8 @@ export type ChildToolFactory = (
 	mode: ChildMode,
 ) => ToolDefinition[];
 
-type QueueSource = "initial" | "followup" | "report" | "settlement" | "party" | "maintenance";
+/** "watch" is news from the agent's own watches (attendWatchNews); it carries no message and isn't recorded in the inbox. */
+type QueueSource = "initial" | "followup" | "report" | "settlement" | "party" | "maintenance" | "watch";
 
 type QueueItem = {
 	delivery?: "boundary";
@@ -307,6 +319,8 @@ type ChildRecord = {
 	pendingSettlement: boolean;
 	maintenanceSettlement?: boolean;
 	pendingSettlementNotices: ParentNotice[];
+	/** Its watches' news is not attended to again before this: the last time, it started no turn. */
+	attendAfter?: number;
 };
 
 type DiagnosticRecord = {
@@ -1562,6 +1576,27 @@ export class SubagentRuntime {
 		this.emit();
 	}
 
+	/**
+	 * Opens agents here, between turns, whose watches have news no process is delivering (pi-watch's WATCH_NEWS). Its
+	 * session is closed between turns, so its watch can't wake it as it would a conversation; opened, the watch puts the
+	 * news in and starts its turn, which settles and reports like any other. Its news otherwise waited for its parent's
+	 * next message, for hours where the parent was waiting on its report. Parked agents wait for their parent.
+	 */
+	attendWatchNews(ids: readonly string[]): void {
+		if (this.closing || this.host.isSuspended?.()) return;
+		let any = false;
+		for (const id of ids) {
+			const record = this.records.get(id);
+			if (!record || record.descriptor.mode !== "continuable" || record.parked || this.closingChildren.has(id)) continue;
+			if (record.queue.length || record.activation || record.opening || record.pump || record.disposing) continue;
+			if (Date.now() < (record.attendAfter ?? 0) || this.activeCount() >= this.maxActive) continue;
+			record.queue.push({ messageId: randomUUID(), content: "", source: "watch", acceptedAt: Date.now(), started: false });
+			this.startPump(record);
+			any = true;
+		}
+		if (any) this.emit();
+	}
+
 	private batchFor(parent: ChildRecord): NoticeBatcher {
 		const id = parent.descriptor.childSessionId;
 		let batcher = this.noticeBatchers.get(id);
@@ -1829,6 +1864,7 @@ export class SubagentRuntime {
 		while (!this.closing && !record.parked && record.queue.length > 0) {
 			const item = record.queue[0];
 			if (!item) break;
+			const previousWork = record.workId;
 			record.workId = item.messageId;
 			record.settlementOutcome = undefined;
 			record.maintenanceSettlement = item.source === "maintenance";
@@ -1854,26 +1890,39 @@ export class SubagentRuntime {
 			}
 			activation.current = item;
 			activation.interrupted = false;
-			item.started = true;
-			item.startedAt = Date.now();
-			record.manager.appendCustomEntry(DELIVERY_ENTRY, {
-				action: "started",
-				messageId: item.messageId,
-				workId: record.workId,
-				startedAt: item.startedAt,
-			});
-			record.updatedAt = Date.now();
-			this.emit();
-			this.stageFollowups(record);
-			let outcome: RunOutcome;
+			const begin = () => {
+				item.started = true;
+				item.startedAt = Date.now();
+				record.manager.appendCustomEntry(DELIVERY_ENTRY, {
+					action: "started",
+					messageId: item.messageId,
+					workId: record.workId,
+					startedAt: item.startedAt,
+				});
+				record.updatedAt = Date.now();
+				this.emit();
+				this.stageFollowups(record);
+			};
+			let outcome: RunOutcome | undefined;
 			try {
-				outcome = await activation.driver.prompt(item.content);
+				if (item.source === "watch") outcome = await activation.driver.attend?.(begin);
+				else { begin(); outcome = await activation.driver.prompt(item.content); }
 			} catch (error) {
+				if (!item.started) begin();
 				outcome = {
 					output: "",
 					stopReason: "error",
 					errorMessage: error instanceof Error ? error.message : String(error),
 				};
+			}
+			if (!outcome) {
+				// The news was in the conversation already, or the watch held it: nothing to report.
+				activation.current = undefined;
+				record.queue = record.queue.filter(input => input !== item);
+				record.workId = previousWork;
+				if (!record.queue.length) record.pendingSettlement = false;
+				record.attendAfter = Date.now() + ATTEND_RETRY_MS;
+				continue;
 			}
 			if (activation.interrupted && outcome.stopReason === "completed")
 				outcome = { ...outcome, stopReason: "aborted" };

@@ -50,6 +50,15 @@ export class FakeDriver {
 		}
 	}
 
+	async attend(onStart) {
+		this.isRunning = true;
+		try {
+			return await this.factory.onAttend(this, onStart);
+		} finally {
+			this.isRunning = false;
+		}
+	}
+
 	enqueueFollowup(input) {
 		this.followups ??= new Map();
 		this.followups.set(input.messageId, input);
@@ -72,6 +81,8 @@ export class FakeDriver {
 export class FakeDriverFactory {
 	constructor(onPrompt = async (_driver, message) => ({ output: `done: ${message}`, stopReason: "completed" })) {
 		this.onPrompt = onPrompt;
+		// A turn the child's own extensions start, as its watch does: none unless a test gives one.
+		this.onAttend = async () => undefined;
 		this.opens = [];
 		this.promptLog = [];
 	}

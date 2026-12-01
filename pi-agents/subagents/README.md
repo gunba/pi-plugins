@@ -39,8 +39,12 @@ interruption; unknown targets are errors. Interruption preserves queued work, de
 follow-up, a report from its own agents or an owning-driver resume can unpark retained work.
 
 There is no waiting tool: a parent carries on or ends its turn, and reports wake it. To wait for a command or a time,
-agents use `watch` (pi-watch). Events from a child's watches that come between its turns reach it in the next turn its
-parent gives it.
+agents use `watch` (pi-watch). A child's session is open only while it works, so its watch can't wake it between turns
+as it would a conversation: where Desk runs the watches, pi-watch names agents with news no process is delivering
+(`WATCH_NEWS`), and the runtime opens such a child (`attendWatchNews`). The watch then puts the news in and starts its
+turn, which settles and reports to its parent like any other. A child stopped by interruption or a failed open stays
+parked: its news reaches it in the next turn its parent gives it. Without Desk, its watches run in its session and
+wait for that turn too.
 
 ## Model, account and tool choices
 

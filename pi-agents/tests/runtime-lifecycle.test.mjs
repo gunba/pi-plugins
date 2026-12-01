@@ -52,6 +52,31 @@ test("background continuable start returns at acceptance and does not block pare
 	}
 });
 
+test("a settled child's own watch news opens it, and the turn it starts is reported to the parent", async () => {
+	// BD Workbook Maintainers, 1 December: a helper ended its turn waiting for its watch w19, whose news then waited
+	// nine hours for the parent's next message, while the parent waited for the helper's report.
+	const factory = new FakeDriverFactory();
+	const harness = createHarness({ factory });
+	try {
+		const started = await harness.runtime.start({ taskName: "builder", description: "rebuild the package", prompt: "rebuild it",
+			context: "fresh", runInBackground: true, parent: harness.parent() });
+		await waitUntil(() => harness.notices.length === 1 && factory.opens[0].disposed, "the first settlement");
+		factory.onAttend = async (_driver, onStart) => { onStart(); return completedOutcome("w19 finished: the package is rebuilt"); };
+		harness.runtime.attendWatchNews(["unknown-agent", started.subagentId]);
+		await waitUntil(() => harness.notices.length === 2 && factory.opens[1]?.disposed, "the watch turn's settlement");
+		assert.match(harness.notices[1].content, /settled with completed\.\nFinal assistant message:\nw19 finished: the package is rebuilt/);
+		assert.equal(harness.runtime.listAgents(harness.runtime.rootAuthority)[0].status, "ready");
+		factory.onAttend = async () => undefined;
+		harness.runtime.attendWatchNews([started.subagentId]);
+		await waitUntil(() => factory.opens[2]?.disposed, "a look for a turn that never starts");
+		assert.equal(harness.notices.length, 2, "news that starts no turn reports nothing");
+		harness.runtime.attendWatchNews([started.subagentId]);
+		assert.equal(factory.opens.length, 3, "nor is the agent opened for it again at once");
+	} finally {
+		await harness.cleanup();
+	}
+});
+
 test("follow-up during shutdown waits for disposal without replacing the previous turn result", async () => {
 	const gate = deferred(); let disposing = false;
 	const factory = new FakeDriverFactory();

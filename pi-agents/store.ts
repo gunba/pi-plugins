@@ -526,6 +526,12 @@ export class PartyStore {
 			.all() as { session: string; file: string }[];
 		return rows.filter(row => helperRoot(row.file) === root).map(row => row.session);
 	}
+	/** The conversation whose process runs a helper agent, as for helpers; undefined for an agent that isn't a helper. */
+	helperHome(session: string): string | undefined {
+		const row = this.db.prepare("SELECT f.file FROM members m JOIN session_files f ON f.session=m.session WHERE m.kind='child' AND m.session=?")
+			.get(session) as { file: string } | undefined;
+		return row ? helperRoot(row.file) : undefined;
+	}
 	profile(session: string, owner: string, description: string): void {
 		this.owned(session, owner);
 		this.db.prepare("UPDATE members SET description=? WHERE session=? AND owner=?").run(description, session, owner);

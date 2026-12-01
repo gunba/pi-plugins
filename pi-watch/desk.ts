@@ -8,7 +8,7 @@ import { getPresentation } from "../pi-ui/index.ts";
 import { briefWatch, clockTime, declinedText, describeWatch, elapsed, interval, launchRunner, message, pickClassifier, progressLine, runnerFolder, shellFor, stopCommand, watchEvent,
 	UNTOLD, when, type Shell, type WatchSpec } from "./common.ts";
 import { WATCH_SIGNAL, type KnownComputer, type WatchRow, type WatchStore } from "./store.ts";
-import { announceWatches, plannedWatch, RETRY_MS, startedText, WATCH_ENTRY, WATCH_MESSAGE, type Params, type WatchBackend, type WatchRecord } from "./tool.ts";
+import { announceWatches, plannedWatch, RETRY_MS, startedText, WATCH_ENTRY, WATCH_MESSAGE, WATCH_NEWS, type Params, type WatchBackend, type WatchRecord } from "./tool.ts";
 
 /** Desk is asked to start a watch here, or another computer to start one there, and given this long to say it has. */
 const START_WAIT_MS = 15_000, REMOTE_WAIT_MS = 60_000, STOP_WAIT_MS = 10_000;
@@ -347,6 +347,8 @@ export class DeskClient implements WatchBackend {
 		this.confirm();
 		this.pump();
 		this.publish();
+		const unattended = this.store.unattendedAgents();
+		if (unattended.length) this.pi.events.emit(WATCH_NEWS, unattended);
 	}
 
 	/** Events given to Pi that are now in the conversation are delivered; ones Pi dropped go again. */

@@ -178,6 +178,11 @@ export class WatchStore {
 	waitingAgents(): string[] {
 		return (this.db.prepare("SELECT DISTINCT agent FROM watch_events WHERE home='' AND state='pending'").all() as { agent: string }[]).map(row => row.agent);
 	}
+	/** Agents here with news to read, not only a watch's end, and no Pi process putting it in their conversation (touchAgent). */
+	unattendedAgents(): string[] {
+		return (this.db.prepare(`SELECT DISTINCT e.agent FROM watch_events e LEFT JOIN watch_agents a ON a.agent=e.agent
+			WHERE e.home='' AND e.state='pending' AND e.text<>'' AND (a.seen IS NULL OR a.seen<=?)`).all(Date.now() - AGENT_LEASE_MS) as { agent: string }[]).map(row => row.agent);
+	}
 	/** Events for agents on another computer, oldest first. */
 	outgoing(home: string, limit: number): EventRow[] {
 		return (this.db.prepare("SELECT * FROM watch_events WHERE home=? AND state='pending' ORDER BY created,rowid LIMIT ?").all(home, limit) as Row[]).map(eventRow);
