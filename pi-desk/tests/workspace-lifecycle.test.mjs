@@ -89,7 +89,7 @@ function helperOf(host, dir, root) {
 	return helper;
 }
 
-test("watch news for a helper agent waits for its next turn instead of opening it as a conversation", async () => {
+test("watch news for a helper agent whose conversation isn't listed waits, instead of opening the helper as a conversation", async () => {
 	// Desk opened Idea Arena's helpers for their watches' news. Their conversation's process held them open, so each try
 	// left a failed "New conversation" row, and another every 15 minutes.
 	const dir = mkdtempSync(join(tmpdir(), "desk-workspace-"));
@@ -101,6 +101,24 @@ test("watch news for a helper agent waits for its next turn instead of opening i
 		host.watches.scan();
 		assert.deepEqual(host.state().sessions, []);
 		assert.deepEqual(host.watches.store.events(helper, "pending").map(event => event.text), ["The auditor ruled."]);
+	} finally { await host.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("watch news for a helper agent reopens the sleeping conversation that runs it", async () => {
+	// A helper's session is open only during its turns, in its conversation's process, which opens it for its news. With
+	// that conversation asleep, the news of a build the helper was waiting for waited until Jordan next spoke to it.
+	const dir = mkdtempSync(join(tmpdir(), "desk-workspace-"));
+	const host = new DeskHost({ cwd: dir, agentDir: dir, dataDir: dir, port: 0 });
+	try {
+		await host.start();
+		const root = randomUUID(), helper = helperOf(host, dir, root), key = randomUUID();
+		host.sessions.set(key, { view: { key, activation: randomUUID(), cwd: dir, created: 1, state: "closed", kept: true, agentId: root, file: join(dir, "root.jsonl") } });
+		const reopened = [];
+		host.createSession = (_cwd, _file, existing) => { reopened.push(existing.view.key); return existing.view.key; };
+		host.watches.store.addEvent({ id: randomUUID(), watch: "", agent: helper, home: "", name: "w19", text: "The rebuild finished.", created: Date.now(), state: "pending" });
+		host.watches.scan();
+		assert.deepEqual(reopened, [key]);
+		assert.deepEqual(host.watches.store.events(helper, "pending").map(event => event.text), ["The rebuild finished."], "the helper's process puts it in");
 	} finally { await host.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 

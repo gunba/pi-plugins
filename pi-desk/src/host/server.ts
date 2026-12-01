@@ -596,8 +596,12 @@ export class DeskHost {
 			agentDir: this.options.agentDir, sessionDir: this.options.sessionDir, deskDirectory: directory,
 			closing: () => this.closing,
 			live: agent => { const managed = conversation(agent); return !!managed?.worker && managed.view.state !== "failed"; },
-			// A helper runs in its conversation's process, which opens it for its news (pi-agents attendWatchNews).
-			wake: agent => { const home = this.parties?.store.helperHome(agent) ?? agent; return this.wakeForWatch(conversation(home), home); },
+			// A helper runs in its conversation's process, which opens it for its news (pi-agents attendWatchNews): that
+			// conversation is woken instead, when Desk lists it.
+			wake: agent => {
+				const home = this.parties?.store.helperHome(agent), managed = conversation(home ?? agent);
+				return home && !managed ? "later" : this.wakeForWatch(managed, home ?? agent);
+			},
 			hints: agents => {
 				for (const agent of agents) {
 					const managed = conversation(agent);
