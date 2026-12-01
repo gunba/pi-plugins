@@ -138,8 +138,9 @@ function addedDuringTools(messages: PiMessage[]): Block[] {
 	return blocks.length ? [{ type: "text", text: "Added to the conversation while this tool ran, not part of its output:" }, ...blocks] : [];
 }
 
-interface SessionMeta { antigravity?: { disabledTools?: string[]; eagerMcpServers?: string[] } }
-interface Connection { sessionToolMetadata?: () => SessionMeta }
+interface SessionMeta { antigravity?: { enabledTools?: string[]; disabledTools?: string[]; eagerMcpServers?: string[] } }
+/** The provider sends these options with each session: made by a method before 0.1.24, held as an object since. */
+interface Connection { sessionToolMetadata?: SessionMeta | (() => SessionMeta) }
 
 /** The MCP server through which the provider offers Pi's tools. */
 const PI_BRIDGE = "pi-bridge";
@@ -166,13 +167,16 @@ const COVERED_BY_PI = ["run_command", "view_file", "create_file", "edit_file", "
 function offerPiToolsNatively(runtime: Members): void {
 	if (typeof runtime.connectionFactory !== "function") return;
 	const create = runtime.connectionFactory as (options: ConnectionOptions) => Connection;
+	const withPiTools = (base: SessionMeta | undefined): SessionMeta => {
+		const { enabledTools, disabledTools } = base?.antigravity ?? {};
+		return { ...base, antigravity: { ...base?.antigravity, eagerMcpServers: [PI_BRIDGE],
+			...(enabledTools ? { enabledTools: enabledTools.filter(name => !COVERED_BY_PI.includes(name)) } : {}),
+			disabledTools: [...new Set([...disabledTools ?? [], ...COVERED_BY_PI])] } };
+	};
 	runtime.connectionFactory = (options: ConnectionOptions) => {
-		const connection = create(options), meta = connection.sessionToolMetadata?.bind(connection);
-		if (meta) connection.sessionToolMetadata = () => {
-			const base = meta();
-			return { ...base, antigravity: { ...base?.antigravity, eagerMcpServers: [PI_BRIDGE],
-				disabledTools: [...new Set([...base?.antigravity?.disabledTools ?? [], ...COVERED_BY_PI])] } };
-		};
+		const connection = create(options), meta = connection.sessionToolMetadata;
+		if (typeof meta === "function") connection.sessionToolMetadata = () => withPiTools(meta.call(connection));
+		else if (meta && typeof meta === "object") connection.sessionToolMetadata = withPiTools(meta);
 		return connection;
 	};
 }
