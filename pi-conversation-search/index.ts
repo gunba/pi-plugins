@@ -117,8 +117,8 @@ export default function conversationSearch(pi: ExtensionAPI): void {
 		name: "conversation_read", label: "Read historical conversation context", ...exposure,
 		description: "Read the passages around a conversation_search result.",
 		parameters: Type.Object({ reference: Type.String({ minLength: 1, maxLength: 100 }), ...shared,
-			before: Type.Optional(Type.Integer({ minimum: 0, description: "Default 2." })),
-			after: Type.Optional(Type.Integer({ minimum: 0, description: "Default 3." })),
+			before: Type.Optional(Type.Integer({ minimum: 0, description: "Messages before the passage's own, which is given up to it unless this is 0. Default 2." })),
+			after: Type.Optional(Type.Integer({ minimum: 0, description: "Messages after the passage's own, whose rest is always given. Default 3." })),
 		}),
 		async execute(_id, params, signal) { return result(await request(agentDir, { ...params, action: "read" }, signal)); },
 	});

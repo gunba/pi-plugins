@@ -43,7 +43,7 @@ const sendParameters = Type.Object({
 
 const listParameters = Type.Object({
 	query: Type.Optional(Type.String({ description: "Filter primary agents by name, folder, description or computer." })),
-	offline: Type.Optional(Type.Boolean({ description: "Include stopped primary agents." })),
+	offline: Type.Optional(Type.Boolean({ description: "Include closed primary agents. Default: true with a query." })),
 	offset: Type.Optional(Type.Integer({ minimum: 0 })),
 }, { additionalProperties: false });
 
@@ -238,7 +238,9 @@ export function createSubagentToolDefinitions(
 			execute: async (_id, params, _signal, _onUpdate, ctx) => {
 				const owner = resolveRuntime(runtime);
 				const secondaryAgents = owner.listNamedAgents(binding.getAuthority());
-				const primary = primaries(ctx)?.list({ query: params.query, offline: params.offline, offset: params.offset });
+				// An agent looked for by name is wanted whether or not it is open: without closed ones, a search for a closed
+				// agent answered that there were no other agents.
+				const primary = primaries(ctx)?.list({ query: params.query, offline: params.offline ?? !!params.query?.trim(), offset: params.offset });
 				const value = { secondary: secondaryAgents, ...(primary ? { primary } : {}) };
 				return response(value as ToolJson, listText(value as Parameters<typeof listText>[0]));
 			},

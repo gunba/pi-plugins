@@ -37,6 +37,29 @@ test("recovery copies cannot become retention authorities under a broad custom s
 	} finally { await scanner.close(); store.close(); rmSync(directory, { recursive: true, force: true }); }
 });
 
+test("reading on from a passage of a long message gives the rest of it in order, then the messages after it", () => {
+	// Qoria Calcs, 1 December: reading on from the third finding of a 21,562-character report skipped findings 4 to 12,
+	// and gave the report's passages out of order: at most 8 of a message were read, nearest the requested one first.
+	const directory = mkdtempSync(join(tmpdir(), "desk-search-read-")), store = new SearchStore(join(directory, "index.sqlite")), scope = { local: true };
+	const file = { file: join(directory, "audit.jsonl"), id: "audit", stamp: "fixture", offset: 0, ordinal: 0, anchor: "", seen: "scan" };
+	// A long message's passages hold 500 to 1,000 characters each (searchPieces).
+	const findings = Array.from({ length: 14 }, (_, n) => `Finding ${n + 1}.`.padEnd(900, " Detail."));
+	try {
+		const source = store.registerFile(file, { id: "audit", session: "audit", title: "Audit", project: directory, kind: "primary", updated: 1 }, false);
+		store.append({ ...file, offset: 100, ordinal: 4 }, source.generation, [
+			{ id: "question", ordinal: 1, passages: [{ start: 0, role: "user", text: "Audit the workbook." }] },
+			{ id: "report", parent: "question", ordinal: 2, passages: findings.map((text, n) => ({ start: n * 1000, role: "assistant", text })) },
+			{ id: "thanks", parent: "report", ordinal: 3, passages: [{ start: 0, role: "user", text: "Thanks." }] },
+		], { complete: true });
+		const reference = store.db.prepare("SELECT ref FROM passages WHERE entry='report' AND start=3000").get().ref;
+		const read = (before, max_chars = 100_000) => store.read({ action: "read", reference, before, after: 1, max_chars }, scope, store.coverage(scope, "ready")).hits.map(hit => hit.text);
+		const following = [...findings.slice(4), "Thanks."];
+		assert.deepEqual(read(0), [findings[3], ...following]);
+		assert.deepEqual(read(1), [findings[3], "Audit the workbook.", ...findings.slice(0, 3), ...following]);
+		assert.deepEqual(read(1, [findings[3], ...following].join("").length), [findings[3], ...following], "what came before is left out first");
+	} finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
+});
+
 test("late embeddings cannot attach to replacement text or resurrect a deleted source", () => {
 	const directory = mkdtempSync(join(tmpdir(), "desk-search-vector-")), store = new SearchStore(join(directory, "index.sqlite"));
 	const scope = { local: true }, vector = new Float32Array(SEARCH_EMBEDDING_DIMENSIONS); vector[0] = 1;

@@ -3,7 +3,9 @@
 Two native tools search retained Pi histories through Desk:
 
 - `conversation_search` finds passages using full-text search and local embeddings.
-- `conversation_read` expands a returned reference along its conversation branch.
+- `conversation_read` expands a returned reference along its conversation branch: the passage first, then in reading
+  order `before` messages before its own and its own up to it, and the rest of its own and `after` messages after it.
+  When `max_chars` is reached, what came before goes first, so reading on through a long message never loses its rest.
 
 They are deferred tools in the `memory` namespace, available through `tool_search`,
 including to secondary agents that inherit them. They do not start another agent,
