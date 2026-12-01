@@ -8,7 +8,7 @@ import { SearchStore } from "../src/host/search-store.ts";
 import { SearchScanner } from "../src/host/search-scanner.ts";
 import { SEARCH_EMBEDDING_DIMENSIONS } from "../src/host/search-embedder.ts";
 import { ConversationSearch } from "../src/host/conversation-search.ts";
-import { searchPassage } from "../src/shared/conversation-search.ts";
+import { SEARCH_SERVER, searchPassage } from "../src/shared/conversation-search.ts";
 
 const hash = text => createHash("sha256").update(text).digest("hex");
 
@@ -129,6 +129,29 @@ test("tool output with NUL characters exports passages another computer accepts"
 test("passages left blank by older indexes are accepted", () => {
 	const passage = { sequence: 1, entry: "entry", ordinal: 0, start: 0, role: "tool", tool: "read", text: "" };
 	assert.deepEqual(searchPassage(passage), passage);
+});
+
+test("another computer's answer to a read of more than 26,000 characters arrives", async () => {
+	// Qoria Calcs, 1 December: reads through the computer that keeps the copies, with max_chars of 20,000 or more, got no
+	// answer within 30 seconds, as answers over 26,000 characters of JSON were refused on arrival.
+	const directory = mkdtempSync(join(tmpdir(), "desk-search-remote-")), store = new SearchStore(join(directory, "index.sqlite")), scope = { local: true };
+	const file = { file: join(directory, "audit.jsonl"), id: "audit", stamp: "fixture", offset: 0, ordinal: 0, anchor: "", seen: "scan" };
+	const search = new ConversationSearch({ directory: join(directory, "client"), scanner: () => ({ roots: [], secondaryRoot: join(directory, "children"), files: [], exclude: [] }),
+		settings: () => ({ hold: false, send: false }), self: () => "self" });
+	const sent = [];
+	search.bind({ scope: "scope", computers: () => [{ id: "server", online: true, operations: [SEARCH_SERVER] }], send: async (_id, packet) => { sent.push(packet); }, flush: () => {} });
+	try {
+		const source = store.registerFile(file, { id: "audit", session: "audit", title: "Audit", project: directory, kind: "primary", updated: 1 }, false);
+		store.append({ ...file, offset: 100, ordinal: 2 }, source.generation, [{ id: "report", ordinal: 1,
+			passages: Array.from({ length: 40 }, (_, n) => ({ start: n * 1000, role: "assistant", text: `Finding ${n + 1}.`.padEnd(900, " Detail.") })) }], { complete: true });
+		const reference = store.db.prepare("SELECT ref FROM passages WHERE start=0").get().ref;
+		const request = { action: "read", reference, before: 0, after: 0, max_chars: 40_000 };
+		const answer = store.read(request, scope, store.coverage(scope, "ready"));
+		assert.ok(JSON.stringify(answer).length > 26_000);
+		const asked = search.request(request, "server");
+		await search.receive("server", { type: "search-result", id: sent[0].id, result: answer }, async () => {});
+		assert.equal((await asked).hits.length, 40);
+	} finally { await search.close(); store.close(); rmSync(directory, { recursive: true, force: true }); }
 });
 
 test("a search packet that fails validation does not close the connection to its computer", async () => {

@@ -10,6 +10,9 @@ import type { SearchScannerOptions } from "./search-scanner.ts";
 import { SearchWorkerClient } from "./search-worker-client.ts";
 import type { SearchWorkerConfig, SearchWorkerState } from "./search-worker.ts";
 
+/** A search packet larger than this is refused (packet), so a result sent to another computer is cut to fit under it. */
+const PACKET_BYTES = 2 * 1024 * 1024, RESULT_BYTES = PACKET_BYTES - 64 * 1024;
+
 type Send = (packet: SearchPacket) => Promise<void>;
 const indexScope = (binding: SearchBinding) => `workspace:${createHash("sha256").update(binding.scope).digest("hex")}`;
 export interface SearchComputer { id: string; name?: string; online: boolean; operations: string[] }
@@ -251,6 +254,7 @@ export class ConversationSearch {
 			finally { this.activeQueries--; }
 		} catch (cause) { error = (cause instanceof Error ? cause.message : String(cause)).slice(0, 500); }
 		if (this.binding !== binding || this.closed) return;
+		if (result) fitResult(result);
 		await send({ type: "search-result", id: packet.id, ...(result ? { result } : { error }) }).catch(() => {});
 	}
 	private decorate(result: SearchResponse): void {
@@ -299,12 +303,13 @@ export class ConversationSearch {
 		pending.resolve(packet.result);
 	}
 	private packet(raw: unknown): SearchPacket {
-		if (Buffer.byteLength(JSON.stringify(raw)) > 2 * 1024 * 1024) throw Error("Search packet exceeds its size limit.");
+		if (Buffer.byteLength(JSON.stringify(raw)) > PACKET_BYTES) throw Error("Search packet exceeds its size limit.");
 		const p = record(raw), type = String(p.type), id = () => searchId(p.id);
 		if (type === "search-query") return { type, id: id(), request: searchRequest(p.request) };
 		if (type === "search-result") {
+			// Its passages are held to the request's max_chars as it arrives (result). A fixed 26,000 characters here dropped
+			// any answer to a request for more, which the asking agent saw only as no answer within 30 seconds.
 			if (p.error !== undefined) return { type, id: id(), error: searchText(p.error, 500, "search error") };
-			if (JSON.stringify(p.result).length > 26_000) throw Error("Invalid search result size.");
 			return { type, id: id(), result: searchResponse(p.result) };
 		}
 		if (type === "search-inventory") {
@@ -329,4 +334,10 @@ export class ConversationSearch {
 	async close(): Promise<void> {
 		if (this.closed) return; this.closed = true; this.unbind(); await this.worker?.close();
 	}
+}
+
+/** Leaves out a result's last passages until it fits in a search packet; a max_chars of millions is allowed. */
+function fitResult(result: SearchResponse): void {
+	let size = Buffer.byteLength(JSON.stringify(result));
+	while (size > RESULT_BYTES && result.hits.length > 1) { size -= Buffer.byteLength(JSON.stringify(result.hits.pop())) + 1; result.truncated = true; }
 }
