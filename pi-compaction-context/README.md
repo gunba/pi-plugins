@@ -15,6 +15,15 @@ Writes compaction summaries the way Claude Code does, and briefs from the prompt
     overflow, the oldest tool results and then the oldest messages are left out until it fits.
   - Pi needs a kept entry, so the last reply and its tool results (or the newest message after it) stay as they were.
     Claude Code keeps nothing; a session too short for Pi to compact cannot be compacted manually either.
+  - The summary is usually written before it is needed (`ahead.ts`), as OpenCode does, since the conversation
+    otherwise waited about 100 seconds for it at each compaction. After a turn that leaves the context within 40,000
+    tokens of Pi's compaction threshold (about what 95% of conversations add in the 150 seconds a summary can take),
+    the summary of the conversation so far is requested in the background from that turn's cached request, and held.
+    When compaction is due, it is used, waiting for it if it is still being written, and every message after the turn
+    it covers is kept as it was. It is set aside, and the summary written as above, when the user gives `/compact`
+    instructions, the model changed, the turn it covers is no longer on the branch, or the messages after it come to
+    more than 40% of the threshold. Only requests the cache can carry are used this way, so not after the cache expired
+    or on APIs other than Anthropic's.
   - After the summary come where to find the full history (`conversation_search`), the instruction to carry on without
     recapping, and what Claude Code puts back: the current contents of the five files most recently read, edited or
     written (up to about 5,000 tokens each, otherwise a note to read them again), the skills loaded since the previous
@@ -29,5 +38,5 @@ Writes compaction summaries the way Claude Code does, and briefs from the prompt
   that turn's reply, sent in full. While the user is away, one is written after a turn that edited files or made many
   tool calls, from the cached request only.
 
-`/compaction-context` shows how the last summary was written: from the cached request, or from the whole conversation
-and why.
+`/compaction-context` shows how the last summary was written: ahead of time, from the cached request, or from the whole
+conversation and why.

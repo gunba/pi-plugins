@@ -118,7 +118,7 @@ export function keptEntry(projection: SessionProjection): number {
 }
 
 /** Why the conversation's last request cannot carry the summary request; undefined when it can. */
-export function cacheBlocker(event: SessionBeforeCompactEvent, model: Model<Api>, sent: SentRequest | undefined): string | undefined {
+export function cacheBlocker(event: Pick<SessionBeforeCompactEvent, "reason" | "branchEntries">, model: Model<Api>, sent: SentRequest | undefined): string | undefined {
 	// The last request was too large for the model; the summary request must be smaller.
 	if (event.reason === "overflow") return "the context overflowed";
 	if (!sent || sent.model !== `${model.provider}/${model.id}`) return "there is no request from this model to reuse";

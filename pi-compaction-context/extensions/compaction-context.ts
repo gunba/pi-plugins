@@ -3,6 +3,7 @@ import type { Api, Model } from "@earendil-works/pi-ai";
 import { cacheBlocker, keptEntry, summarizeConversation, summarizeFromCache, summaryRequest, type SentRequest } from "./summary.ts";
 import { fileCalls, restore } from "./restore.ts";
 import { BRIEF_ENTRY, BRIEF_EVENT, writeBrief, type BriefProbe } from "./brief.ts";
+import { summariesAhead, type SummariesAhead } from "./ahead.ts";
 import { getPresentation } from "../../pi-ui/index.ts";
 import { compactionKey, recordCompactionFailure } from "../../pi-context-window/compaction.ts";
 
@@ -16,19 +17,22 @@ export const CONTINUE = "Carry on from where the conversation left off without a
 type Thinking = ReturnType<ExtensionAPI["getThinkingLevel"]>;
 
 /**
- * The compaction for a non-Codex conversation, written the way Claude Code writes it (see summary.ts): from the
- * conversation's cached last request when it can be reused, otherwise from the conversation sent again in full.
+ * The compaction for a non-Codex conversation, written the way Claude Code writes it (see summary.ts): the summary
+ * written ahead of time (ahead.ts), with every message after it kept, when there is one; otherwise from the
+ * conversation's cached last request when it can be reused, or from the conversation sent again in full.
  * The summary is followed by where to find the full history, the instruction to carry on, and what restore.ts puts back.
  */
 export async function compactConversation(pi: ExtensionAPI, ctx: ExtensionContext, model: Model<Api>, event: SessionBeforeCompactEvent,
-  sent: SentRequest | undefined, thinking: Thinking) {
+  sent: SentRequest | undefined, thinking: Thinking, ahead?: SummariesAhead) {
   const projection = buildSessionProjection(event.branchEntries);
-  const kept = keptEntry(projection);
+  const early = await ahead?.take(ctx, model, event, projection);
+  const kept = early ? early.kept : keptEntry(projection);
   const firstKeptEntryId = kept >= 0 ? projection.entries[kept]!.sourceEntry.id : event.preparation.firstKeptEntryId;
   const instruction = summaryRequest(event.customInstructions);
-  const blocker = cacheBlocker(event, model, sent);
+  const blocker = early ? undefined : cacheBlocker(event, model, sent);
   let result: Awaited<ReturnType<typeof summarizeConversation>>;
-  if (blocker) result = await summarizeConversation(pi, ctx, model, event, projection, instruction, thinking);
+  if (early) result = { summary: early.summary, usage: early.usage, omittedResults: 0, omittedMessages: 0 };
+  else if (blocker) result = await summarizeConversation(pi, ctx, model, event, projection, instruction, thinking);
   else {
     const order = new Map(event.branchEntries.map((entry, index) => [entry.id, index]));
     const leaf = order.get(sent!.leaf!)!;
@@ -47,7 +51,7 @@ export async function compactConversation(pi: ExtensionAPI, ctx: ExtensionContex
     firstKeptEntryId, tokensBefore: event.preparation.tokensBefore, usage: result.usage,
     details: {
       readFiles: [...read].filter(path => !modified.has(path)).sort(), modifiedFiles: [...modified].sort(),
-      request: blocker ? "full" : "cache", ...(blocker ? { reason: blocker } : {}),
+      request: early ? "ahead" : blocker ? "full" : "cache", ...(blocker ? { reason: blocker } : {}),
       ...(result.omittedResults || result.omittedMessages ? { omitted: { toolResults: result.omittedResults, messages: result.omittedMessages } } : {}),
       restored: { files: restored.files, skills: restored.skills, plan: restored.plan, watches: restored.watches },
     },
@@ -95,6 +99,7 @@ export default function compactionContext(pi: ExtensionAPI): void {
     if (!ctx) return;
     probe.result = writeBrief(ctx, sent.get(probe.session), brief => pi.appendEntry(BRIEF_ENTRY, brief), { reply: probe.reply, refresh: probe.refresh, signal: probe.signal });
   });
+  const ahead = summariesAhead(pi, sent);
   let turnRequest = false, lastCompaction = "none since this conversation started";
   pi.on("context_with_system", () => { turnRequest = true; });
   // Codex conversations compact natively in Codex Wire. Failures cancel: Pi's own summary never stands in.
@@ -103,8 +108,9 @@ export default function compactionContext(pi: ExtensionAPI): void {
     if (!model || model.provider === "openai-codex") return;
     const sessionId = ctx.sessionManager.getSessionId(), thinking = ctx.thinkingLevel ?? pi.getThinkingLevel();
     try {
-      const compaction = await compactConversation(pi, ctx, model, event, sent.get(sessionId), thinking);
-      lastCompaction = compaction.details.request === "cache" ? "written from the conversation's cached last request"
+      const compaction = await compactConversation(pi, ctx, model, event, sent.get(sessionId), thinking, ahead);
+      lastCompaction = compaction.details.request === "ahead" ? "written ahead of time from the conversation's cached request, with the messages after it kept"
+        : compaction.details.request === "cache" ? "written from the conversation's cached last request"
         : `written from the whole conversation, sent again because ${compaction.details.reason}`;
       return { compaction };
     } catch (error) {
