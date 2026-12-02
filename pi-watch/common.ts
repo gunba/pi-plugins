@@ -222,11 +222,17 @@ export function pickClassifier<T extends { provider: string; id: string }>(model
  * about 0.3; asked this way, about 0.97.
  */
 export function judgement(spec: WatchSpec, condition: string, output: string, previous?: string): ClassifierContext {
+	// A reading can also show that the check itself is broken; judged as not met, it kept a watch waiting for days. Asked
+	// this way, Jev told 14 sample readings apart, a missing file as not yet and a syntax error as failing, at 83% or more.
 	if (spec.mode === "change") return {
 		state: { [spec.program !== undefined ? "program" : "command"]: subject(spec), condition,
 			...(previous !== undefined ? { "previous output": clip(previous) } : {}), "output now": clip(output) },
-		questions: { wake: { type: "bool", instructions: "The agent is waiting for the condition to be true of this output. Is it true of the output now?",
-			criteria: { true: "The condition holds for the output now", false: "The condition does not hold for the output now" } } },
+		questions: { wake: { type: "choice", instructions: "The agent is waiting for the condition to be true of this output, a reading of a check it set up. Is the condition true of the output now? Or is the check itself broken, so that it can't give that reading until someone fixes it?",
+			criteria: {
+				met: "The condition holds for the output now.",
+				not_yet: "The condition does not hold yet. This includes any sign that the awaited thing isn't there or ready yet, even reported as an error: a file or folder not found, a refused connection, or a non-zero exit code from a test or grep.",
+				failing: "The check itself is broken, so it can't show the condition however long the agent waits: the output is an error in the command or program, such as a syntax error, a missing module or command, an unknown option, a wrong column or field name, or a permission error.",
+			} } },
 	};
 	return {
 		state: { watching: `New output of \`${subject(spec)}\``, event: clip(output) },
@@ -235,11 +241,15 @@ export function judgement(spec: WatchSpec, condition: string, output: string, pr
 	};
 }
 
-/** Whether a classifier's answer wakes the agent; throws when it gave none. */
-export function judged(result: ClassifierResult): boolean {
+/** What a classifier made of an event: the condition is met, not yet, or (a re-run watch's reading) its check is failing. */
+export type Verdict = "met" | "not_yet" | "failing";
+
+/** The verdict in a classifier's answer; throws when it gave none. */
+export function judged(result: ClassifierResult): Verdict {
 	if (result.stopReason !== "stop") throw new Error(result.errorMessage ?? `the classifier stopped: ${result.stopReason}`);
 	const answer = result.answers.wake;
-	return answer?.type === "bool" && answer.probability >= 0.5;
+	if (answer?.type === "choice") return answer.choice === "met" || answer.choice === "failing" ? answer.choice : "not_yet";
+	return answer?.type === "bool" && answer.probability >= 0.5 ? "met" : "not_yet";
 }
 
 /** Runs a short command in the bash tool's shell; its last line of output, or why there is none. */

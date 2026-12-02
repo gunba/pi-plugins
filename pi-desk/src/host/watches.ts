@@ -4,7 +4,7 @@ import { homedir, hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { describeWatch, DESK_FOLDER, errorText, interval, judged, judgement, launchRunner, MAX_COMMANDS, message, pickClassifier, runnerFolder, shellFor, stopCommand, subject,
-	sweep, watchEvent, type WatchEvent, type WatchSpec } from "../../../pi-watch/common.ts";
+	sweep, watchEvent, type Verdict, type WatchEvent, type WatchSpec } from "../../../pi-watch/common.ts";
 import { WatchEngine } from "../../../pi-watch/engine.ts";
 import { WATCH_SIGNAL, WatchStore, type EventRow, type KnownComputer, type WatchRow } from "../../../pi-watch/store.ts";
 import { ServiceUsage } from "../../../pi-service-usage/index.ts";
@@ -394,7 +394,7 @@ export class WatchService {
 		return model ? { runtime, model } : undefined;
 	}
 
-	private async judge(spec: WatchSpec, condition: string, output: string, previous?: string): Promise<boolean> {
+	private async judge(spec: WatchSpec, condition: string, output: string, previous?: string): Promise<Verdict> {
 		const found = await this.classifier();
 		if (!found) throw new Error("no classifier model is signed in on this computer");
 		return judged(await found.runtime.classify(found.model, judgement(spec, condition, output, previous)));

@@ -21,7 +21,16 @@ wakes the agent anyway with a note; after three failures in a row the watch ends
 
 A re-run command's output is judged as a reading: the classifier is asked whether the condition is true of the output
 now, given the output before it, since a bare count or flag shows nothing on its own. A change that doesn't meet the
-condition is listed with the watch ("11:41 output "1" did not meet the condition"), so a quiet watch shows why. Leave
+condition is listed with the watch ("11:41 output "1" did not meet the condition"), so a quiet watch shows why. A
+reading that shows the check itself broken (a syntax error, a missing module or command, an unknown option, a wrong
+field name) ends the watch and wakes the agent with it, since it can't come true however long it runs; a file not there
+yet, a refused connection or a test's non-zero exit is a reading that the condition doesn't hold yet. Two watches failing
+on every run had waited 11 and 13 days.
+
+The reply that starts a re-run command or program watch shows its first reading, waiting up to a minute for it as
+bash waits for a command. A watch without `wake_when` takes that reading as its baseline and wakes only for a change,
+so one whose job had finished before it started never woke; with the reading in front of it, the agent sees that, or a
+check that fails, at once. Leave
 `wake_when` out when any change should wake the agent; one that asks for no more than that ("changed", "when the output
 changes") is treated as left out, since judged as a condition it woke agents for some changes and not others.
 
@@ -154,8 +163,10 @@ watch's ID. pi-codex-wire uses this to wake a conversation when a usage limit re
   that arrives once the run is over, or while Desk holds the conversation, starts a turn when the agent is idle with no
   input waiting; events waiting together are delivered as one message.
 - **Lifetime.** There is no time limit. A command watch runs until its command ends, it wakes the agent (a re-run
-  command, unless `keep`), or the agent or the user stops it; `hours` gives it an end if the agent wants one, and a background command
-  still running then is stopped. A time can be any time ahead. Times are checked against the clock every minute, so a
+  command, unless `keep`), or the agent or the user stops it. `hours` is when the agent expects what it waits for: a
+  command or program watch that hasn't woken it by then ends and wakes it, a re-run one with its latest reading, so a
+  check that can no longer come true (a game version the user has moved past) doesn't wait for ever. A background
+  command still running then is stopped. A time can be any time ahead. Times are checked against the clock every minute, so a
   computer that slept still acts on time.
 - **Restarts.** Commands, and every bash call's command, run in one detached runner process for the agent folder
   (`runner.mjs`): a background command once, writing its log and exit status; a re-run command every `every` seconds,

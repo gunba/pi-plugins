@@ -3,7 +3,7 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, renameSync, wr
 import { basename, dirname } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { alive, CATCH_UP_BYTES, CLOCK_MS, elapsed, errorText, EVENT_CHARS, isStale, LATE_MS, lastLine, launchRunner, message, PROGRESS_MS,
-	progressLine, READINGS, RECENT_LINES, RUN_CHARS, SETTLE_MS, sizeOf, stopCommand, TAIL_MS, when, type Shell, type WatchSpec } from "./common.ts";
+	progressLine, READINGS, RECENT_LINES, RUN_CHARS, SETTLE_MS, sizeOf, stopCommand, TAIL_MS, when, type Shell, type Verdict, type WatchSpec } from "./common.ts";
 
 /** How far a watch has got, kept by its owner so it carries on from there after a restart. */
 export interface Progress {
@@ -36,7 +36,7 @@ export interface WatchOwner {
 	/** The watch ended for `reason`; `wake` is the agent's message saying so, when it is told. */
 	ended(spec: WatchSpec, reason: string, wake?: { text: string; status: string; output?: string }): void;
 	/** Whether `output` shows `condition`, given a change watch's output before when known; throws when it can't be checked. */
-	judge(spec: WatchSpec, condition: string, output: string, previous?: string): Promise<boolean>;
+	judge(spec: WatchSpec, condition: string, output: string, previous?: string): Promise<Verdict>;
 	/** One run of a program watch: its result, or undefined when it can't run yet (it is tried again shortly). */
 	program(spec: WatchSpec, signal: AbortSignal): Promise<string | undefined>;
 	/** A watch started, ended or has new readings. */
@@ -79,6 +79,13 @@ const RESUME_MS = 5_000;
 const RELAUNCH_MS = 60_000;
 /** A watch's key in its engine: Desk's id for it, which is unique on the computer, else its name. */
 const keyOf = (spec: WatchSpec) => spec.key ?? spec.id;
+/** Why a watch with an end ended there: the time the agent gave it for what it waits on. */
+const expiredReason = (spec: WatchSpec) => spec.mode === "change" ? "it reached the time you gave it without waking you" : "it expired";
+/** What a watch last showed: a re-run watch's latest reading, or another's latest lines. */
+function latest(active: { spec: WatchSpec; recent: string[] }): string {
+	if (active.spec.mode !== "change" || !active.spec.change) return active.recent.join("\n");
+	try { return (JSON.parse(readFileSync(active.spec.change, "utf8")) as { output?: string }).output ?? ""; } catch { return ""; }
+}
 
 /**
  * Runs watches: follows their runners' files, runs their programs and times, judges what happens against wake_when, and
@@ -139,7 +146,7 @@ export class WatchEngine {
 				this.finishWith(active, `expired while ${this.owner.absent} wasn't running`, { kill: true });
 				return;
 			}
-			this.at(active, spec.expires, () => this.finishWith(active, "expired", { kill: true, output: active.recent.join("\n") }));
+			this.at(active, spec.expires, () => this.finishWith(active, expiredReason(spec), { kill: true, output: latest(active) }));
 		}
 		if (spec.mode === "change") this.followChanges(active, restored, progress.last);
 		else this.follow(active, restored);
@@ -338,6 +345,7 @@ export class WatchEngine {
 				void this.chain(active, async () => {
 					// The first run only sets the baseline, unless a condition can already be true.
 					const woke = (!first || !!spec.wakeWhen) && await this.consider(active, output, first ? "checked:" : "changed:", before);
+					if (this.active.get(keyOf(spec)) !== active) return;
 					if (woke && !spec.keep) this.finishWith(active, "it woke you", { kill: true, tell: false });
 					else this.owner.progress(spec, { offset: number });
 				}).finally(() => { judging = false; });
@@ -347,7 +355,8 @@ export class WatchEngine {
 			let status: { stopped?: string; error?: string } | undefined;
 			try { status = JSON.parse(readFileSync(spec.exit!, "utf8")); } catch { /* still running, or gone without a word */ }
 			if (status && status.stopped !== "stopped") {
-				this.finishWith(active, status.stopped === "expired" ? "it expired" : status.error ? `its command could not run: ${status.error}` : "its runner stopped", { kill: false });
+				this.finishWith(active, status.stopped === "expired" ? expiredReason(spec) : status.error ? `its command could not run: ${status.error}` : "its runner stopped",
+					{ kill: false, ...status.stopped === "expired" ? { output: latest(active) } : {} });
 			// Stopped when its owner last shut down, or gone with the computer: it starts again.
 			} else if (status || !alive(spec.pid!)) {
 				if (active.relaunched && Date.now() - active.relaunched < RELAUNCH_MS) this.finishWith(active, "its command's runner stopped as soon as it started", { kill: false });
@@ -406,8 +415,10 @@ export class WatchEngine {
 		const condition = active.spec.wakeWhen;
 		if (!condition) { this.owner.send(active.spec, message(active.spec, note, output), note, output); return true; }
 		try {
-			const matched = await this.owner.judge(active.spec, condition, output, previous);
+			const verdict = await this.owner.judge(active.spec, condition, output, previous), matched = verdict === "met";
 			active.failures = 0;
+			// A broken check can't come true however long it runs: the agent is told, to fix or drop it.
+			if (verdict === "failing" && active.spec.mode === "change") { this.finishWith(active, "its check is failing", { kill: true, output }); return false; }
 			if (matched && this.active.get(keyOf(active.spec)) === active) this.owner.send(active.spec, message(active.spec, note, output), note, output);
 			else if (!matched && active.spec.mode === "change") {
 				active.declined = { at: Date.now(), output: output.length > 200 ? `${output.slice(0, 200)}…` : output };

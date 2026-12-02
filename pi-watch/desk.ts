@@ -8,7 +8,7 @@ import { getPresentation } from "../pi-ui/index.ts";
 import { briefWatch, clockTime, declinedText, describeWatch, elapsed, interval, launchRunner, message, pickClassifier, progressLine, runnerFolder, shellFor, stopCommand, watchEvent,
 	UNTOLD, when, type Shell, type WatchSpec } from "./common.ts";
 import { WATCH_SIGNAL, type KnownComputer, type WatchRow, type WatchStore } from "./store.ts";
-import { announceWatches, plannedWatch, RETRY_MS, startedText, WATCH_ENTRY, WATCH_MESSAGE, WATCH_NEWS, type Params, type WatchBackend, type WatchRecord } from "./tool.ts";
+import { announceWatches, firstReading, plannedWatch, RETRY_MS, startedText, WATCH_ENTRY, WATCH_MESSAGE, WATCH_NEWS, type Params, type WatchBackend, type WatchRecord } from "./tool.ts";
 
 /** Desk is asked to start a watch here, or another computer to start one there, and given this long to say it has. */
 const START_WAIT_MS = 15_000, REMOTE_WAIT_MS = 60_000, STOP_WAIT_MS = 10_000;
@@ -247,7 +247,8 @@ export class DeskClient implements WatchBackend {
 		this.publish(true);
 		if (row?.state === "ended") throw new Error(`The watch could not start: ${row.reason ?? "Desk ended it"}.`);
 		if (!row || row.state === "new") return `${startedText(spec)} Desk hasn't started it yet; it does once it is running.`;
-		return startedText({ ...row.spec, id: row.name });
+		const started = { ...row.spec, id: row.name };
+		return startedText(started, undefined, await firstReading(started));
 	}
 
 	/** Whether an agent's computer name is this computer: its host name or its ID in the workspace. */

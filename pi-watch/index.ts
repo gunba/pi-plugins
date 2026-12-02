@@ -12,7 +12,7 @@ import { briefWatch, clockTime, declinedText, describeWatch, elapsed, interval, 
 import { WatchEngine } from "./engine.ts";
 import { DeskClient } from "./desk.ts";
 import { WATCH_DB, WatchStore } from "./store.ts";
-import { activeWatches, announceWatches, Parameters, plannedWatch, RETRY_MS, START_WATCH, startedText, WATCH_CHANGED, WATCH_ENTRY, WATCH_MESSAGE, watchList,
+import { activeWatches, announceWatches, firstReading, Parameters, plannedWatch, RETRY_MS, START_WATCH, startedText, WATCH_CHANGED, WATCH_ENTRY, WATCH_MESSAGE, watchList,
 	type Params, type WatchBackend, type WatchRecord, type WatchRequest } from "./tool.ts";
 
 export { activeWatches, briefWatch, describeWatch, elapsed, interval, parseTime, START_WATCH, WATCH_CHANGED, WATCH_ENTRY, WATCH_MESSAGE, watchList,
@@ -212,8 +212,8 @@ export class Watches implements WatchBackend {
 		this.pi.appendEntry(WATCH_ENTRY, { op: "start", watch: spec } satisfies WatchRecord);
 		this.engine.arm(spec);
 		this.publish();
-		const text = startedText(spec);
-		return spec.program !== undefined ? text.replace(" End your turn now", " It runs while this conversation is open. End your turn now") : text;
+		const text = startedText(spec, undefined, await firstReading(spec));
+		return spec.program !== undefined ? text.replace(/(\s)End your turn now/, "$1It runs while this conversation is open. End your turn now") : text;
 	}
 
 	private list(): string {

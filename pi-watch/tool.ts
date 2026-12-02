@@ -1,5 +1,6 @@
 import type { ExtensionAPI, ExtensionContext, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
+import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { interval, MAX_COMMANDS, MAX_TIMES, parseTime, when, type Shell, type WatchSpec } from "./common.ts";
 
@@ -61,7 +62,7 @@ export const Parameters = Type.Object({
 	keep: Type.Optional(Type.Boolean({ description: "With every: keep watching after a result wakes you, waking you for each later one, until stopped or hours end." })),
 	until: Type.Optional(Type.String({ description: "Wake after a delay (90s, 5m, 2h), at HH:MM (local) or at an ISO time." })),
 	wake_when: Type.Optional(Type.String({ description: "Wake only when this is true of the output, in plain words. Leave it out when any change (with every) or any new output should wake you." })),
-	hours: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
+	hours: Type.Optional(Type.Number({ exclusiveMinimum: 0, description: "With command or program: by when you expect it, in hours. If it hasn't woken you by then, it ends and wakes you with its latest reading, so a check that can no longer come true doesn't wait for ever." })),
 	computer: Type.Optional(Type.String({ description: "Run the command or program on another of Jordan's computers, by name or ID as agent_list shows." })),
 	cwd: Type.Optional(Type.String({ description: "With computer: the folder to run it in there (default: its home folder)." })),
 	stop: Type.Optional(Type.String({ description: "Watch ID to stop." })),
@@ -125,14 +126,37 @@ export function plannedWatch(params: Omit<Params, "close" | "stop">, ctx: Extens
 	};
 }
 
-/** What the agent is told when a watch starts. */
-export function startedText(spec: WatchSpec, where?: string): string {
-	const ending = spec.expires && spec.mode !== "time" ? ` It ends ${when(spec.expires)}.` : "", on = where ? ` on ${where}` : "";
+/** How long starting a re-run watch waits for its first reading, as bash waits for a command. */
+export const FIRST_READING_MS = 60_000;
+const READING_CHARS = 2_000;
+
+/**
+ * A re-run watch's first reading, for the reply that starts it; empty when none came within FIRST_READING_MS. On 2 Dec
+ * 2026 four watches had waited 11 to 17 days for something that could not happen: two whose job had finished before
+ * their first run, so their reading never changed, and two whose command failed on a missing folder at every run.
+ */
+export async function firstReading(spec: WatchSpec, wait = FIRST_READING_MS): Promise<string> {
+	if (spec.mode !== "change" || !spec.change) return "";
+	for (const until = Date.now() + wait; ;) {
+		let output: unknown;
+		try { output = (JSON.parse(readFileSync(spec.change, "utf8")) as { output?: unknown }).output; } catch { /* not written yet */ }
+		if (typeof output === "string") {
+			const text = output.trim() ? (output.length > READING_CHARS ? `${output.slice(0, READING_CHARS)}…` : output.trimEnd()) : "(no output)";
+			return `First reading${spec.wakeWhen ? "" : ", which only sets the baseline: a later change wakes you"}:\n${text}`;
+		}
+		if (Date.now() >= until) return "";
+		await new Promise(resolve => setTimeout(resolve, 500));
+	}
+}
+
+/** What the agent is told when a watch starts; `reading` is its first reading, if any. */
+export function startedText(spec: WatchSpec, where?: string, reading = ""): string {
+	const ending = spec.expires && spec.mode !== "time" ? ` If it hasn't woken you by ${when(spec.expires)}, it ends then and wakes you with its latest reading.` : "", on = where ? ` on ${where}` : "";
 	const then = spec.keep ? "; it keeps watching, and wakes you for each later one, until stopped" : "; the watch then ends";
 	const text = spec.mode === "time" ? `Watching as ${spec.id}: you'll be woken at ${when(spec.at!)}.`
 		: spec.program !== undefined ? `Watching as ${spec.id}${on}, running the program every ${interval(spec.every!)}: you'll be woken when ${spec.wakeWhen ? "a run's result shows that" : "its result changes"}${then}.${ending}`
 		: spec.mode === "change" ? `Watching as ${spec.id}${on}, every ${interval(spec.every!)}: you'll be woken when ${spec.wakeWhen ? "a run's output shows that" : "its output changes"}${then}.${ending}`
 		: `Watching as ${spec.id}${on}: you'll be woken ${spec.wakeWhen ? "when its output shows that" : "with its new output"}, and when it ends.${ending}${spec.log ? ` Output: ${spec.log}` : ""}`;
-	return `${text} End your turn now unless you have other work.`;
+	return `${text}${reading ? `\n${reading}\n` : " "}End your turn now unless you have other work.`;
 }
 
