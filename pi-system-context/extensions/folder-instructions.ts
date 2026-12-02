@@ -70,6 +70,8 @@ export default function folderInstructions(pi: ExtensionAPI): void {
 		if (shown.has(file) || !existsSync(file)) return [];
 		let text: string;
 		try { text = readFileSync(file, "utf8"); } catch { return []; }
+		// A TASKS.md whose last task was removed says nothing.
+		if (!text.trim()) return [];
 		shown.add(file);
 		const cut = text.length > MAX_CHARS ? `${text.slice(0, MAX_CHARS)}\n… (cut at ${MAX_CHARS} characters; read the file for the rest)` : text;
 		return [`${header}\n${cut.trim()}`];

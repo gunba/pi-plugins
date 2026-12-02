@@ -202,17 +202,17 @@ export class DeskClient implements WatchBackend {
 		return spec;
 	}
 
-	async call(input: Params, ctx: ExtensionContext, label?: string): Promise<string> {
+	async call(input: Params, ctx: ExtensionContext, label?: string, signal?: AbortSignal): Promise<string> {
 		const { close: asked, ...params } = input;
 		if (asked) { this.closing = true; this.publish(true); }
 		const closing = !asked ? "" : this.rows().length || params.command !== undefined || params.until !== undefined || params.program !== undefined
 			? " This conversation closes when this turn ends; Desk reopens it when a watch has news."
 			: " This conversation closes when this turn ends. It has no watches, so it stays closed until the user opens it.";
 		if (asked && Object.values(params).every(value => value === undefined)) return `${closing.trim()} ${this.list()}`;
-		return `${await this.start(params, ctx, label)}${closing}`;
+		return `${await this.start(params, ctx, label, signal)}${closing}`;
 	}
 
-	private async start(params: Omit<Params, "close">, ctx: ExtensionContext, label?: string): Promise<string> {
+	private async start(params: Omit<Params, "close">, ctx: ExtensionContext, label?: string, signal?: AbortSignal): Promise<string> {
 		const given = Object.entries(params).filter(([, value]) => value !== undefined).map(([key]) => key);
 		if (params.stop !== undefined) {
 			if (given.length > 1) throw new Error("stop takes no other parameters.");
@@ -245,10 +245,16 @@ export class DeskClient implements WatchBackend {
 		this.store.signal();
 		const row = await this.settled(id, START_WAIT_MS, ["new"]);
 		this.publish(true);
-		if (row?.state === "ended") throw new Error(`The watch could not start: ${row.reason ?? "Desk ended it"}.`);
+		// A first reading judged at once (the condition holds, or the check is broken) can end the watch before this sees it run.
+		const ended = (row: WatchRow, reading: string) => `${row.name} ended at once: ${row.reason ?? "Desk ended it"}.\n${reading}\nYou're woken with it too.`;
+		if (row?.state === "ended") {
+			const reading = await firstReading({ ...row.spec, id: row.name }, 0);
+			if (!reading) throw new Error(`The watch could not start: ${row.reason ?? "Desk ended it"}.`);
+			return ended(row, reading);
+		}
 		if (!row || row.state === "new") return `${startedText(spec)} Desk hasn't started it yet; it does once it is running.`;
-		const started = { ...row.spec, id: row.name };
-		return startedText(started, undefined, await firstReading(started));
+		const started = { ...row.spec, id: row.name }, reading = await firstReading(started, undefined, signal), now = this.store.get(id);
+		return now?.state === "ended" && reading ? ended(now, reading) : startedText(started, undefined, reading);
 	}
 
 	/** Whether an agent's computer name is this computer: its host name or its ID in the workspace. */

@@ -80,7 +80,8 @@ const RELAUNCH_MS = 60_000;
 /** A watch's key in its engine: Desk's id for it, which is unique on the computer, else its name. */
 const keyOf = (spec: WatchSpec) => spec.key ?? spec.id;
 /** Why a watch with an end ended there: the time the agent gave it for what it waits on. */
-const expiredReason = (spec: WatchSpec) => spec.mode === "change" ? "it reached the time you gave it without waking you" : "it expired";
+const expiredReason = (spec: WatchSpec) => spec.mode !== "change" ? "it expired"
+	: spec.keep ? "it reached the time you gave it" : "it reached the time you gave it without waking you";
 /** What a watch last showed: a re-run watch's latest reading, or another's latest lines. */
 function latest(active: { spec: WatchSpec; recent: string[] }): string {
 	if (active.spec.mode !== "change" || !active.spec.change) return active.recent.join("\n");
@@ -143,7 +144,7 @@ export class WatchEngine {
 		}
 		if (spec.expires !== undefined) {
 			if (spec.expires <= now) {
-				this.finishWith(active, `expired while ${this.owner.absent} wasn't running`, { kill: true });
+				this.finishWith(active, `expired while ${this.owner.absent} wasn't running`, { kill: true, output: latest(active) });
 				return;
 			}
 			this.at(active, spec.expires, () => this.finishWith(active, expiredReason(spec), { kill: true, output: latest(active) }));

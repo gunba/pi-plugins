@@ -160,7 +160,7 @@ export class Watches implements WatchBackend {
 	/** Program watches run with the context of a call the agent made in this process; a restart leaves them waiting. */
 	useContext(ctx: ExtensionToolContext): void { this.toolContext = ctx; }
 
-	async call(input: Params, ctx: ExtensionContext, label?: string): Promise<string> {
+	async call(input: Params, ctx: ExtensionContext, label?: string, signal?: AbortSignal): Promise<string> {
 		const { close: asked, ...params } = input;
 		// A program watch runs in this process, so the conversation can't sleep while one is active.
 		const programs = params.program !== undefined || this.engine.specs().some(spec => spec.program !== undefined);
@@ -174,7 +174,7 @@ export class Watches implements WatchBackend {
 			? " This conversation closes when this turn ends; Desk reopens it when a watch has news."
 			: " This conversation closes when this turn ends. It has no watches, so it stays closed until the user opens it.";
 		if (close && Object.values(params).every(value => value === undefined)) return `${closing.trim()} ${this.list()}`;
-		return `${await this.start(params, ctx, label)}${closing}`;
+		return `${await this.start(params, ctx, label, signal)}${closing}`;
 	}
 
 	keepOpen(): void {
@@ -183,7 +183,7 @@ export class Watches implements WatchBackend {
 		this.publish();
 	}
 
-	private async start(params: Omit<Params, "close">, ctx: ExtensionContext, label?: string): Promise<string> {
+	private async start(params: Omit<Params, "close">, ctx: ExtensionContext, label?: string, signal?: AbortSignal): Promise<string> {
 		const given = Object.entries(params).filter(([, value]) => value !== undefined).map(([key]) => key);
 		if (params.stop !== undefined) {
 			if (given.length > 1) throw new Error("stop takes no other parameters.");
@@ -212,7 +212,7 @@ export class Watches implements WatchBackend {
 		this.pi.appendEntry(WATCH_ENTRY, { op: "start", watch: spec } satisfies WatchRecord);
 		this.engine.arm(spec);
 		this.publish();
-		const text = startedText(spec, undefined, await firstReading(spec));
+		const text = startedText(spec, undefined, await firstReading(spec, undefined, signal));
 		return spec.program !== undefined ? text.replace(/(\s)End your turn now/, "$1It runs while this conversation is open. End your turn now") : text;
 	}
 
@@ -367,7 +367,7 @@ export default function watch(pi: ExtensionAPI): void {
 			+ "No arguments lists watches.",
 		parameters: Parameters,
 		executionMode: "sequential",
-		async execute(id, params: Params, _signal, _update, ctx) {
+		async execute(id, params: Params, signal, _update, ctx) {
 			const label = labels.get(id);
 			labels.delete(id);
 			if (!watches || watches.sessionId !== ctx.sessionManager.getSessionId()) throw new Error("Watches are not ready in this conversation.");
@@ -380,7 +380,7 @@ export default function watch(pi: ExtensionAPI): void {
 					+ "e.g. new Promise(r => setTimeout(r, 4000)); to wait longer, end your turn with a watch.");
 			watches.useContext(ctx);
 			// Programs get the sentence too; it lists the watches still active when one stops.
-			const text = await watches.call(params, ctx, label);
+			const text = await watches.call(params, ctx, label, signal);
 			return { content: [{ type: "text", text }], details: {} };
 		},
 	});

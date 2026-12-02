@@ -238,20 +238,19 @@ class PlanController {
 		const current = this.store.get();
 		if (!current) throw new Error("No current plan.");
 		const replacements = definition(params, current.steps);
-		let dropped: string[] = [], kept: string[] = [];
+		let dropped: string[] = [], kept: string[] = [], keptFor = "";
 		if (replacements.steps) {
 			const listed = new Set(replacements.steps.map(step => step.content.trim())), reworded = rewordings(current.steps, replacements.steps);
 			const left = current.steps.filter(step => step.status !== "completed" && !listed.has(step.content.trim()) && !reworded.has(step));
-			const existing = new Set(current.steps.map(step => step.content.trim())), key = `${current.id}\n${[...listed].sort().join("\n")}`;
+			const existing = new Set(current.steps.map(step => step.content.trim()));
+			// The same update again, statuses included, is the model confirming that it meant to remove them.
+			const key = `${current.id}\n${replacements.steps.map(step => `${step.status} ${step.content.trim()}`).sort().join("\n")}`;
 			if (left.length && listed.size && [...listed].every(content => existing.has(content)) && this.keptFor !== key) {
 				// A list of steps already there that leaves others out is the model sending only what it changed.
 				const sent = new Map(replacements.steps.map(step => [step.content.trim(), step]));
 				replacements.steps = current.steps.map(step => sent.get(step.content.trim()) ?? step);
-				kept = left.map(step => step.content); this.keptFor = key;
-			} else {
-				dropped = left.map(step => step.content);
-				if (this.keptFor === key) this.keptFor = "";
-			}
+				kept = left.map(step => step.content); keptFor = key;
+			} else dropped = left.map(step => step.content);
 		}
 		if (params.action !== "blocked" && params.blocked_reason !== undefined) throw new Error("blocked_reason is only valid with action blocked.");
 		const automaticRound = this.attempt?.admitted && this.attempt.planId === current.id && this.attempt.round === current.roundsStarted;
@@ -263,7 +262,7 @@ class PlanController {
 		const next = this.store.update(planRef, replacements, params.action === "edit" ? undefined
 			: params.action === "blocked" ? { operation: "block", reason: { code: "model-reported", message: params.blocked_reason! } }
 			: { operation: params.action });
-		if (Object.keys(replacements).length) { this.dropped = dropped; this.kept = kept; }
+		if (Object.keys(replacements).length) { this.dropped = dropped; this.kept = kept; this.keptFor = keptFor; }
 		if (this.topLevel && next) {
 			if (replacements.objective !== undefined && likeness(current.objective, replacements.objective) < REWORDED) this.notices.push(renderTaskChange(current));
 			if (params.action === "complete" && current.phase !== "complete") this.notices.push(renderTaskDone(next));
@@ -343,6 +342,7 @@ class PlanController {
 			this.epoch++; this.ctx = ctx; this.remote = getPresentation(this.pi); this.stopping = false; this.signature = "";
 			this.source = this.work.source("plan"); this.attempt = undefined; this.wrapup = undefined; this.lastStop = undefined;
 			this.sinceUpdate = 0; this.asked = undefined; this.seen = ""; this.noted = ""; this.modelSeen = lastShownPlan(ctx.sessionManager.getBranch());
+			this.keptFor = ""; this.kept = []; this.dropped = []; this.notices = []; this.refused = [];
 			this.store.restore(ctx.sessionManager.getBranch()); this.refreshUi();
 		};
 		this.pi.on("session_start", (_event, ctx) => restore(ctx));

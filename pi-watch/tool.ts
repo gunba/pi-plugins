@@ -2,7 +2,7 @@ import type { ExtensionAPI, ExtensionContext, ExtensionToolContext } from "@eare
 import { Type, type Static } from "typebox";
 import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { interval, MAX_COMMANDS, MAX_TIMES, parseTime, when, type Shell, type WatchSpec } from "./common.ts";
+import { clip, interval, MAX_COMMANDS, MAX_TIMES, parseTime, when, type Shell, type WatchSpec } from "./common.ts";
 
 /** What the watch tool takes and says, for both owners of watches: this process (index.ts) and Desk (desk.ts). */
 
@@ -76,7 +76,7 @@ export interface WatchBackend {
 	readonly bashFolder: string;
 	restore(): void;
 	close(shutdown?: boolean): void;
-	call(input: Params, ctx: ExtensionContext, label?: string): Promise<string>;
+	call(input: Params, ctx: ExtensionContext, label?: string, signal?: AbortSignal): Promise<string>;
 	useContext(ctx: ExtensionToolContext): void;
 	keepOpen(): void;
 	shell(): Shell;
@@ -135,23 +135,26 @@ const READING_CHARS = 2_000;
  * 2026 four watches had waited 11 to 17 days for something that could not happen: two whose job had finished before
  * their first run, so their reading never changed, and two whose command failed on a missing folder at every run.
  */
-export async function firstReading(spec: WatchSpec, wait = FIRST_READING_MS): Promise<string> {
+export async function firstReading(spec: WatchSpec, wait = FIRST_READING_MS, signal?: AbortSignal): Promise<string> {
 	if (spec.mode !== "change" || !spec.change) return "";
 	for (const until = Date.now() + wait; ;) {
 		let output: unknown;
 		try { output = (JSON.parse(readFileSync(spec.change, "utf8")) as { output?: unknown }).output; } catch { /* not written yet */ }
 		if (typeof output === "string") {
-			const text = output.trim() ? (output.length > READING_CHARS ? `${output.slice(0, READING_CHARS)}…` : output.trimEnd()) : "(no output)";
+			// The end, where the runner puts a failed run's exit code.
+			const text = output.trim() ? clip(output.trimEnd(), READING_CHARS) : "(no output)";
 			return `First reading${spec.wakeWhen ? "" : ", which only sets the baseline: a later change wakes you"}:\n${text}`;
 		}
-		if (Date.now() >= until) return "";
+		if (Date.now() >= until || signal?.aborted) return "";
 		await new Promise(resolve => setTimeout(resolve, 500));
 	}
 }
 
 /** What the agent is told when a watch starts; `reading` is its first reading, if any. */
 export function startedText(spec: WatchSpec, where?: string, reading = ""): string {
-	const ending = spec.expires && spec.mode !== "time" ? ` If it hasn't woken you by ${when(spec.expires)}, it ends then and wakes you with its latest reading.` : "", on = where ? ` on ${where}` : "";
+	const ending = !spec.expires || spec.mode === "time" ? ""
+		: spec.keep ? ` It ends at ${when(spec.expires)} and wakes you with its latest reading.`
+		: ` If it hasn't woken you by ${when(spec.expires)}, it ends then and wakes you with its latest reading.`, on = where ? ` on ${where}` : "";
 	const then = spec.keep ? "; it keeps watching, and wakes you for each later one, until stopped" : "; the watch then ends";
 	const text = spec.mode === "time" ? `Watching as ${spec.id}: you'll be woken at ${when(spec.at!)}.`
 		: spec.program !== undefined ? `Watching as ${spec.id}${on}, running the program every ${interval(spec.every!)}: you'll be woken when ${spec.wakeWhen ? "a run's result shows that" : "its result changes"}${then}.${ending}`

@@ -263,6 +263,18 @@ test("an update listing only steps already in the plan keeps the unfinished ones
 	await h.emit("session_shutdown");
 });
 
+test("only the same partial update sent again straight after removes the steps it leaves out", async () => {
+	// The repeat was matched by step names alone and never forgotten, so a later update naming the same steps with
+	// another status removed the rest.
+	const h = createExtensionHarness(); await h.start();
+	await executeTool(h, "create_plan", { objective: "Ship", steps: [{ content: "Study", status: "pending" }, { content: "Design", status: "pending" }, { content: "Release", status: "pending" }] });
+	await update(h, { action: "edit", steps: [{ content: "Study", status: "in_progress" }] });
+	await update(h, { action: "edit", steps: [{ content: "Study", status: "in_progress" }, { content: "Design", status: "pending" }, { content: "Release", status: "pending" }] });
+	await update(h, { action: "edit", steps: [{ content: "Study", status: "completed" }] });
+	assert.deepEqual((await read(h)).steps.map(step => [step.content, step.status]), [["Study", "completed"], ["Design", "pending"], ["Release", "pending"]]);
+	await h.emit("session_shutdown");
+});
+
 test("a reworded step is not reported as removed, and keeps its notes", async () => {
 	// 166 of 822 warnings about removed steps from 6 Nov to 2 Dec 2026 named only steps reworded in the same update.
 	const h = createExtensionHarness(); await h.start();
