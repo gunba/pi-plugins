@@ -30,6 +30,11 @@ Model tools:
   program made. An update that leaves out
   unfinished steps says so at the end of the next result, naming them, since a
   model that sends only its new steps would otherwise lose the rest unnoticed.
+  A step reworded in the same update (a new step sharing at least half its words
+  with one that is gone) is the same step: it isn't named, and it keeps its
+  notes. An update whose list names only steps already in the plan is a model
+  sending just what it changed, so the unfinished steps it leaves out are kept,
+  in place, and the next result says so; the same update sent again removes them.
   A plan call a program made that was refused is told the same way, in full: the
   program gets the refusal and seldom passes it on. An update that names no
   action is an edit.
@@ -65,6 +70,14 @@ A plan can complete with steps still open; they keep their recorded states.
 Finishing every step does not by itself prove the objective complete.
 `create_plan` while a plan is unfinished completes that plan, as it stands, and
 starts the new one.
+
+A new plan, or a new objective sharing less than half its words with the old one,
+means the task changed. The next result names the task it was and the steps it
+left undone, and asks the model to organise the folder of that work's project so
+it could be continued with no memory of the conversation: its `TASKS.md` (the
+global `AGENTS.md` sets out its form) and the files the work needs again, kept out
+of `/tmp`. Completing a plan asks the same for what is left, or to clear the task
+away if it is finished. Helpers (managed children) aren't asked.
 
 ## Continuation
 

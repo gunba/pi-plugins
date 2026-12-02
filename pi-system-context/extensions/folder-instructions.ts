@@ -10,6 +10,9 @@ const FILE_TOOLS = new Set(["read", "edit", "write"]);
 /** One folder's instructions are cut here; the agent can read the rest. */
 const MAX_CHARS = 24_000;
 const HEADER = /^Instructions for files under (.+) \(from (.+)\):$/gm;
+/** A project folder's unfinished tasks (the global AGENTS.md describes the file), shown with its instructions. */
+const TASKS = "TASKS.md";
+const TASKS_HEADER = /^Tasks in progress under (.+) \(from (.+)\):$/gm;
 
 const within = (folder: string, path: string) => { const step = relative(folder, path); return !step.startsWith("..") && !isAbsolute(step); };
 
@@ -23,6 +26,9 @@ const within = (folder: string, path: string) => { const step = relative(folder,
  * Saved tools (pi-tools/saved.ts) are listed the same way: a folder's with its instructions, and those of the
  * conversation's folder and for every folder with the conversation's first tool result. A saved tool written with a
  * syntax error is reported with the write.
+ *
+ * A folder's TASKS.md comes with its instructions, and those of the conversation's folder and the folders above it with
+ * the first tool result, so an agent whose context was compacted or which is new to the work sees what is in progress.
  */
 export default function folderInstructions(pi: ExtensionAPI): void {
 	let loaded: Set<string> | undefined, startListed = false;
@@ -36,6 +42,7 @@ export default function folderInstructions(pi: ExtensionAPI): void {
 			for (const part of entry.message.content as { type: string; text?: string }[]) {
 				if (part.type !== "text" || !part.text) continue;
 				for (const match of part.text.matchAll(HEADER)) shown.add(match[2]!);
+				for (const match of part.text.matchAll(TASKS_HEADER)) shown.add(match[2]!);
 				for (const match of part.text.matchAll(SAVED_HEADER)) shownTools.add(match[1]!);
 			}
 		}
@@ -58,6 +65,16 @@ export default function folderInstructions(pi: ExtensionAPI): void {
 		const files = event.systemPromptOptions?.contextFiles;
 		loaded = files ? new Set(files.map(file => resolve(file.path))) : undefined;
 	});
+	/** A file's text under a header, once per conversation (and again after a compaction). */
+	const once = (file: string, header: string): string[] => {
+		if (shown.has(file) || !existsSync(file)) return [];
+		let text: string;
+		try { text = readFileSync(file, "utf8"); } catch { return []; }
+		shown.add(file);
+		const cut = text.length > MAX_CHARS ? `${text.slice(0, MAX_CHARS)}\n… (cut at ${MAX_CHARS} characters; read the file for the rest)` : text;
+		return [`${header}\n${cut.trim()}`];
+	};
+	const tasks = (folder: string) => once(join(folder, TASKS), `Tasks in progress under ${folder} (from ${join(folder, TASKS)}):`);
 	/** The instructions not yet in the conversation for the folders from the top of the disk down to the file's. */
 	const instructions = (path: string, cwd: string): string[] => {
 		if (!loaded) return [];
@@ -70,13 +87,8 @@ export default function folderInstructions(pi: ExtensionAPI): void {
 		return folders.flatMap(folder => {
 			const name = NAMES.find(item => existsSync(join(folder, item)));
 			const file = name && join(folder, name);
-			const tools = savedListings([toolsFolder(folder)]);
-			if (!file || loaded!.has(file) || shown.has(file)) return tools;
-			let text: string;
-			try { text = readFileSync(file, "utf8"); } catch { return tools; }
-			shown.add(file);
-			const cut = text.length > MAX_CHARS ? `${text.slice(0, MAX_CHARS)}\n… (cut at ${MAX_CHARS} characters; read the file for the rest)` : text;
-			return [`Instructions for files under ${folder} (from ${file}):\n${cut.trim()}`, ...tools];
+			const own = !file || loaded!.has(file) ? [] : once(file, `Instructions for files under ${folder} (from ${file}):`);
+			return [...own, ...tasks(folder), ...savedListings([toolsFolder(folder)])];
 		});
 	};
 	pi.on("tool_result", (event, ctx) => {
@@ -100,7 +112,7 @@ export default function folderInstructions(pi: ExtensionAPI): void {
 		// The conversation's first result lists the saved tools of its folder, those above it, and for every folder.
 		if (!event.parentToolCallId && !startListed && loaded) {
 			startListed = true;
-			extra.push(...savedListings([...ancestors(ctx.cwd).map(toolsFolder), sharedTools()]));
+			extra.push(...ancestors(ctx.cwd).flatMap(tasks), ...savedListings([...ancestors(ctx.cwd).map(toolsFolder), sharedTools()]));
 		}
 		if (!extra.length) return;
 		return { content: [...event.content, ...extra.map(text => ({ type: "text" as const, text }))], structuredContent: event.structuredContent };

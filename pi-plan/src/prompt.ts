@@ -56,6 +56,38 @@ export function renderDroppedSteps(steps: readonly string[]): string {
 }
 
 /**
+ * Told after an update whose list named only steps already in the plan and left out unfinished ones: all 8 such updates
+ * recorded up to 2 Dec 2026 were a model sending just the steps it changed, and each put the rest back later.
+ */
+export function renderKeptSteps(steps: readonly string[]): string {
+	return `[Plan] Your last plan update listed only steps already in the plan, so the ${steps.length === 1 ? "unfinished step it left out was" : `${steps.length} unfinished steps it left out were`} kept: ${quoted(steps)}. `
+		+ `If you meant to remove ${steps.length === 1 ? "it" : "them"}, send the same update again.`;
+}
+
+const quoted = (steps: readonly string[]) => steps.map(step => JSON.stringify(step.length > 80 ? `${step.slice(0, 77)}…` : step)).join("; ");
+const shortText = (text: string) => JSON.stringify(text.length > 120 ? `${text.slice(0, 117)}…` : text);
+/** How a project folder holds its work, for an agent that may not have the global AGENTS.md that sets it out. */
+const KEEPING = "its TASKS.md (one section per unfinished task: who, goal, state, files, checks), with what the work needs again kept in the project rather than in /tmp";
+
+/**
+ * Told when the task changes: a new plan, or a new objective, replaces one. An agent juggling several kinds of work
+ * started 99 of 230 plans from 6 Nov to 2 Dec 2026 over one still open, and the 192 unfinished steps left behind went
+ * unmentioned; Jordan had been asking agents to tidy their folders so they could pick work up again.
+ */
+export function renderTaskChange(previous: Pick<PlanSnapshot, "objective" | "steps" | "phase">): string {
+	const open = previous.steps.filter(step => step.status !== "completed").map(step => step.content);
+	const state = open.length ? `, with ${open.length === 1 ? "a step" : `${open.length} steps`} not done: ${quoted(open)}` : previous.phase === "complete" ? ", which is finished" : "";
+	return `[Plan] The task changed. It was ${shortText(previous.objective)}${state}. Before going on, organise the folder of the project that work belongs to so it could be continued with no memory of this conversation: ${KEEPING}. If it is finished, remove its section and delete what it no longer needs.`;
+}
+
+/** Told when a plan is completed: its work may need recording, or clearing away. */
+export function renderTaskDone(plan: Pick<PlanSnapshot, "objective" | "steps">): string {
+	const open = plan.steps.filter(step => step.status !== "completed").map(step => step.content);
+	return `[Plan] Completed ${shortText(plan.objective)}${open.length ? ` with ${open.length === 1 ? "a step" : `${open.length} steps`} not done: ${quoted(open)}` : ""}. `
+		+ `If that work will go on, record what is left in its project's TASKS.md so it could be continued with no memory of this conversation; if it is finished, remove its section there and delete what it no longer needs.`;
+}
+
+/**
  * Told after plan calls a program made were refused: the program gets the refusal, and the model sees it only if the
  * program returns it, and then often cut short.
  */

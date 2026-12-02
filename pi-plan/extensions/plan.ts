@@ -9,10 +9,10 @@ import { PlanStore, PlanStateError } from "../src/store.ts";
 import { DEFAULT_BLOCKED_AFTER_ROUNDS, DEFAULT_MAX_PLAN_ROUNDS, PLAN_CHANGE_ENTRY, PLAN_COMMAND_ENTRY, PLAN_ROUND_MESSAGE } from "../src/constants.ts";
 import { type PlanRef, type PlanRoundIdentity, type PlanView } from "../src/domain.ts";
 import { branchContainsRound, decodePlanRoundDetails } from "../src/replay.ts";
-import { PLAN_CHECK_EVERY, REQUEST_CHECK_AFTER, renderDroppedSteps, renderPlanCheck, renderRequestCheck, renderPlanGuidance, renderPlanRoundPrompt, renderPlanWrapup, renderRefusedCalls, renderStepNotes } from "../src/prompt.ts";
+import { PLAN_CHECK_EVERY, REQUEST_CHECK_AFTER, renderDroppedSteps, renderKeptSteps, renderPlanCheck, renderRequestCheck, renderPlanGuidance, renderPlanRoundPrompt, renderPlanWrapup, renderRefusedCalls, renderStepNotes, renderTaskChange, renderTaskDone } from "../src/prompt.ts";
 import { CreateParameters, UpdateParameters, definition, preparePlanArguments, type CreateParams, type UpdateParams } from "../src/tools.ts";
 import { planControls, planPresentation } from "../src/presentation.ts";
-import { STEP_STATUSES, currentSteps, stepSummary } from "../src/steps.ts";
+import { REWORDED, STEP_STATUSES, currentSteps, likeness, rewordings, stepSummary } from "../src/steps.ts";
 
 interface Attempt extends PlanRoundIdentity { content: string; admitted: boolean }
 const ref = (plan: PlanView): PlanRef => ({ id: plan.id, revision: plan.revision });
@@ -100,6 +100,12 @@ class PlanController {
 	private noted = "";
 	/** Unfinished steps the model's last update left out, to tell it about on its next result. */
 	private dropped: string[] = [];
+	/** Unfinished steps kept although the model's last update left them out, as it named only steps already there. */
+	private kept: string[] = [];
+	/** The plan and step list of the update whose omissions were kept: the same update again removes them. */
+	private keptFor = "";
+	/** Told to the top-level model with its next result: its task changed or ended, so its folder may need tidying. */
+	private notices: string[] = [];
 	/** Plan calls a program made that failed, to tell the model with the program's result: the program may not pass them on. */
 	private refused: { tool: string; reason: string }[] = [];
 	private seen = "";
@@ -232,8 +238,21 @@ class PlanController {
 		const current = this.store.get();
 		if (!current) throw new Error("No current plan.");
 		const replacements = definition(params, current.steps);
-		const kept = replacements.steps && new Set(replacements.steps.map(step => step.content.trim()));
-		const dropped = kept ? current.steps.filter(step => step.status !== "completed" && !kept.has(step.content.trim())).map(step => step.content) : [];
+		let dropped: string[] = [], kept: string[] = [];
+		if (replacements.steps) {
+			const listed = new Set(replacements.steps.map(step => step.content.trim())), reworded = rewordings(current.steps, replacements.steps);
+			const left = current.steps.filter(step => step.status !== "completed" && !listed.has(step.content.trim()) && !reworded.has(step));
+			const existing = new Set(current.steps.map(step => step.content.trim())), key = `${current.id}\n${[...listed].sort().join("\n")}`;
+			if (left.length && listed.size && [...listed].every(content => existing.has(content)) && this.keptFor !== key) {
+				// A list of steps already there that leaves others out is the model sending only what it changed.
+				const sent = new Map(replacements.steps.map(step => [step.content.trim(), step]));
+				replacements.steps = current.steps.map(step => sent.get(step.content.trim()) ?? step);
+				kept = left.map(step => step.content); this.keptFor = key;
+			} else {
+				dropped = left.map(step => step.content);
+				if (this.keptFor === key) this.keptFor = "";
+			}
+		}
 		if (params.action !== "blocked" && params.blocked_reason !== undefined) throw new Error("blocked_reason is only valid with action blocked.");
 		const automaticRound = this.attempt?.admitted && this.attempt.planId === current.id && this.attempt.round === current.roundsStarted;
 		if (params.action === "blocked" && automaticRound && current.roundsStarted < DEFAULT_BLOCKED_AFTER_ROUNDS)
@@ -244,7 +263,11 @@ class PlanController {
 		const next = this.store.update(planRef, replacements, params.action === "edit" ? undefined
 			: params.action === "blocked" ? { operation: "block", reason: { code: "model-reported", message: params.blocked_reason! } }
 			: { operation: params.action });
-		if (Object.keys(replacements).length) this.dropped = dropped;
+		if (Object.keys(replacements).length) { this.dropped = dropped; this.kept = kept; }
+		if (this.topLevel && next) {
+			if (replacements.objective !== undefined && likeness(current.objective, replacements.objective) < REWORDED) this.notices.push(renderTaskChange(current));
+			if (params.action === "complete" && current.phase !== "complete") this.notices.push(renderTaskDone(next));
+		}
 		if (automaticRound && (params.action === "complete" || params.action === "blocked")) this.wrapup = renderPlanWrapup(next!, params.blocked_reason);
 		return next;
 	}
@@ -266,7 +289,11 @@ class PlanController {
 		this.pi.registerTool({
 			name: "create_plan", label: "Create Plan", description: "Create the plan.",
 			promptGuidelines: guidance, parameters: CreateParameters, prepareArguments: preparePlanArguments, executionMode: "sequential",
-			execute: async (_id, params: CreateParams, _signal, _update, ctx) => this.run(ctx, () => this.shown(this.store.create({ ...definition(params), objective: params.objective }))),
+			execute: async (_id, params: CreateParams, _signal, _update, ctx) => this.run(ctx, () => {
+				const previous = this.current(), plan = this.store.create({ ...definition(params), objective: params.objective });
+				if (previous && this.topLevel) this.notices.push(renderTaskChange(previous));
+				return this.shown(plan);
+			}),
 			renderCall: (params, theme) => call("Create plan", params, theme),
 			renderResult: renderer,
 		});
@@ -376,8 +403,9 @@ class PlanController {
 			// program, the program's result does.
 			const notes = plan && key ? renderStepNotes(plan) : "", fresh = notes !== this.noted ? notes : "";
 			this.noted = notes;
-			const dropped = [this.refused.length ? renderRefusedCalls(this.refused) : "", this.dropped.length ? renderDroppedSteps(this.dropped) : ""].filter(Boolean).join("\n");
-			this.dropped = []; this.refused = [];
+			const dropped = [this.refused.length ? renderRefusedCalls(this.refused) : "", this.dropped.length ? renderDroppedSteps(this.dropped) : "",
+				this.kept.length ? renderKeptSteps(this.kept) : "", ...this.notices].filter(Boolean).join("\n");
+			this.dropped = []; this.refused = []; this.kept = []; this.notices = [];
 			let text = dropped;
 			if (!plan || !key || PLAN_TOOL_NAMES.has(event.toolName)) { this.sinceUpdate = 0; this.asked = undefined; }
 			else {

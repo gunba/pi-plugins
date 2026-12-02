@@ -1,5 +1,5 @@
 import { Type, type Static } from "typebox";
-import { planSteps, type PlanStep } from "./steps.ts";
+import { planSteps, rewordings, type PlanStep } from "./steps.ts";
 
 // A plain string is a pending step: agents write a fresh plan's steps as a list of strings.
 const Step = Type.Union([Type.String(), Type.Object({
@@ -76,13 +76,16 @@ export function preparePlanArguments<T extends CreateParams | UpdateParams>(valu
 /** The plan fields a call sets; a step sent without detail keeps the detail it had in previous, matched by its text. */
 export function definition(params: CreateParams | UpdateParams, previous: readonly PlanStep[] = []) {
 	const kept = new Map(previous.flatMap(step => step.detail ? [[step.content, step.detail] as const] : []));
+	const steps = params.steps?.map(step => pending<PlanStep>(step));
+	// A reworded step keeps its notes too.
+	const reworded = new Map([...rewordings(previous, steps ?? [])].map(([old, step]) => [step, old.detail] as const));
 	const withDetail = (step: PlanStep): PlanStep => {
-		const detail = step.detail ?? kept.get(step.content.trim());
+		const detail = step.detail ?? kept.get(step.content.trim()) ?? reworded.get(step);
 		return detail === undefined ? { content: step.content, status: step.status } : { ...step, detail };
 	};
 	return {
 		...(params.objective === undefined ? {} : { objective: params.objective }),
-		...(params.steps === undefined ? {} : { steps: params.steps.map(step => withDetail(pending<PlanStep>(step))) }),
+		...(steps === undefined ? {} : { steps: steps.map(withDetail) }),
 		...(params.auto_continue === undefined ? {} : { autoContinue: params.auto_continue }),
 		...(params.max_rounds === undefined ? {} : { maxRounds: params.max_rounds }),
 	};

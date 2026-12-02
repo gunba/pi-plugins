@@ -196,6 +196,7 @@ test("a plan untouched for 25 of the model's tool calls is recalled in the next 
 	assert.equal((await read(h)).phase, "paused", "an edit leaves it paused");
 	// Work after a completed plan is work in no plan.
 	await update(h, { action: "complete" });
+	assert.match((await h.emit("tool_result", { toolName: "update_plan", toolCallId: "d", content: [], isError: false })).find(Boolean).content[0].text, /^\n\[Plan\] Completed "Ship the fix"/);
 	for (let index = 1; index < 25; index++) assert.equal(await call(), undefined);
 	assert.equal((await call()).content[1].text,
 		`\n[Plan check] 25 tool calls since the plan "Ship the fix" was completed; the work since is in no plan. If it has more than one step, create_plan for it now.`);
@@ -222,6 +223,7 @@ test("work after a new message from the user or another agent is checked against
 	for (let index = 0; index < 12; index++) assert.equal(await call(), undefined);
 	// After a completed plan, a request with more than one step needs a new one.
 	await update(h, { action: "complete" });
+	await h.emit("tool_result", { toolName: "update_plan", toolCallId: "d", content: [], isError: false });
 	await h.emit("message_end", { message: { role: "user", content: "Now port it to the other addon.", timestamp: Date.now() } });
 	for (let index = 1; index < 8; index++) assert.equal(await call(), undefined);
 	assert.equal((await call()).content[1].text, '\n[Plan check] 8 tool calls since the user\'s latest message, which came after the plan "Ship the fix" was completed. If it asked for work with more than one step, create_plan for it now.');
@@ -244,12 +246,59 @@ test("an update that leaves out unfinished steps says so in the next result, sin
 	await h.emit("session_shutdown");
 });
 
+test("an update listing only steps already in the plan keeps the unfinished ones it leaves out, until it is sent again", async () => {
+	// All 8 such updates recorded up to 2 Dec 2026 were a model sending only the steps it changed; each put the rest back.
+	const h = createExtensionHarness(); await h.start();
+	await executeTool(h, "create_plan", { objective: "Ship", steps: [{ content: "Study", status: "in_progress" }, { content: "Design", status: "pending" }, { content: "Release", status: "pending" }] });
+	const changed = { action: "edit", steps: [{ content: "Study", status: "completed" }, { content: "Design", status: "in_progress" }] };
+	await update(h, changed);
+	assert.deepEqual((await read(h)).steps.map(step => [step.content, step.status]), [["Study", "completed"], ["Design", "in_progress"], ["Release", "pending"]]);
+	const call = async () => (await h.emit("tool_result", { toolName: "codemode", toolCallId: `c${Math.random()}`, content: [{ type: "text", text: "ok" }], isError: false }))
+		.find(result => result !== undefined);
+	assert.equal((await call()).content[1].text, '\n[Plan] Your last plan update listed only steps already in the plan, so the unfinished step it left out was kept: "Release". '
+		+ "If you meant to remove it, send the same update again.");
+	await update(h, changed);
+	assert.deepEqual((await read(h)).steps.map(step => step.content), ["Study", "Design"]);
+	assert.match((await call()).content[1].text, /removed an unfinished step: "Release"/);
+	await h.emit("session_shutdown");
+});
+
+test("a reworded step is not reported as removed, and keeps its notes", async () => {
+	// 166 of 822 warnings about removed steps from 6 Nov to 2 Dec 2026 named only steps reworded in the same update.
+	const h = createExtensionHarness(); await h.start();
+	await executeTool(h, "create_plan", { objective: "Ship", steps: [{ content: "Design the sidebar", status: "in_progress", detail: "Use the grid" }, { content: "Release", status: "pending" }] });
+	await update(h, { action: "edit", steps: [{ content: "Design the sidebar layout", status: "in_progress" }, { content: "Release", status: "pending" }] });
+	assert.equal((await read(h)).steps[0].detail, "Use the grid");
+	const result = (await h.emit("tool_result", { toolName: "codemode", toolCallId: "c1", content: [{ type: "text", text: "ok" }], isError: false })).find(item => item !== undefined);
+	assert.doesNotMatch(result?.content[1]?.text ?? "", /removed/);
+	await h.emit("session_shutdown");
+});
+
+test("a new plan, a new objective and a completed plan remind the model to leave the work's folder ready to resume", async () => {
+	// 99 of 230 plans from 6 Nov to 2 Dec 2026 started over one still open; its 192 unfinished steps went unmentioned.
+	const h = createExtensionHarness(); await h.start();
+	const call = async () => (await h.emit("tool_result", { toolName: "codemode", toolCallId: `c${Math.random()}`, content: [{ type: "text", text: "ok" }], isError: false }))
+		.find(result => result !== undefined)?.content[1]?.text ?? "";
+	await executeTool(h, "create_plan", { objective: "Ship the sidebar", steps: [{ content: "Design", status: "completed" }, { content: "Release", status: "pending" }] });
+	assert.equal(await call(), "");
+	await executeTool(h, "create_plan", { objective: "Fix the login page", steps: ["Find the bug"] });
+	assert.match(await call(), /^\n\[Plan\] The task changed\. It was "Ship the sidebar", with a step not done: "Release"\. Before going on, organise the folder .* TASKS\.md/);
+	await update(h, { action: "edit", objective: "Fix the login page's redirect" });
+	assert.equal(await call(), "", "a reworded objective is the same task");
+	await update(h, { action: "edit", objective: "Write the quarterly report" });
+	assert.match(await call(), /The task changed\. It was "Fix the login page's redirect", with a step not done: "Find the bug"/);
+	await update(h, { action: "complete" });
+	assert.match(await call(), /^\n\[Plan\] Completed "Write the quarterly report" with a step not done: "Find the bug"\. If that work will go on, record what is left/);
+	await h.emit("session_shutdown");
+});
+
 test("a plan call a program made that was refused is told to the model with the program's result", async () => {
 	// Programs seldom pass on a plan call's failure, and codemode's own line cuts it short: 23 updates in three days were
 	// refused without the model learning why, most after a restart, which forgot that the model had seen the plan.
 	const h = createExtensionHarness(); await h.start();
 	await executeTool(h, "create_plan", { objective: "Ship", steps: [{ content: "Build", status: "in_progress" }] });
 	await update(h, { action: "complete" });
+	await h.emit("tool_result", { toolName: "update_plan", toolCallId: "d", content: [], isError: false });
 	const refusal = "The plan is complete, so it no longer tracks work. For new work, create_plan with its objective and steps.";
 	await assert.rejects(update(h, { action: "edit", steps: [{ content: "Build", status: "completed" }, "Next thing"] }), new RegExp(refusal.slice(0, 40)));
 	assert.equal((await update(h, { action: "edit", steps: [{ content: "Build", status: "completed" }] })).details.plan.phase, "complete", "final states are taken");
