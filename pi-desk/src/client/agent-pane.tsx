@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useVirtualizer } from "@tanstack/react-virtual";
-import type { UiAction, UiConversation, UiDetails, UiValue } from "../../../pi-ui/index.ts";
+import type { UiAction, UiConversation } from "../../../pi-ui/index.ts";
 import type { ChatMessage, HistoryPage, SessionView, ViewSnapshot, WorkerCommand } from "../shared/protocol.ts";
 import { api } from "./connection.ts";
 import { useConfirmation } from "./confirmation.tsx";
@@ -13,119 +12,118 @@ import { agentInventory, type AgentRow } from "./agent-inventory.ts";
 import { reportDeskError } from "./desk-status.ts";
 import { WorkspaceActions } from "./workspace-actions.tsx";
 import { ActionMenu } from "./action-menu.tsx";
-import { Icon } from "./icons.tsx";
 import { activityLabel } from "./activity.ts";
-import { SettingControl } from "./settings-controls.tsx";
-import { useMedia } from "./surfaces.tsx";
 
 const data = (view: ViewSnapshot) => view.data as UiConversation;
 const empty: CachedMessage[] = [];
 type Receipt = { id: string; activation: string; generation: string; command: WorkerCommand };
 
-export function AgentPane({ session, context, views, history, historyInitiallyOpen = false, focused, choose, connected, epoch, messages, onLatest, renderMessage, answer, openView }: {
+/**
+ * The agents a conversation started: a plain list, working ones first, that opens one agent's conversation in the
+ * pane, with a way back to the list. The pane opens on the list unless it was opened for a particular agent.
+ */
+export function AgentPane({ session, context, views, history, focused, choose, connected, epoch, messages, onLatest, renderMessage, answer, openView }: {
 	context: string;
-	session: SessionView; views: ViewSnapshot[]; history?: ViewSnapshot; historyInitiallyOpen?: boolean;
+	session: SessionView; views: ViewSnapshot[]; history?: ViewSnapshot;
 	focused: string; choose: (id: string) => void; connected: boolean; epoch: number;
 	messages: Record<string, CachedMessage[]>; onLatest: (source: string | undefined, page: HistoryPage) => void;
 	renderMessage: (message: ChatMessage, source: string, results: Record<string, ChatMessage>, thinking?: ChatMessage[], traceContinues?: boolean) => ReactNode; answer: (id: string) => void;
 	openView: (id: string) => void;
 }) {
-	// Beside the conversation the list stays in view; as an overlay on a narrow screen it folds away while writing.
-	const narrow = useMedia("(max-width: 1180px)");
-	const [search, setSearch] = useState(""), [folded, setFolded] = useState(!historyInitiallyOpen && !!focused);
-	const listing = !narrow || !folded;
-	const [historyOpen, setHistoryOpen] = useState(historyInitiallyOpen), [opening, setOpening] = useState("");
-	const [limitOpen, setLimitOpen] = useState(false);
-	const requested = useRef(new Set<string>());
+	const [search, setSearch] = useState(""), [failed, setFailed] = useState("");
+	const requested = useRef(new Set<string>()), pane = useRef<HTMLDivElement>(null);
 	const confirmation = useConfirmation(`${session.key}:${session.activation}:${session.ui?.generation}:${connected}`);
-	const { current, history: previous, historyView, total } = agentInventory([...views, ...(history ? [history] : [])]);
+	const { current, history: previous, historyView } = agentInventory([...views, ...(history ? [history] : [])]);
 	const selected = views.find(view => view.id === focused);
-	const matches = (row: AgentRow) => `${row.title} ${row.subtitle ?? ""} ${row.status}`.toLowerCase().includes(search.toLowerCase());
-	const currentRows = current.map(view => ({ id: view.id, title: view.title, subtitle: data(view).activity ?? data(view).subtitle, status: data(view).status, view }));
-	const limitView = session.ui?.views.find(view => view.id === "agent-limit" && !view.scope);
-	const slots = (historyView?.data as UiDetails | undefined)?.fields?.find(field => field.label === "Live agent slots")?.value;
-	const manage = async (action: UiAction, value?: UiValue, view = historyView) => {
-		if (!view || !session.ui || !connected || view.working) return;
+	const matches = (row: AgentRow) => `${row.title} ${row.subtitle ?? ""}`.toLowerCase().includes(search.toLowerCase());
+	// A working agent that asked a question shows that, as its conversation does.
+	const asking = (view: ViewSnapshot) => !!data(view).scope && !!session.ui?.interactions.some(question => question.scope?.id === data(view).scope);
+	const working = current.map(view => ({ id: view.id, title: view.title, subtitle: data(view).activity, status: asking(view) ? "waiting" : data(view).status, view }));
+	const manage = async (action: UiAction) => {
+		if (!historyView || !session.ui || !connected || historyView.working) return;
 		if (action.destructive && !await confirmation.request({ title: `${action.label}?`, context, accept: action.label,
 			body: <p>Changes this conversation's agent launch settings. Existing agents keep their saved settings.</p> })) return;
-		try { await api(`/sessions/${session.key}/command`, { id: crypto.randomUUID(), generation: session.ui.generation,
-			command: { kind: "action", view: view.id, revision: view.revision, action: action.id, value } }); }
+		const view = historyView, generation = session.ui?.generation;
+		if (!connected || !generation) return;
+		try { await api(`/sessions/${session.key}/command`, { id: crypto.randomUUID(), generation,
+			command: { kind: "action", view: view.id, revision: view.revision, action: action.id } }); }
 		catch (error) { reportDeskError(error); }
 	};
+	// A finished agent's conversation is loaded from its saved history when it is first opened.
 	const open = async (row: AgentRow) => {
-		choose(row.id); setFolded(true);
+		choose(row.id);
 		if (row.view || !row.action || !historyView || !connected || !session.ui) return;
-		requested.current.add(row.id); setOpening(row.id);
+		requested.current.add(row.id); setFailed("");
 		try {
 			await api(`/sessions/${session.key}/command`, { id: crypto.randomUUID(), generation: session.ui.generation,
 				command: { kind: "action", view: historyView.id, revision: historyView.revision, action: row.action.id } });
-		} catch (error) { reportDeskError(error); }
-		finally { setOpening(""); }
+		} catch (error) { reportDeskError(error); setFailed(row.id); }
 	};
-	useEffect(() => { setHistoryOpen(historyInitiallyOpen); }, [historyInitiallyOpen]);
-	useEffect(() => { if (!focused && current.length) choose(current[0]!.id); }, [focused, current]);
 	useEffect(() => {
 		const row = previous.find(row => row.id === focused);
 		if (!selected && row && connected && !requested.current.has(focused)) {
 			requested.current.add(focused); void open(row);
 		}
 	}, [focused, selected, historyView, connected]);
-	return <div className="agent-pane">
-		<div className="agent-picker-heading">
-			{narrow ? <button type="button" aria-expanded={listing} onClick={() => setFolded(listing)}><Icon name="layers" />Agents <span>{total}</span><span aria-hidden="true">{listing ? "⌃" : "⌄"}</span></button>
-				: <strong>Agents <span>{total}</span></strong>}
-			<span className="agent-parent" title={context}>{context}</span>
-			{/* The limit is changed rarely; it opens from the slot count. */}
-			{connected && slots && limitView ? <button type="button" className="agent-slots" aria-expanded={limitOpen} title="Live agent limit"
-				onClick={() => setLimitOpen(!limitOpen)}>{slots} live slots</button>
-				: <span className="muted">{connected ? slots ? `${slots} live slots` : `${current.length} current` : "Disconnected"}</span>}
-			{listing && historyView && <WorkspaceActions view={historyView} disabled={!connected || !!historyView.working} invoke={action => void manage(action)} />}
-		</div>
-		{listing && limitOpen && limitView && (limitView.data as UiDetails).controls?.map(control => <SettingControl key={control.action.id} control={control}
-			disabled={!connected || !!limitView.working} invoke={(action, value) => void manage(action, value, limitView)} />)}
-		{listing && <div className="agent-picker">
-			{total > 8 && <div className="agent-filter"><input aria-label="Find an agent" placeholder="Find an agent" value={search} onChange={event => setSearch(event.target.value)} /></div>}
-			<AgentList rows={currentRows.filter(matches)} focused={focused} label="Current agents" empty="No active or queued agents." open={row => void open(row)} />
-			{previous.length > 0 && <details className="agent-history" open={historyOpen} onToggle={event => setHistoryOpen(event.currentTarget.open)}>
-				<summary>Previous agents ({previous.length})</summary>
-				{historyOpen && <AgentList rows={previous.filter(matches)} focused={focused} label="Previous agents" empty="No matching previous agents." open={row => void open(row)} />}
-			</details>}
-		</div>}
+	// Moving between the list and a conversation keeps the keyboard in the pane, unless it is elsewhere.
+	useEffect(() => {
+		const active = document.activeElement;
+		if (active && active !== document.body && !pane.current?.contains(active)) return;
+		pane.current?.querySelector<HTMLElement>(focused ? ".agent-back" : ".agent-row")?.focus({ preventScroll: true });
+	}, [focused]);
+	// A finished agent's conversation arrives a moment after it is asked for.
+	const loading = !selected && failed !== focused && previous.some(row => row.id === focused);
+	if (focused) return <div className="agent-pane" ref={pane}>
 		{selected && session.ui ? <AgentConversation key={`${selected.id}:${session.ui.generation}`} session={session} context={context} view={selected}
-			connected={connected} epoch={epoch} messages={messages} onLatest={onLatest} renderMessage={renderMessage} answer={answer} onEditing={() => setFolded(true)} openView={openView} />
-			: <p className="muted">{opening ? "Opening saved history…" : focused ? "Choose an agent to open its saved history." : "Active agents appear here. Earlier work stays in Previous agents."}</p>}
+			connected={connected} epoch={epoch} messages={messages} onLatest={onLatest} renderMessage={renderMessage} answer={answer} back={() => choose("")} openView={openView} />
+			: <><header className="agent-conversation-heading"><button type="button" className="agent-back" onClick={() => choose("")}>← Agents</button></header>
+				<p className="muted">{loading ? "Opening its conversation…" : "This agent's conversation isn't available."}</p></>}
+		{confirmation.dialog}
+	</div>;
+	return <div className="agent-pane" ref={pane}>
+		<div className="agent-toolbar">
+			{working.length + previous.length > 12 && <input aria-label="Find an agent" placeholder="Find an agent" value={search} onChange={event => setSearch(event.target.value)} />}
+			{historyView && <WorkspaceActions view={historyView} disabled={!connected || !!historyView.working} invoke={action => void manage(action)} />}
+		</div>
+		<div className="agent-lists">
+			<AgentList rows={working.filter(matches)} label="Working" empty={search ? "No working agents match." : "No agents are working."} open={row => void open(row)} activity />
+			{previous.length > 0 && <>
+				<h3 className="agent-section">Finished</h3>
+				<AgentList rows={previous.filter(matches)} label="Finished" empty="No finished agents match." open={row => void open(row)} />
+			</>}
+		</div>
 		{confirmation.dialog}
 	</div>;
 }
 
-const ROW = 32;
-function AgentList({ rows, focused, label, empty, open }: {
-	rows: AgentRow[]; focused: string; label: string; empty: string; open: (row: AgentRow) => void;
-}) {
-	const list = useRef<HTMLDivElement>(null);
-	const virtual = useVirtualizer({ count: rows.length, getScrollElement: () => list.current, estimateSize: () => ROW, overscan: 3,
-		getItemKey: index => rows[index]!.id });
-	useEffect(() => { virtual.scrollToOffset(0); }, [rows.length]);
-	return <div className="agent-list" ref={list} aria-label={label} style={{ height: `min(${Math.min(6 * ROW, Math.max(ROW, rows.length * ROW))}px, 24dvh)` }}>
-		{!rows.length && <p className="muted">{empty}</p>}
-		<div style={{ height: virtual.getTotalSize(), position: "relative" }}>
-			{virtual.getVirtualItems().map(item => {
-				const row = rows[item.index]!;
-				return <button type="button" className={`agent-row${row.id === focused ? " selected" : ""}`} key={item.key}
-					aria-pressed={row.id === focused} style={{ position: "absolute", top: 0, width: "100%", height: item.size, transform: `translateY(${item.start}px)` }}
-					title={row.subtitle} onClick={() => open(row)}><span className={`status-dot ${row.status}`} /><strong>{row.title}</strong>
-					<small>{row.subtitle}</small><span>{activityLabel(row.status)}</span></button>;
-			})}
-		</div>
-	</div>;
+/** What a row says of an agent's state: only what needs a look, since its place in the list says the rest. */
+function rowState(status: string): string {
+	switch (status) {
+		case "waiting": case "attention": case "error": case "failed": case "interrupted": return activityLabel(status);
+		case "aborted": return "Stopped";
+		default: return "";
+	}
 }
 
-function AgentConversation({ session, context, view, connected, epoch, messages, onLatest, renderMessage, answer, onEditing, openView }: {
+/** Agents as rows of a name and what they are doing; a working agent's activity shows under its name. */
+function AgentList({ rows, label, empty, open, activity = false }: {
+	rows: AgentRow[]; label: string; empty: string; open: (row: AgentRow) => void; activity?: boolean;
+}) {
+	if (!rows.length) return <p className="muted agent-empty">{empty}</p>;
+	return <ul className="agent-rows" aria-label={label}>
+		{rows.map(row => <li key={row.id}><button type="button" className="agent-row" title={row.subtitle} onClick={() => open(row)}>
+			<span className={`status-dot ${row.status}`} /><span className="agent-row-text"><strong>{row.title}</strong>
+				{activity && row.subtitle && <small>{row.subtitle}</small>}</span>
+			{rowState(row.status) && <span className="agent-row-status">{rowState(row.status)}</span>}</button></li>)}
+	</ul>;
+}
+
+function AgentConversation({ session, context, view, connected, epoch, messages, onLatest, renderMessage, answer, back, openView }: {
 	context: string;
 	session: SessionView; view: ViewSnapshot; connected: boolean; epoch: number; messages: Record<string, CachedMessage[]>;
 	onLatest: (source: string | undefined, page: HistoryPage) => void; renderMessage: (message: ChatMessage, source: string, results: Record<string, ChatMessage>, thinking?: ChatMessage[], traceContinues?: boolean) => ReactNode;
 	answer: (id: string) => void;
-	onEditing: () => void;
+	back: () => void;
 	openView: (id: string) => void;
 }) {
 	const item = data(view), source = item.transcript;
@@ -188,7 +186,8 @@ function AgentConversation({ session, context, view, connected, epoch, messages,
 		catch (error) { if (live.current) reportDeskError(error); }
 	};
 	return <div className="agent-conversation">
-		<header className="agent-review-heading"><span className={`status-dot ${questions.length ? "waiting" : item.status}`} />
+		<header className="agent-conversation-heading"><button type="button" className="agent-back" aria-label="All agents" title="All agents" onClick={back}>←</button>
+			<span className={`status-dot ${questions.length ? "waiting" : item.status}`} />
 			<h3 title={view.title}>{view.title}</h3>
 			<span className="agent-current-status">{questions.length ? "Needs input" : activityLabel(item.status)}{item.activity ? ` · ${item.activity}` : ""}</span>
 			<button type="button" className="quiet-action" aria-expanded={facts} onClick={() => setFacts(!facts)}>Details</button>
@@ -216,7 +215,6 @@ function AgentConversation({ session, context, view, connected, epoch, messages,
 			})()}>Discard draft</button>
 		</div>}
 		{(messaging.length > 0 || draft || receipt) && <form className="composer agent-composer"
-			onFocus={() => { if (matchMedia("(max-width: 1180px)").matches) onEditing(); }}
 			onSubmit={event => { event.preventDefault(); void send(delivery); }}>
 			<textarea aria-label={`Message ${view.title}`} placeholder={primary ? `Message ${view.title}…` : "This agent cannot receive messages now"}
 				value={draft} disabled={sending} rows={2} maxLength={1_000_000} onChange={event => edit(event.target.value)}

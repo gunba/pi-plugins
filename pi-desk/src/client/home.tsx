@@ -9,6 +9,7 @@ import { sessionKey, type WorkspaceState } from "./workspace.ts";
 import { HomePage } from "./home-page.tsx";
 import { Icon } from "./icons.tsx";
 import { Modal } from "./surfaces.tsx";
+import { dragPaneWidth, resetPaneWidth } from "./pane-width.ts";
 import { AttachmentList, useAttachments } from "./attachments.tsx";
 import { DictationButton, dictationComputer, withDictation } from "./dictation.tsx";
 import { withDictationNote } from "../shared/dictation-note.ts";
@@ -178,6 +179,8 @@ export function Home({ host, connected, openConversation, openNavigation }: {
 		<div ref={body} className={`home-body${chatOpen ? " chat-open" : ""}`} style={{ "--home-chat-share": `${share * 100}%` } as CSSProperties}>
 		<HomePage page={snapshot.page ?? ""} work={snapshot.work ?? NONE} watches={snapshot.watches ?? NONE} open={openWork} openWatches={openWatches} change={changePage} />
 		<section className="home-chat" aria-label="Talk to Home">
+			{chatOpen && <div className="pane-resize home-chat-resize" aria-hidden="true" title="Drag to resize · double-click for the usual width"
+				onPointerDown={event => dragPaneWidth(event, event.currentTarget.parentElement, "--home-chat")} onDoubleClick={() => resetPaneWidth("--home-chat")} />}
 			{chatOpen && <div className="home-split" role="separator" aria-orientation="horizontal" aria-label="Resize the conversation" tabIndex={0}
 				aria-valuemin={20} aria-valuemax={85} aria-valuenow={Math.round(share * 100)} onPointerDown={drag}
 				onKeyDown={event => { if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); resize(share + (event.key === "ArrowUp" ? 0.05 : -0.05)); } }} />}

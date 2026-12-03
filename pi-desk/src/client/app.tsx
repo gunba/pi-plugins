@@ -104,6 +104,7 @@ export function App({ account }: { account?: BrowserAccount }) {
   const [panel, setPanel] = useState<
     "settings" | "view" | "agents" | undefined
   >();
+  const panelRef = useRef(panel); panelRef.current = panel;
   // Changes and shown work open beside the conversation; hidden stays hidden until the agent shows something new.
   const [workHidden, setWorkHidden] = useState(() => workHiddenFor(localStorage.getItem("pi-desk:selected") ?? ""));
   const [workSelected, setWorkSelected] = useState<string>();
@@ -115,7 +116,6 @@ export function App({ account }: { account?: BrowserAccount }) {
   const [focusedView, setFocusedView] = useState("");
   const [settingsSection, setSettingsSection] = useState("general");
   const [focusedAgent, setFocusedAgent] = useState("");
-  const [agentHistoryOpen, setAgentHistoryOpen] = useState(false);
   const autoAgents = useRef("");
   const [draft, setDraft] = useState("");
   const [deliveryMode, setDeliveryMode] = useState(() => readDelivery(localStorage));
@@ -207,9 +207,10 @@ export function App({ account }: { account?: BrowserAccount }) {
   const agentViews = (ui?.views ?? []).filter(view => view.kind === "conversation");
   const activeAgents = agentViews.filter(view => (view.data as UiConversation).active).length;
   const { historyView: agentHistory, total: totalAgents } = agentInventory(ui?.views ?? []);
-  const chooseAgent = (id: string) => { setFocusedAgent(id); localStorage.setItem(`pi-desk:agent-selection:${selected}`, id); };
-  const openAgentPane = (id?: string, history = false) => { if (id) chooseAgent(id); setAgentHistoryOpen(history); setPanel("agents"); };
-  useEffect(() => { setFocusedAgent(localStorage.getItem(`pi-desk:agent-selection:${selected}`) ?? ""); }, [selected]);
+  const chooseAgent = setFocusedAgent;
+  // The pane opens on its list unless it is opened for one agent.
+  const openAgentPane = (id?: string) => { setFocusedAgent(id ?? ""); setPanel("agents"); };
+  useEffect(() => { setFocusedAgent(""); }, [selected, session?.activation]);
   const settingsForms = (ui?.interactions ?? []).filter(interaction => interaction.settings);
   // Those Desk keeps while the conversation sleeps included: answering one reopens it.
   const questions = session ? openQuestions(session) : [];
@@ -367,7 +368,7 @@ export function App({ account }: { account?: BrowserAccount }) {
   }, [selected, loadedWork]);
   const showWorkPane = !homeSelected && (wideWorkspace || mobileWorkOpen) && !!session && !workHidden && paneItems.length + loadedLinks.length > 0 && (!panel || settings);
   useEffect(() => {
-    if (panel === "view" && focusedView === "subagents") setPanel("agents");
+    if (panel === "view" && focusedView === "subagents") openAgentPane();
     if (panel === "view" && agentViews.some(view => view.id === focusedView)) { chooseAgent(focusedView); setPanel("agents"); }
     const activation = `${selected}:${session?.activation}`;
     if (activeAgents && autoAgents.current !== activation) {
@@ -375,7 +376,7 @@ export function App({ account }: { account?: BrowserAccount }) {
       // Working agents open beside the conversation wherever the panel fits beside it (not as a dialog) and that
       // side is free: no other panel, and no changes shown there.
       if (!panel && !showWorkPane && !document.activeElement?.matches("input,textarea,[contenteditable=true]")
-        && matchMedia("(min-width:1181px)").matches) setPanel("agents");
+        && matchMedia("(min-width:1181px)").matches) openAgentPane();
     }
   }, [panel, focusedView, activeAgents, selected, session?.activation, ui, showWorkPane]);
   useEffect(() => {
@@ -446,8 +447,11 @@ export function App({ account }: { account?: BrowserAccount }) {
         setState((previous) => reduceEvents(previous, batch));
         for (const event of batch) {
           if (event.type === "worker" && event.key === selectedRef.current && event.message.type === "open_view") {
-            const destination = openView(event.message.view, event.message.section);
-            setPanel(destination.panel); setFocusedView(destination.focused ?? "");
+            const destination = openView(event.message.view, event.message.section), id = destination.focused ?? "";
+            // An agent's view opens in the Agents pane; one opened there already is the user's choice, kept as it is.
+            if (id === "subagents" || id.startsWith("agent:")) {
+              if (panelRef.current !== "agents") { setFocusedAgent(id === "subagents" ? "" : id); setPanel("agents"); }
+            } else { setPanel(destination.panel); setFocusedView(id); }
           }
         }
       },
@@ -614,8 +618,8 @@ export function App({ account }: { account?: BrowserAccount }) {
               onClick={() => run({ kind: "learn", enabled: !session.snapshot?.learn?.enabled })}>
               <Icon name="learn" /></button>}
             {!phone && (totalAgents > 0 || agentHistory) && <button type="button" className={`header-chip${panel === "agents" ? " selected" : ""}`} aria-pressed={panel === "agents"}
-              title={`${activeAgents} active · ${totalAgents} total`} onClick={() => setPanel(panel === "agents" ? undefined : "agents")}>
-              <span className={`status-dot ${activeAgents ? "running" : "idle"}`} />Agents <b>{totalAgents}</b></button>}
+              title={`${activeAgents} working · ${totalAgents} in all`} onClick={() => panel === "agents" ? setPanel(undefined) : openAgentPane()}>
+              <span className={`status-dot ${activeAgents ? "running" : "idle"}`} />Agents{activeAgents ? <b>{activeAgents}</b> : null}</button>}
             {messagesView && <button type="button" className={`header-chip${panel === "view" && focusedView === "messages" ? " selected" : ""}`}
               aria-label={`Messages: ${(messagesView.data as UiDetails).items!.length}`}
               title={(messagesView.data as UiDetails).summary ?? "Agent messages"} onClick={() => { setFocusedView("messages"); setPanel(panel === "view" && focusedView === "messages" ? undefined : "view"); }}>
@@ -649,8 +653,8 @@ export function App({ account }: { account?: BrowserAccount }) {
           {currentComputer.name}: {connectionLabel(currentComputer)}. What you do now waits for the connection, for up to two minutes.</div>}
         <ViewPreviews views={(ui?.views ?? []).filter(view => !view.scope && (phone || view.id !== "plan"))} open={id => { setFocusedView(id); setPanel("view"); }} />
         {phone && (totalAgents > 0 || agentHistory) && <button type="button" className={`agent-activity-bar${panel === "agents" ? " selected" : ""}`}
-          aria-expanded={panel === "agents"} onClick={() => setPanel(panel === "agents" ? undefined : "agents")}>
-          <strong>Agents</strong><span>{activeAgents} active · {totalAgents} total</span><span>View →</span>
+          aria-expanded={panel === "agents"} onClick={() => panel === "agents" ? setPanel(undefined) : openAgentPane()}>
+          <strong>Agents</strong><span>{activeAgents ? `${activeAgents} working` : "None working"}</span><span>View →</span>
         </button>}
         {session && <VersionBanner key={`${selected}:version`} session={session} computer={currentComputer ?? { name: host.name, release: host.release, updates: host.updates }} busy={busy || !connected} report={setError} />}
         {session && <ControlActivity key={`${selected}:controls`} session={selected} controls={controls.filter(control => control !== compactControl)} />}
@@ -776,7 +780,7 @@ export function App({ account }: { account?: BrowserAccount }) {
         close={() => { setMobileWorkOpen(false); hideWork(true); }} />}
       {panel && (
         <Inspector settings={settings} className={panel === "agents" ? "agents-panel" : panel === "view" && focusedView === "plan" ? "plan-panel" : ""} title={settings ? "Settings" : panel === "agents" ? "Agents" : visibleViews[0]?.title ?? "Details"}
-          close={() => setPanel(undefined)}>
+          close={() => setPanel(undefined)} back={panel === "agents" && focusedAgent ? () => setFocusedAgent("") : undefined}>
           <div className="panel-title">
             <h2 data-surface-heading tabIndex={-1}>
               {settings ? "Settings" : panel === "agents" ? "Agents" : visibleViews[0]?.title ?? "Details"}
@@ -798,7 +802,7 @@ export function App({ account }: { account?: BrowserAccount }) {
             }}>
 
           {panel === "agents" && session && <AgentPane key={`${selected}:agents`} session={session} views={agentViews}
-            history={agentHistory} historyInitiallyOpen={agentHistoryOpen}
+            history={agentHistory}
             context={`${currentComputer?.name ?? host.name} · ${conversationTitle(session)}`}
             focused={focusedAgent} choose={chooseAgent} connected={connected && !closing} epoch={epoch} messages={state.messages}
             onLatest={storeHistory} renderMessage={(message, source, results, thinking, traceContinues) => <Message message={message} results={results} thinking={thinking} traceContinues={traceContinues} sessionKey={selected} source={source} />}
@@ -807,7 +811,7 @@ export function App({ account }: { account?: BrowserAccount }) {
           {panel === "view" &&
             (visibleViews.length ? (
               visibleViews.map(view => <ViewCard key={view.id} view={view} session={selected} generation={ui!.generation} connected={connected}
-                closing={closing} epoch={epoch} messages={state.messages} onLatest={storeHistory} run={run} openAgents={() => openAgentPane(undefined, true)} />)
+                closing={closing} epoch={epoch} messages={state.messages} onLatest={storeHistory} run={run} openAgents={() => openAgentPane()} />)
             ) : (
               <p className="muted">This view is unavailable. Reopen it from this session's controls.</p>
             ))}

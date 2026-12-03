@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { readdir, rm } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
@@ -16,8 +17,8 @@ import { type Relay, startRelay } from "./relay.ts";
 const SHARED = Symbol.for("pi-antigravity-acp:runtime"), ADAPTED = Symbol.for("pi-antigravity:adapted");
 /** How long a connection waits for the server's first answer; the provider allows 30 s. */
 const START_TIMEOUT_MS = 2 * 60_000;
-/** How often a process waiting for the computer's start lock tries again. */
-const LOCK_POLL_MS = 500;
+/** How often a process waiting for the computer's start lock tries again, and how many failures to take it it bears. */
+const LOCK_POLL_MS = 500, LOCK_FAILURES = 5;
 /** How long a discovered model list is reused before the server is asked again. */
 const MODELS_FRESH_MS = 12 * 60 * 60_000;
 /** How often a Windows process looks for unpack folders left by stopped servers. */
@@ -203,19 +204,20 @@ interface ConnectionOptions { initializeTimeoutMs?: number; env?: NodeJS.Process
  *
  * Starting servers at once on Windows multiplies the cost: three started together by one conversation, and four by four
  * Gemini conversations (each a process of its own), all failed to answer within the 2 minutes, again and again, while
- * one alone answered in 27 s. So a server starts only once no other on the computer is starting: the method that
- * starts it waits for its turn in this process, a conversation's own ahead of the others, and then for the computer's
- * start lock (computerLock). Both are held until the server answers or fails to (the connection's initialized
- * promise), or the method ends without starting one; the rest of the method, its sign-in and session, runs freely. A
- * method whose call is cancelled stops waiting. Sign-in in the browser lasts as long as Jordan takes, so it doesn't wait.
+ * one alone answered in 27 s. So a server starts only once no other on the computer is starting (startSlot). Both the
+ * process's turn and the computer's lock are held until the server answers or fails to (the connection's initialized
+ * promise), or the method ends without starting one; the rest of the method, its sign-in and session, runs freely,
+ * though a first install or update of the server, which the provider makes just before starting one, runs inside. A
+ * method whose call is cancelled stops waiting. Sign-in in the browser lasts as long as Jordan takes, so it doesn't
+ * wait; the release a server's start hands over belongs to the call that waited for it (startCall), so sign-in's
+ * server can't end another call's start early. A model list that another process fetched while this one waited is
+ * not fetched again.
  */
 function adjustConnections(runtime: Members): void {
 	if (typeof runtime.connectionFactory !== "function") return;
 	const create = runtime.connectionFactory as (options: ConnectionOptions) => unknown;
 	const windows = process.platform === "win32", relay = windows ? openRelay() : undefined;
 	const turn = oneAtATime(), lock = join(providerFolder(), "server-start.sqlite");
-	// The release of the start under way in this process, which holds its turn, so there is at most one.
-	let starting: (() => void) | undefined;
 	for (const method of windows ? SERVER_STARTS : []) {
 		const start = runtime[method];
 		if (typeof start !== "function") continue;
@@ -224,16 +226,13 @@ function adjustConnections(runtime: Members): void {
 			const run = () => (start as (...args: unknown[]) => Promise<unknown>).apply(runtime, args);
 			if (method === "loginGoogle") return run();
 			const signal = args.find((arg): arg is AbortSignal => arg instanceof AbortSignal);
-			const leave = await turn(method === "createBinding", signal);
-			let unlock: () => void;
-			try { unlock = await computerLock(lock, signal); } catch (error) { leave(); throw error; }
-			let done = false;
-			const release = () => { if (!done) { done = true; unlock(); leave(); } };
-			starting = release;
+			const release = await startSlot(turn, lock, method === "createBinding", signal);
 			try {
-				return await run();
+				// The provider keeps its current list when it finds none.
+				const since = refreshing.getStore();
+				if (method === "discoverModels" && since !== undefined && modelsCheckedAt() > since) return [];
+				return await startCall.run({ release }, run);
 			} finally {
-				if (starting === release) starting = undefined;
 				release();
 			}
 		};
@@ -242,9 +241,10 @@ function adjustConnections(runtime: Members): void {
 		if (windows) sweepUnpacks();
 		const env = relay && options?.env ? throughRelay(options.env, relay) : undefined;
 		const connection = create({ ...options, initializeTimeoutMs: Math.max(options?.initializeTimeoutMs ?? 0, START_TIMEOUT_MS), ...(env ? { env } : {}) });
-		const answered = (connection as { initialized?: unknown } | undefined)?.initialized, release = starting;
-		if (release && answered instanceof Promise) {
-			starting = undefined;
+		const answered = (connection as { initialized?: unknown } | undefined)?.initialized;
+		const call = startCall.getStore(), release = call?.release;
+		if (call && release && answered instanceof Promise) {
+			call.release = undefined;
 			answered.then(release, release);
 		}
 		return connection;
@@ -253,29 +253,60 @@ function adjustConnections(runtime: Members): void {
 
 /** The runtime's methods that call the connection factory (0.1.25); all are async. A conversation's own server comes from createBinding. */
 const SERVER_STARTS = ["discoverModels", "fetchQuota", "loginGoogle", "verifyApiKey", "createBinding"];
+/** For a gated call, the release of its start until a server it starts takes it over. */
+const startCall = new AsyncLocalStorage<{ release?: () => void }>();
+/** For a model refresh that may fetch the list, when it began. */
+const refreshing = new AsyncLocalStorage<number>();
 
 /**
- * Waits for the computer's server-start lock and returns its release. The lock is an exclusive transaction on a SQLite
- * file, as pi-session-ownership's lease is: the system ends it with its process, so a stopped or crashed process never
- * leaves it held. If it can't be taken at all (a folder that can't be written), the start goes ahead without it.
+ * Waits for the process's turn, a conversation's own (urgent) ahead of the others, and then for the computer's start
+ * lock, and returns one release for both. The turn is given back while the lock is held elsewhere, so a conversation's
+ * start that comes up meanwhile goes ahead of a waiting model list. If the lock keeps failing for another reason than
+ * being held (a folder that can't be written), the start goes ahead without it.
  */
-export async function computerLock(file: string, signal?: AbortSignal): Promise<() => void> {
-	try { mkdirSync(dirname(file), { recursive: true }); } catch { /* opening the file below says */ }
-	for (;;) {
-		signal?.throwIfAborted();
-		let db: DatabaseSync | undefined;
-		try {
-			db = new DatabaseSync(file, { timeout: 0 });
-			db.exec("PRAGMA journal_mode=DELETE; BEGIN EXCLUSIVE");
-			const held = db;
-			return () => { try { held.close(); } catch { /* closed already */ } };
-		} catch (error) {
-			try { db?.close(); } catch { /* not open */ }
-			// SQLITE_BUSY or SQLITE_LOCKED: another start holds it.
-			if (![5, 6].includes((error as { errcode?: number }).errcode ?? 0)) return () => {};
+async function startSlot(turn: ReturnType<typeof oneAtATime>, file: string, urgent: boolean, signal?: AbortSignal): Promise<() => void> {
+	for (let failures = 0; ;) {
+		const leave = await turn(urgent, signal);
+		let unlock: (() => void) | undefined;
+		try { unlock = tryComputerLock(file); } catch { if (++failures >= LOCK_FAILURES) unlock = () => {}; }
+		if (unlock) {
+			let done = false;
+			const held = unlock;
+			return () => { if (!done) { done = true; held(); leave(); } };
 		}
+		leave();
 		await delay(LOCK_POLL_MS, undefined, { signal });
 	}
+}
+
+/**
+ * Takes the computer's server-start lock if no other start holds it, returning its release, or undefined if one does.
+ * The lock is an exclusive transaction on a SQLite file, as pi-session-ownership's lease is: the system ends it with
+ * its process, so a stopped or crashed process never leaves it held. Throws when the file can't be used.
+ */
+export function tryComputerLock(file: string): (() => void) | undefined {
+	mkdirSync(dirname(file), { recursive: true });
+	let db: DatabaseSync | undefined;
+	try {
+		db = new DatabaseSync(file, { timeout: 0 });
+		db.exec("PRAGMA journal_mode=DELETE; BEGIN EXCLUSIVE");
+		const held = db;
+		return () => { try { held.close(); } catch { /* closed already */ } };
+	} catch (error) {
+		try { db?.close(); } catch { /* not open */ }
+		// SQLITE_BUSY or SQLITE_LOCKED, or one of their extended codes: another start holds it.
+		if ([5, 6].includes(((error as { errcode?: number }).errcode ?? 0) & 0xff)) return undefined;
+		throw error;
+	}
+}
+
+/** When Pi last stored the provider's model list, from any process; 0 if unknown. */
+function modelsCheckedAt(): number {
+	try {
+		const stored = JSON.parse(readFileSync(join(agentFolder(), "models-store.json"), "utf8")) as Record<string, { checkedAt?: unknown } | undefined>;
+		const checked = stored["antigravity-acp"]?.checkedAt;
+		return typeof checked === "number" ? checked : 0;
+	} catch { return 0; }
 }
 
 /**
@@ -326,9 +357,11 @@ function openRelay(): { relay: Relay; bundle: string } | undefined {
 }
 
 /** The provider's folder in Pi's agent folder, where the relay's files and the start lock are kept. */
+function agentFolder(): string {
+	return process.env.PI_CODING_AGENT_DIR?.trim().replace(/^~(?=$|[\\/])/, homedir()) || join(homedir(), ".pi", "agent");
+}
 function providerFolder(): string {
-	const agentDir = process.env.PI_CODING_AGENT_DIR?.trim().replace(/^~(?=$|[\\/])/, homedir()) || join(homedir(), ".pi", "agent");
-	return join(agentDir, "antigravity-acp-provider");
+	return join(agentFolder(), "antigravity-acp-provider");
 }
 
 /** The certificates Node trusts: its own, the system's and NODE_EXTRA_CA_CERTS. */
@@ -375,6 +408,8 @@ function reuseModelList(provider: Members): void {
 	provider.refreshModels = (context: RefreshContext) => {
 		const checked = context?.stored?.checkedAt;
 		const fresh = context?.allowNetwork && !context.force && typeof checked === "number" && Date.now() - checked < MODELS_FRESH_MS;
-		return refresh.call(provider, fresh ? { ...context, allowNetwork: false } : context);
+		if (fresh || !context?.allowNetwork) return refresh.call(provider, fresh ? { ...context, allowNetwork: false } : context);
+		// A list fetched by another process while this one waited to fetch it is as good, unless this one was forced.
+		return context.force ? refresh.call(provider, context) : refreshing.run(Date.now(), () => refresh.call(provider, context));
 	};
 }

@@ -1,4 +1,4 @@
-import { dragPaneWidth } from "./pane-width.ts";
+import { dragPaneWidth, resetPaneWidth } from "./pane-width.ts";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { SurfaceHistory, type Surface } from "./surface-history.ts";
@@ -112,19 +112,23 @@ export function Navigation({ open, close, children }: { open: boolean; close: ()
 	return mobile ? open && <SurfaceFrame label="Conversations" className="sidebar" close={close}>
 		<button className="icon-button navigation-close" aria-label="Close navigation" onClick={close}>×</button>
 		{children}
-	</SurfaceFrame> : <aside className="sidebar">{children}</aside>;
+	</SurfaceFrame> : <aside className="sidebar">{children}
+		<div className="pane-resize sidebar-resize" aria-hidden="true" title="Drag to resize · double-click for the usual width"
+			onPointerDown={event => dragPaneWidth(event, event.currentTarget.parentElement, "--sidebar-width")}
+			onDoubleClick={() => resetPaneWidth("--sidebar-width")} /></aside>;
 }
-export function Inspector({ title, close, children, className = "", settings = false }: {
-	title: string; close: () => void; children: ReactNode; className?: string; settings?: boolean;
+export function Inspector({ title, close, back, children, className = "", settings = false }: {
+	title: string; close: () => void; back?: () => void; children: ReactNode; className?: string; settings?: boolean;
 }) {
 	const modal = useMedia("(max-width: 1180px)");
 	const frame = <SurfaceFrame label={title} className={`${settings ? "modal settings-modal" : "detail-panel"} ${className}`}
-		modal={settings || modal} close={close}>{children}</SurfaceFrame>;
+		modal={settings || modal} close={close} back={back}>{children}</SurfaceFrame>;
 	// Beside the conversation, its left edge sets the width every side panel shares. The edge sits outside the panel,
 	// which scrolls.
 	return settings || modal ? frame : <>
-		<div className="pane-edge"><div className="pane-resize" aria-hidden="true"
-			onPointerDown={event => dragPaneWidth(event, event.currentTarget.parentElement?.nextElementSibling, "--side-panel")} /></div>
+		<div className="pane-edge"><div className="pane-resize" aria-hidden="true" title="Drag to resize · double-click for the usual width"
+			onPointerDown={event => dragPaneWidth(event, event.currentTarget.parentElement?.nextElementSibling, "--side-panel")}
+			onDoubleClick={() => resetPaneWidth("--side-panel")} /></div>
 		{frame}
 	</>;
 }

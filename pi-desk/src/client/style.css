@@ -324,7 +324,9 @@ details[open] > summary:before {
   overflow: hidden;
 }
 .sidebar {
-  width: var(--sidebar-pane);
+  position: relative;
+  width: var(--sidebar-width, var(--sidebar-pane));
+  max-width: 45vw;
   flex-shrink: 0;
   padding: 14px 12px 10px;
   background: var(--sidebar);
@@ -1137,21 +1139,12 @@ details[open] > summary:before {
 .detail-panel.agents-panel { display:flex; flex-direction:column; overflow:hidden; padding:18px 22px; }
 .agents-panel > .panel-title { flex-shrink: 0; margin-bottom: 12px; }
 .agent-pane, .agent-conversation { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-.agent-parent { min-width: 0; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent-slots { flex:none; margin-left:auto; border:0; background:transparent; padding:4px 6px; font-size:11px; color:var(--muted); border-radius:5px; }
-.agent-slots:hover, .agent-slots[aria-expanded="true"] { background:var(--hover); color:var(--text); }
-.agent-picker-heading { display:flex; align-items:center; gap:10px; font-size:11px; margin-bottom:6px; min-height:30px; }
-.agent-picker-heading > strong { font-size:12px; font-weight:600; }
-.agent-picker-heading > strong > span { margin-left:4px; padding:1px 5px; border-radius:3px; background:var(--hover); font-weight:500; }
-.agent-picker-heading > .muted { margin-left:auto; flex:none; }
-.agent-picker-heading > strong { flex:none; }
-.agent-picker-heading .workspace-actions { margin:0; }
-.agent-picker-heading button { display:flex; align-items:center; gap:8px; font-size:11px; border:0; border-radius:4px; background:transparent; padding:6px 0; color:var(--muted); }
-.agent-picker-heading button > .ui-icon { width:14px; height:14px; }
-.agent-picker-heading button > span:first-of-type { padding:1px 5px; border-radius:3px; background:var(--hover); color:var(--text); }
-.agent-picker { flex-shrink: 0; margin-bottom: 12px; }
-.agent-filter { display: flex; gap: 10px; align-items: center; font-size: 11px; }
-.agent-filter > input { min-width: 0; flex: 1; }
+/* The list: a search when there are many, and the pane's own actions (start an agent, launch settings). */
+.agent-toolbar { display:flex; align-items:center; gap:10px; flex-shrink:0; margin-bottom:8px; }
+.agent-toolbar > input { min-width:0; flex:1; font-size:12px; }
+.agent-toolbar .workspace-actions { margin:0 0 0 auto; }
+.agent-lists { flex:1; min-height:0; overflow:auto; scrollbar-width:thin; }
+.agent-section { margin:18px 0 4px; padding:0 9px; color:var(--muted); font-size:11px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; }
 .desk-status-bar { position:fixed; top:calc(env(safe-area-inset-top) + 10px); left:12px; right:12px; max-width:760px; margin:0 auto; z-index:80; display:flex; align-items:flex-start; gap:10px; padding:10px 14px; border:1px solid var(--border); border-radius:10px; background:var(--surface); color:var(--text); box-shadow:0 8px 30px #0003; font-size:13px; }
 .desk-status-bar > .ui-icon { margin-top:2px; flex-shrink:0; }
 .desk-status-bar > div { flex:1; min-width:0; overflow-wrap:anywhere; }
@@ -1159,27 +1152,25 @@ details[open] > summary:before {
 .desk-status-bar details summary { cursor:pointer; }
 .desk-status-bar details p { max-height:120px; overflow:auto; margin:6px 0 0; }
 .desk-status-bar > button { margin:-4px -6px -4px 0; }
-.agent-history { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 10px; }
-.agent-history > summary { cursor:pointer; color:var(--muted); font-size:12px; }
-.agent-list { overflow: auto; margin-top: 4px; }
-/* One line per agent: status, name, what it is doing, and its state. */
-.agent-row { display:flex; align-items:center; gap:8px; padding:0 9px; text-align:left; font-size:12px; border:0; background:transparent; border-radius:6px; }
+.agent-rows { margin:0; padding:0; list-style:none; }
+.agent-empty { margin:6px 9px; font-size:12px; }
+/* One row per agent: its state, its name (with what it is doing, while it works) and its state in words. */
+.agent-row { display:flex; align-items:center; gap:10px; width:100%; min-height:36px; padding:6px 9px; text-align:left; font-size:13px; border:0; background:transparent; border-radius:6px; color:var(--text); }
 .agent-row:hover { background:var(--hover); }
-.agent-row.selected { background: var(--accent-soft); }
-.agent-row strong { flex:0 1 auto; max-width:45%; font-weight:500; }
+.agent-row-text { flex:1; min-width:0; display:flex; flex-direction:column; gap:1px; }
+.agent-row strong { font-weight:500; }
 .agent-row strong, .agent-row small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.agent-row small { flex:1 1 0; min-width:0; color: var(--muted); }
-.agent-row > span:last-child { flex:none; color:var(--muted); font-size:10px; }
+.agent-row small { color: var(--muted); font-size:11.5px; }
+.agent-row-status { flex:none; color:var(--muted); font-size:11px; }
 .agent-row .status-dot { flex:none; }
-/* The selected agent: one line with its state, details and controls. */
-.agent-conversation > header { display:flex; gap:8px; align-items:center; flex-shrink:0; min-height:32px; padding:4px 0; border-top:1px solid var(--border); }
+/* One agent's conversation: back to the list, its state, details and controls. */
+.agent-conversation-heading { display:flex; gap:8px; align-items:center; flex-shrink:0; min-height:32px; padding:0 0 6px; }
+.agent-back { flex:none; border:0; background:transparent; padding:4px 8px; margin-left:-8px; border-radius:5px; color:var(--muted); font-size:13px; }
+.agent-back:hover { background:var(--hover); color:var(--text); }
 .agent-conversation h3 { flex:0 1 auto; min-width:0; margin:0; font-size:13px; line-height:1.4; font-weight:600; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .agent-conversation > header .agent-current-status { flex:1 1 0; min-width:0; font-size:11px; color:var(--muted); overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .agent-conversation > header .status-dot { flex:none; }
 .agent-conversation > header .quiet-action { flex:none; padding:4px 6px; font-size:11px; }
-.agent-current-status { display:flex; align-items:center; gap:9px; font-size:11px; color:var(--muted); }
-.agent-current-status strong { font-weight:500; color:var(--text); }
-.agent-current-status > span:last-child:not(.status-dot) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .agent-conversation .child-transcript { border-top:1px solid var(--border); padding-top:12px; }
 .agent-conversation > .child-transcript { flex: 1; min-height: 80px; }
 .agent-conversation .transcript-scroll { height: auto; flex: 1; min-height: 0; padding-right: 12px; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
@@ -1197,7 +1188,6 @@ details[open] > summary:before {
   .detail-panel.agents-panel { padding: 10px; }
   .detail-panel.agents-panel > .panel-title { margin: -10px -10px 8px; padding: 6px 10px; top: -10px; }
   .agent-pane { overflow: auto; }
-  .agent-picker-heading { margin-bottom: 4px; }
   .agent-facts { margin: 4px 0; }
   .agent-conversation > .child-transcript { min-height: 0; }
 }
@@ -1587,7 +1577,7 @@ details[open] > summary:before {
 }
 @media (max-width: 1180px) {
   .sidebar {
-    width: 260px;
+    width: var(--sidebar-width, 260px);
   }
   .detail-panel {
     position: fixed;
@@ -2320,6 +2310,7 @@ details[open] > summary:before {
 .work-pane { position:relative; display:flex; flex-direction:column; width:var(--work-pane); flex:none; min-height:0; background:var(--sidebar); border-left:1px solid var(--border); }
 .pane-resize { position:absolute; left:-3px; top:0; bottom:0; width:6px; cursor:col-resize; z-index:3; touch-action:none; }
 .pane-resize:hover { background:color-mix(in srgb, var(--accent) 35%, transparent); }
+.sidebar-resize { left:auto; right:-3px; }
 .pane-edge { position:relative; flex:none; width:0; }
 .work-pane-heading { display:flex; align-items:center; gap:8px; height:56px; flex:none; padding:0 12px 0 18px; border-bottom:1px solid var(--border); }
 .work-pane-heading small { color:var(--muted); font-variant-numeric:tabular-nums; }

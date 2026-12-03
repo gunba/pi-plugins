@@ -15,7 +15,7 @@ import { acquireAsset, api } from "./connection.ts";
 import { ReferenceContext, useReferenceQuery } from "./reference-origin.tsx";
 import { Icon } from "./icons.tsx";
 import { Disclosure } from "./disclosure.tsx";
-import { dragPaneWidth } from "./pane-width.ts";
+import { dragPaneWidth, resetPaneWidth } from "./pane-width.ts";
 import { BriefView, type Brief } from "./brief.tsx";
 import { markdownPlugins } from "./markdown-links.ts";
 import { MARKDOWN_FILE, MarkdownFile } from "./markdown-file.tsx";
@@ -440,7 +440,8 @@ export function WorkPane({ items, links, selected, select, expand, close, sessio
 	const pin = (key: string) => setPinnedLinks(previous => { const next = previous.includes(key) ? previous.filter(value => value !== key) : [...previous, key]; localStorage.setItem(`pi-desk:work-links:${session}`, JSON.stringify(next)); return next; });
 	const width = useRef<HTMLElement>(null);
 	return <aside className="work-pane work-board" aria-label="Work" ref={width}>
-		<div className="pane-resize" onPointerDown={event => dragPaneWidth(event, width.current, "--work-pane")} aria-hidden="true" />
+		<div className="pane-resize" onPointerDown={event => dragPaneWidth(event, width.current, "--work-pane")} onDoubleClick={() => resetPaneWidth("--work-pane")}
+			title="Drag to resize · double-click for the usual width" aria-hidden="true" />
 		<div className="work-pane-heading"><strong>Work</strong><small>{parts.length ? `${parts.length} part${parts.length === 1 ? "" : "s"}` : "Selected activity"}</small>
 			<button type="button" className="icon-button" title="Back to conversation" aria-label="Close Work" onClick={close}><Icon name="close" /></button></div>
 		{links.length > 0 && <nav className="work-pins" aria-label="Links, pinned first">{[...links].reverse().sort((a, b) => Number(pinnedLinks.includes(b.key)) - Number(pinnedLinks.includes(a.key))).map(link => <span key={link.key} className="work-pin">

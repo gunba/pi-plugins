@@ -1,30 +1,47 @@
 import type { PointerEvent as ReactPointerEvent } from "react";
 
-/** Side panes whose width the user sets by dragging their left edge: the CSS variable each sets, and where it is kept. */
-const panes = { "--work-pane": "pi-desk:work-pane-width", "--side-panel": "pi-desk:side-panel-width" } as const;
+/**
+ * Panes whose width the user sets by dragging an edge: the CSS variable each sets, where it is kept, the edge dragged
+ * (a pane on the right is dragged by its left edge), its narrowest width and widest share of the window, and the
+ * width it leaves its neighbours within its parent.
+ */
+const panes = {
+	"--work-pane": { key: "pi-desk:work-pane-width", edge: "left", min: 320, max: 0.7, rest: 0 },
+	"--side-panel": { key: "pi-desk:side-panel-width", edge: "left", min: 320, max: 0.7, rest: 0 },
+	"--home-chat": { key: "pi-desk:home-chat-width", edge: "left", min: 320, max: 0.7, rest: 240 },
+	"--sidebar-width": { key: "pi-desk:sidebar-width", edge: "right", min: 200, max: 0.45, rest: 0 },
+} as const;
 export type PaneWidth = keyof typeof panes;
 
 /** Apply the saved widths. They go on the root element's style, which overrides the stylesheet's :root defaults. */
 export function restorePaneWidths(): void {
-	for (const [variable, key] of Object.entries(panes)) {
+	for (const [variable, { key }] of Object.entries(panes)) {
 		const width = localStorage.getItem(key);
 		if (width) document.documentElement.style.setProperty(variable, width);
 	}
 }
 
-/** Start dragging `pane`'s left edge; the width follows the pointer, between 320 px and 70% of the window, and is saved on release. */
+/** Start dragging `pane`'s edge; the width follows the pointer within the pane's limits and is saved on release. */
 export function dragPaneWidth(event: ReactPointerEvent, pane: Element | null | undefined, variable: PaneWidth): void {
 	if (!pane || event.button !== 0) return;
 	event.preventDefault();
-	const startX = event.clientX, startWidth = pane.getBoundingClientRect().width;
+	const { key, edge, min, max, rest } = panes[variable];
+	const startX = event.clientX, startWidth = pane.getBoundingClientRect().width, sign = edge === "left" ? -1 : 1;
+	const widest = Math.min(window.innerWidth * max, rest ? (pane.parentElement?.clientWidth ?? Infinity) - rest : Infinity);
 	const move = (moved: PointerEvent) => {
-		const next = Math.min(Math.max(320, startWidth + startX - moved.clientX), window.innerWidth * 0.7);
+		const next = Math.min(Math.max(min, startWidth + sign * (moved.clientX - startX)), widest);
 		document.documentElement.style.setProperty(variable, `${Math.round(next)}px`);
 	};
 	const up = () => {
-		removeEventListener("pointermove", move); removeEventListener("pointerup", up);
+		removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up);
 		const width = document.documentElement.style.getPropertyValue(variable);
-		if (width) localStorage.setItem(panes[variable], width);
+		if (width) localStorage.setItem(key, width);
 	};
-	addEventListener("pointermove", move); addEventListener("pointerup", up);
+	addEventListener("pointermove", move); addEventListener("pointerup", up); addEventListener("pointercancel", up);
+}
+
+/** Back to the stylesheet's width, for a double-click on the edge. */
+export function resetPaneWidth(variable: PaneWidth): void {
+	document.documentElement.style.removeProperty(variable);
+	localStorage.removeItem(panes[variable].key);
 }
