@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readdir, rm } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
@@ -257,7 +257,7 @@ function adjustConnections(runtime: Members): void {
 		const timeout = Math.max(options?.initializeTimeoutMs ?? 0, windows && !ready ? UNPACK_TIMEOUT_MS : START_TIMEOUT_MS);
 		const connection = create({ ...options, initializeTimeoutMs: timeout, ...(env ? { env } : {}) });
 		const answered = (connection as { initialized?: unknown } | undefined)?.initialized;
-		if (ready && answered instanceof Promise) answered.catch(error => { if (/process exited/i.test(String((error as Error)?.message ?? error))) forgetUnpack(ready.folder); });
+		if (ready && answered instanceof Promise) startedFrom(ready.folder, connection as Members, answered);
 		const call = startCall.getStore(), release = call?.release;
 		if (call && release && answered instanceof Promise) {
 			call.release = undefined;
@@ -414,39 +414,69 @@ function trustedCertificates(): string[] {
  * starts from there (unpacked). Hard-linking a server's own unpacked files instead took as long as unpacking them.
  */
 async function prepareUnpack(signal?: AbortSignal): Promise<void> {
+	signal?.throwIfAborted();
 	const installed = installedProgram();
-	if (!installed || unpacked(installed)) return;
+	if (!installed || unpackedFailed || unpacked(installed)) return;
 	const home = unpackFolder();
 	mkdirSync(home, { recursive: true });
-	const before = new Set(readdirSync(home));
 	// Its launcher unpacks into its TEMP and starts the server once it has unpacked everything, so an answer means
-	// the folder is whole. Stopped with /F, launcher and server end together and the launcher can't delete it.
+	// the folder is whole.
 	const child = spawn(installed.program, [], { cwd: home, env: { ...process.env, TEMP: home, TMP: home }, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
 	const stop = () => { if (child.pid) spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }).on("error", () => {}); };
+	let hold: number | undefined;
 	try {
 		const answered = await new Promise<boolean>(resolve => {
 			let output = "";
-			const timer = setTimeout(() => resolve(false), UNPACK_TIMEOUT_MS);
 			const end = (value: boolean) => { clearTimeout(timer); signal?.removeEventListener("abort", aborted); resolve(value); };
+			const timer = setTimeout(() => end(false), UNPACK_TIMEOUT_MS);
 			const aborted = () => end(false);
 			signal?.addEventListener("abort", aborted, { once: true });
-			child.stdout.on("data", chunk => { output += chunk; if (output.includes('"id":1')) end(true); });
+			child.stdout.on("data", chunk => {
+				output += chunk;
+				const lines = output.split("\n");
+				output = lines.pop()!;
+				for (const line of lines) {
+					try {
+						const message = JSON.parse(line) as { id?: unknown; result?: unknown };
+						if (message?.id === 1) end(message.result !== undefined);
+					} catch { /* not a message */ }
+				}
+			});
 			child.on("error", () => end(false)).on("exit", () => end(false));
 			child.stdin.on("error", () => {});
 			child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } } })}\n`);
 		});
+		// The launcher's own folder is _MEI, then its process ID in 8 hex digits. Stopped with /F, the launcher can still
+		// start deleting it in the moment between its server's end and its own, so its files are counted before and
+		// after; an open file in it keeps sweepUnpacks from taking it before it is recorded.
+		const prefix = `_mei${(child.pid ?? 0).toString(16).padStart(8, "0")}`;
+		const name = answered ? readdirSync(home).find(name => name.toLowerCase().startsWith(prefix) && !name.endsWith(".gone")) : undefined;
+		const folder = name ? join(home, name) : undefined;
+		const files = folder ? readdirSync(folder, { recursive: true }).length : 0;
+		if (folder) hold = openSync(join(folder, "agy_acp_licenses.txt"), "r");
 		const exited = new Promise(resolve => { if (child.exitCode !== null || child.signalCode !== null) resolve(undefined); else child.once("exit", resolve); });
 		stop();
-		await Promise.race([exited, delay(10_000)]);
-		const name = answered ? readdirSync(home).find(name => /^_MEI/i.test(name) && !before.has(name) && existsSync(join(home, name, "agy_acp_licenses.txt"))) : undefined;
-		if (!name) return;
+		const waited = new AbortController();
+		await Promise.race([exited, delay(10_000, undefined, { signal: waited.signal }).catch(() => {})]);
+		waited.abort();
+		signal?.throwIfAborted();
+		if (!folder || !files || readdirSync(folder, { recursive: true }).length !== files) return;
 		const temp = join(home, `ready.${process.pid}.json`);
-		writeFileSync(temp, JSON.stringify({ ...installed, folder: join(home, name) }));
+		writeFileSync(temp, JSON.stringify({ ...installed, folder }));
 		renameSync(temp, join(home, "ready.json"));
-	} catch {
+	} catch (error) {
 		stop();
+		if (signal?.aborted) throw error;
+	} finally {
+		if (hold !== undefined) closeSync(hold);
 	}
 }
+/**
+ * Set once a server started from the unpacked folder ends before answering without being stopped: from then on this
+ * process's servers unpack themselves, so a launcher that refuses the folder (PyInstaller does under UAC elevation)
+ * isn't sent back to unpacking it at every start.
+ */
+let unpackedFailed = false;
 interface Unpacked { program: string; size: number; modified: number; folder: string }
 const unpackFolder = () => join(providerFolder(), "unpacked");
 /** The managed install's program, identified by its path, size and time; none for an install of the user's own. */
@@ -457,15 +487,36 @@ function installedProgram(): Omit<Unpacked, "folder"> | undefined {
 }
 /** The folder the program as installed was unpacked into, if it still has its files. */
 function unpacked(installed = installedProgram()): Unpacked | undefined {
+	if (unpackedFailed) return undefined;
 	try {
 		const ready = JSON.parse(readFileSync(join(unpackFolder(), "ready.json"), "utf8")) as Partial<Unpacked>;
 		return installed && ready.program === installed.program && ready.size === installed.size && ready.modified === installed.modified
 			&& typeof ready.folder === "string" && existsSync(join(ready.folder, "agy_acp_licenses.txt")) ? ready as Unpacked : undefined;
 	} catch { return undefined; }
 }
-/** A server that exits before answering from the unpacked folder sends the next start back to unpacking it. */
-function forgetUnpack(folder: string): void {
-	try { if (unpacked()?.folder === folder) rmSync(join(unpackFolder(), "ready.json"), { force: true }); } catch { /* unpacked again anyway */ }
+/**
+ * Keeps a file in the unpacked folder open while a server started from it runs, so that sweepUnpacks can't take the
+ * folder from it once it is no longer the ready one (after an update); Windows refuses to rename a folder with a file
+ * open in it, and ends the hold with the process. A server that ends before answering without being stopped (its
+ * connection closed by the provider, for a timeout or a cancel, first) sends the next start back to unpacking.
+ */
+function startedFrom(folder: string, connection: Members, answered: Promise<unknown>): void {
+	let hold: number | undefined;
+	try { hold = openSync(join(folder, "agy_acp_licenses.txt"), "r"); } catch { /* the sweep's rename may then succeed */ }
+	const letGo = () => { if (hold !== undefined) { try { closeSync(hold); } catch { /* closed already */ } hold = undefined; } };
+	const exited = (connection.process as { exited?: unknown } | undefined)?.exited;
+	if (exited instanceof Promise) exited.then(letGo, letGo); else letGo();
+	let closed = false;
+	const close = connection.close;
+	if (typeof close === "function") connection.close = function (this: unknown, ...args: unknown[]) { closed = true; return close.apply(this, args); };
+	answered.catch(() => {
+		if (closed) return;
+		unpackedFailed = true;
+		try {
+			const record = join(unpackFolder(), "ready.json");
+			if ((JSON.parse(readFileSync(record, "utf8")) as Partial<Unpacked>).folder === folder) rmSync(record, { force: true });
+		} catch { /* unpacked again anyway */ }
+	});
 }
 
 let swept = 0;
@@ -491,7 +542,7 @@ function sweepUnpacks(): void {
 			const folder = join(home, name);
 			// A launcher that still runs may still be unpacking, between files, when nothing in its folder is open.
 			const launcher = /^_MEI([0-9a-f]{8})/i.exec(name)?.[1];
-			if (folder === ready || !launcher || running(parseInt(launcher, 16))) continue;
+			if (folder === ready || !launcher || running(parseInt(launcher, 16)) || folder === unpacked()?.folder) continue;
 			const leaving = name.endsWith(".gone") ? folder : `${folder}.gone`;
 			try { if (leaving !== folder) renameSync(folder, leaving); } catch { continue; }
 			await rm(leaving, { recursive: true, force: true }).catch(() => {});
