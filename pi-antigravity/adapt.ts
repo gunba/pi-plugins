@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readdir, rm } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import tls from "node:tls";
 import { type Relay, startRelay } from "./relay.ts";
 
@@ -14,6 +15,10 @@ import { type Relay, startRelay } from "./relay.ts";
 const SHARED = Symbol.for("pi-antigravity-acp:runtime"), ADAPTED = Symbol.for("pi-antigravity:adapted");
 /** How long a connection waits for the server's first answer; the provider allows 30 s. */
 const START_TIMEOUT_MS = 2 * 60_000;
+/** A start lock held longer than this, or by a process that has ended, is taken over: a start ends by START_TIMEOUT_MS. */
+const LOCK_STALE_MS = START_TIMEOUT_MS + 60_000;
+/** How often a process waiting for the start lock looks again. */
+const LOCK_POLL_MS = 500;
 /** How long a discovered model list is reused before the server is asked again. */
 const MODELS_FRESH_MS = 12 * 60 * 60_000;
 /** How often a Windows process looks for unpack folders left by stopped servers. */
@@ -199,13 +204,15 @@ interface ConnectionOptions { initializeTimeoutMs?: number; env?: NodeJS.Process
  *
  * Starting servers at once on Windows multiplies the cost: when a conversation's first message on the laptop came with
  * the model list and the allowance figures, three servers started together and none answered within the 2 minutes,
- * while one alone answered in 27 s. There a process starts one at a time, a conversation's own ahead of the others.
+ * while one alone answered in 27 s. There a process starts one at a time, a conversation's own ahead of the others,
+ * and holds a lock file while it does (acrossProcesses), since each Desk conversation is a process of its own: with
+ * four Gemini conversations working on the laptop, all four timed out again and again.
  */
 function adjustConnections(runtime: Members): void {
 	if (typeof runtime.connectionFactory !== "function") return;
 	const create = runtime.connectionFactory as (options: ConnectionOptions) => unknown;
 	const windows = process.platform === "win32", relay = windows ? openRelay() : undefined;
-	const queue = windows ? oneAtATime() : undefined;
+	const queue = windows ? oneAtATime() : undefined, lock = join(providerFolder(), "server-start.lock");
 	for (const method of windows ? SERVER_STARTS : []) {
 		const start = runtime[method];
 		if (typeof start !== "function") continue;
@@ -213,7 +220,7 @@ function adjustConnections(runtime: Members): void {
 			await relay?.relay.ready;
 			const run = () => (start as (...args: unknown[]) => Promise<unknown>).apply(runtime, args);
 			// A sign-in lasts as long as Jordan takes in the browser, so it doesn't hold up the others.
-			return method === "loginGoogle" ? run() : queue!(method === "createBinding", run);
+			return method === "loginGoogle" ? run() : queue!(method === "createBinding", () => acrossProcesses(lock, run));
 		};
 	}
 	runtime.connectionFactory = (options: ConnectionOptions) => {
@@ -225,6 +232,40 @@ function adjustConnections(runtime: Members): void {
 
 /** The runtime's methods that call the connection factory (0.1.23); all are async. A conversation's own server comes from createBinding. */
 const SERVER_STARTS = ["discoverModels", "fetchQuota", "loginGoogle", "verifyApiKey", "createBinding"];
+
+/**
+ * Runs task while holding the computer's start lock: a file this process creates, naming it, and removes when the task
+ * ends. A lock whose process has ended, or older than LOCK_STALE_MS, is taken over. Two processes that find the same
+ * stale lock can both start, as all did before; a lock that can't be written lets the task run at once.
+ */
+export async function acrossProcesses<T>(file: string, task: () => Promise<T>): Promise<T> {
+	const stamp = `${process.pid} ${Date.now()}`;
+	try { mkdirSync(dirname(file), { recursive: true }); } catch { /* the write below says */ }
+	for (;;) {
+		try {
+			writeFileSync(file, stamp, { flag: "wx" });
+			break;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") return task();
+		}
+		let holder = NaN, age = 0;
+		try {
+			holder = Number(readFileSync(file, "utf8").split(" ")[0]);
+			age = Date.now() - statSync(file).mtimeMs;
+		} catch { continue; }
+		// A lock just created may not hold its process ID yet; its age tells.
+		if ((Number.isInteger(holder) && holder > 0 && !running(holder)) || age > LOCK_STALE_MS) {
+			try { renameSync(file, `${file}.${process.pid}.stale`); rmSync(`${file}.${process.pid}.stale`, { force: true }); } catch { /* taken over by another */ }
+			continue;
+		}
+		await delay(LOCK_POLL_MS);
+	}
+	try {
+		return await task();
+	} finally {
+		try { if (readFileSync(file, "utf8") === stamp) rmSync(file, { force: true }); } catch { /* already gone */ }
+	}
+}
 
 /** Runs one task at a time, in arrival order except that urgent ones go ahead of waiting ones that aren't. */
 function oneAtATime(): <T>(urgent: boolean, task: () => Promise<T>) => Promise<T> {
@@ -259,8 +300,7 @@ function throughRelay(env: NodeJS.ProcessEnv, { relay, bundle }: { relay: Relay;
 /** Starts the relay and writes ca-bundle.pem beside the provider's config: the certificates Node trusts and the relay's. */
 function openRelay(): { relay: Relay; bundle: string } | undefined {
 	try {
-		const agentDir = process.env.PI_CODING_AGENT_DIR?.trim().replace(/^~(?=$|[\\/])/, homedir()) || join(homedir(), ".pi", "agent");
-		const folder = join(agentDir, "antigravity-acp-provider"), bundle = join(folder, "ca-bundle.pem");
+		const folder = providerFolder(), bundle = join(folder, "ca-bundle.pem");
 		mkdirSync(folder, { recursive: true });
 		const trusted = trustedCertificates(), relay = startRelay(folder, trusted);
 		const text = `${[...trusted, relay.authority.trim()].join("\n")}\n`;
@@ -272,6 +312,12 @@ function openRelay(): { relay: Relay; bundle: string } | undefined {
 		}
 		return { relay, bundle };
 	} catch { return undefined; }
+}
+
+/** The provider's folder in Pi's agent folder, where the relay's files and the start lock are kept. */
+function providerFolder(): string {
+	const agentDir = process.env.PI_CODING_AGENT_DIR?.trim().replace(/^~(?=$|[\\/])/, homedir()) || join(homedir(), ".pi", "agent");
+	return join(agentDir, "antigravity-acp-provider");
 }
 
 /** The certificates Node trusts: its own, the system's and NODE_EXTRA_CA_CERTS. */
