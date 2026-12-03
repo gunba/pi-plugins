@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readdir, rm } from "node:fs/promises";
+import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -17,6 +18,8 @@ import { type Relay, startRelay } from "./relay.ts";
 const SHARED = Symbol.for("pi-antigravity-acp:runtime"), ADAPTED = Symbol.for("pi-antigravity:adapted");
 /** How long a connection waits for the server's first answer; the provider allows 30 s. */
 const START_TIMEOUT_MS = 2 * 60_000;
+/** How long a Windows server that unpacks itself may take to answer: about 140 s alone on the work laptop. */
+const UNPACK_TIMEOUT_MS = 6 * 60_000;
 /** How often a process waiting for the computer's start lock tries again, and how many failures to take it it bears. */
 const LOCK_POLL_MS = 500, LOCK_FAILURES = 5;
 /** How long a discovered model list is reused before the server is asked again. */
@@ -192,10 +195,11 @@ interface ConnectionOptions { initializeTimeoutMs?: number; env?: NodeJS.Process
  * Every server the provider starts goes through its connection factory, which this wraps.
  *
  * The Windows server is a PyInstaller program that unpacks about 140 MB of its own files into a new temporary folder
- * at every start, and Defender scans them with several cores: on the work laptop the first answer came 10 to 27 s
- * after the start, so with the provider's 30 s limit sign-in and conversations failed under load. Each connection
- * waits up to START_TIMEOUT_MS instead. The provider stops a server by ending its process tree, so the unpacker never
- * deletes its folder; those are swept up (sweepUnpacks).
+ * at every start, and the work laptop's antivirus checks each of them: the first answer came 10 to 140 s after the
+ * start, so with the provider's 30 s limit sign-in and conversations failed. Each connection waits up to
+ * START_TIMEOUT_MS instead, and on Windows the program is unpacked once for the program as installed and servers
+ * start from that (prepareUnpack). A server that does unpack itself leaves its folder, whole or partly deleted, when
+ * the provider ends its process tree; those are swept up (sweepUnpacks).
  *
  * On Windows the server's HTTPS also goes through a proxy in this process (relay.ts), which lets it work behind TLS
  * inspection such as the work laptop's Netskope; it is pointed there unless its environment names a proxy or
@@ -228,6 +232,7 @@ function adjustConnections(runtime: Members): void {
 			if (method === "loginGoogle") return run();
 			const signal = args.find((arg): arg is AbortSignal => arg instanceof AbortSignal);
 			const release = await startSlot(turn, lock, method === "createBinding", signal);
+			try { await prepareUnpack(signal); } catch (error) { release(); throw error; }
 			const refresh = method === "discoverModels" ? refreshing.getStore() : undefined;
 			if (refresh) {
 				// The provider keeps its current list when it finds none; reuseModelList then loads the stored one.
@@ -245,9 +250,14 @@ function adjustConnections(runtime: Members): void {
 	}
 	runtime.connectionFactory = (options: ConnectionOptions) => {
 		if (windows) sweepUnpacks();
-		const env = relay && options?.env ? throughRelay(options.env, relay) : undefined;
-		const connection = create({ ...options, initializeTimeoutMs: Math.max(options?.initializeTimeoutMs ?? 0, START_TIMEOUT_MS), ...(env ? { env } : {}) });
+		const relayed = relay && options?.env ? throughRelay(options.env, relay) : undefined;
+		const ready = windows ? unpacked() : undefined;
+		const env = ready ? { ...(relayed ?? options?.env ?? process.env), _PYI_ARCHIVE_FILE: ready.program, _PYI_PARENT_PROCESS_LEVEL: "0", _PYI_APPLICATION_HOME_DIR: ready.folder } : relayed;
+		// A server that unpacks itself (no unpacked folder yet, or sign-in) takes minutes on the work laptop.
+		const timeout = Math.max(options?.initializeTimeoutMs ?? 0, windows && !ready ? UNPACK_TIMEOUT_MS : START_TIMEOUT_MS);
+		const connection = create({ ...options, initializeTimeoutMs: timeout, ...(env ? { env } : {}) });
 		const answered = (connection as { initialized?: unknown } | undefined)?.initialized;
+		if (ready && answered instanceof Promise) answered.catch(error => { if (/process exited/i.test(String((error as Error)?.message ?? error))) forgetUnpack(ready.folder); });
 		const call = startCall.getStore(), release = call?.release;
 		if (call && release && answered instanceof Promise) {
 			call.release = undefined;
@@ -394,10 +404,76 @@ function trustedCertificates(): string[] {
 	return [...certificates];
 }
 
+/**
+ * The Windows server is a PyInstaller program that unpacks 6,277 files (144 MB) into a new temporary folder at every
+ * start, at about 45 a second on the work laptop, whose antivirus checks each: a server alone took 95 to 140 s to
+ * answer, and conversations timed out with nothing else starting (3 Dec 2026). PyInstaller's launcher skips unpacking
+ * when told it is the program its own launcher started in an unpacked folder (_PYI_ARCHIVE_FILE,
+ * _PYI_PARENT_PROCESS_LEVEL and _PYI_APPLICATION_HOME_DIR, read by PyInstaller 6's pyi_main.c); started so, the server
+ * answered in 3 s. So the program is unpacked once into the provider's own folder (prepareUnpack) and every server
+ * starts from there (unpacked). Hard-linking a server's own unpacked files instead took as long as unpacking them.
+ */
+async function prepareUnpack(signal?: AbortSignal): Promise<void> {
+	const installed = installedProgram();
+	if (!installed || unpacked(installed)) return;
+	const home = unpackFolder();
+	mkdirSync(home, { recursive: true });
+	const before = new Set(readdirSync(home));
+	// Its launcher unpacks into its TEMP and starts the server once it has unpacked everything, so an answer means
+	// the folder is whole. Stopped with /F, launcher and server end together and the launcher can't delete it.
+	const child = spawn(installed.program, [], { cwd: home, env: { ...process.env, TEMP: home, TMP: home }, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+	const stop = () => { if (child.pid) spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }).on("error", () => {}); };
+	try {
+		const answered = await new Promise<boolean>(resolve => {
+			let output = "";
+			const timer = setTimeout(() => resolve(false), UNPACK_TIMEOUT_MS);
+			const end = (value: boolean) => { clearTimeout(timer); signal?.removeEventListener("abort", aborted); resolve(value); };
+			const aborted = () => end(false);
+			signal?.addEventListener("abort", aborted, { once: true });
+			child.stdout.on("data", chunk => { output += chunk; if (output.includes('"id":1')) end(true); });
+			child.on("error", () => end(false)).on("exit", () => end(false));
+			child.stdin.on("error", () => {});
+			child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } } })}\n`);
+		});
+		const exited = new Promise(resolve => { if (child.exitCode !== null || child.signalCode !== null) resolve(undefined); else child.once("exit", resolve); });
+		stop();
+		await Promise.race([exited, delay(10_000)]);
+		const name = answered ? readdirSync(home).find(name => /^_MEI/i.test(name) && !before.has(name) && existsSync(join(home, name, "agy_acp_licenses.txt"))) : undefined;
+		if (!name) return;
+		const temp = join(home, `ready.${process.pid}.json`);
+		writeFileSync(temp, JSON.stringify({ ...installed, folder: join(home, name) }));
+		renameSync(temp, join(home, "ready.json"));
+	} catch {
+		stop();
+	}
+}
+interface Unpacked { program: string; size: number; modified: number; folder: string }
+const unpackFolder = () => join(providerFolder(), "unpacked");
+/** The managed install's program, identified by its path, size and time; none for an install of the user's own. */
+function installedProgram(): Omit<Unpacked, "folder"> | undefined {
+	if (process.env.AGY_ACP_BIN?.trim()) return undefined;
+	const program = join(homedir(), ".local", "opt", "agy-acp", "current", "agy_acp_server.exe");
+	try { const stat = statSync(program); return { program, size: stat.size, modified: stat.mtimeMs }; } catch { return undefined; }
+}
+/** The folder the program as installed was unpacked into, if it still has its files. */
+function unpacked(installed = installedProgram()): Unpacked | undefined {
+	try {
+		const ready = JSON.parse(readFileSync(join(unpackFolder(), "ready.json"), "utf8")) as Partial<Unpacked>;
+		return installed && ready.program === installed.program && ready.size === installed.size && ready.modified === installed.modified
+			&& typeof ready.folder === "string" && existsSync(join(ready.folder, "agy_acp_licenses.txt")) ? ready as Unpacked : undefined;
+	} catch { return undefined; }
+}
+/** A server that exits before answering from the unpacked folder sends the next start back to unpacking it. */
+function forgetUnpack(folder: string): void {
+	try { if (unpacked()?.folder === folder) rmSync(join(unpackFolder(), "ready.json"), { force: true }); } catch { /* unpacked again anyway */ }
+}
+
 let swept = 0;
 /**
  * Removes Antigravity's unpack folders (_MEI, then its process ID in 8 hex digits) whose process has ended. A folder
- * is recognised by the server's licence file, so other PyInstaller programs' folders are left alone.
+ * is recognised by the server's licence file, so other PyInstaller programs' folders are left alone. In the
+ * provider's own unpack folder (prepareUnpack), every folder but the ready one goes once no server uses it: Windows
+ * refuses to rename a folder with files open in it, so a folder is renamed first and only then removed.
  */
 function sweepUnpacks(): void {
 	if (Date.now() - swept < SWEEP_INTERVAL_MS) return;
@@ -409,6 +485,16 @@ function sweepUnpacks(): void {
 			const folder = join(temp, name);
 			if (!pid || !existsSync(join(folder, "agy_acp_licenses.txt")) || running(parseInt(pid, 16))) continue;
 			await rm(folder, { recursive: true, force: true }).catch(() => {});
+		}
+		const home = unpackFolder(), ready = unpacked()?.folder;
+		for (const name of await readdir(home).catch(() => [] as string[])) {
+			const folder = join(home, name);
+			// A launcher that still runs may still be unpacking, between files, when nothing in its folder is open.
+			const launcher = /^_MEI([0-9a-f]{8})/i.exec(name)?.[1];
+			if (folder === ready || !launcher || running(parseInt(launcher, 16))) continue;
+			const leaving = name.endsWith(".gone") ? folder : `${folder}.gone`;
+			try { if (leaving !== folder) renameSync(folder, leaving); } catch { continue; }
+			await rm(leaving, { recursive: true, force: true }).catch(() => {});
 		}
 	})();
 }
