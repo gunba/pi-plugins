@@ -2308,10 +2308,11 @@ details[open] > summary:before {
 /* Side pane widths; a dragged width is set on the root element's style, which overrides these. */
 :root { --work-pane: clamp(380px, 34vw, 760px); --side-panel: min(580px, 45vw); }
 .work-pane { position:relative; display:flex; flex-direction:column; width:var(--work-pane); flex:none; min-height:0; background:var(--sidebar); border-left:1px solid var(--border); }
-/* Beside the conversation, a pane widened on a larger window still leaves the conversation room on a smaller one. */
-@media (min-width: 1181px) {
-  .detail-panel, .work-pane { max-width:max(320px, calc(100vw - var(--sidebar-width, var(--sidebar-pane)) - 420px)); }
-}
+/* Beside the conversation, a pane widened on a larger window still leaves the conversation room on a smaller one. Side
+   panels sit beside it from 1181px and Work from 1280px (app.tsx's wideWorkspace); narrower, both cover the window. */
+:root { --beside-conversation:max(320px, calc(100vw - min(var(--sidebar-width, var(--sidebar-pane)), 45vw) - 420px)); }
+@media (min-width: 1181px) { .detail-panel { max-width:var(--beside-conversation); } }
+@media (min-width: 1280px) { .work-pane { max-width:var(--beside-conversation); } }
 .pane-resize { position:absolute; left:-3px; top:0; bottom:0; width:6px; cursor:col-resize; z-index:3; touch-action:none; }
 .pane-resize:hover { background:color-mix(in srgb, var(--accent) 35%, transparent); }
 .sidebar-resize { left:auto; right:-3px; }

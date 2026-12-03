@@ -231,7 +231,8 @@ function adjustConnections(runtime: Members): void {
 			const refresh = method === "discoverModels" ? refreshing.getStore() : undefined;
 			if (refresh) {
 				// The provider keeps its current list when it finds none; reuseModelList then loads the stored one.
-				if ((modelsStored()?.checkedAt ?? 0) > refresh.since) { release(); refresh.skipped = true; return []; }
+				const stored = modelsStored();
+				if (stored?.models?.length && stored.checkedAt > refresh.since) { release(); refresh.stored = stored; return []; }
 				refresh.release = release;
 				try { return await run(); } catch (error) { release(); throw error; }
 			}
@@ -260,8 +261,9 @@ function adjustConnections(runtime: Members): void {
 const SERVER_STARTS = ["discoverModels", "fetchQuota", "loginGoogle", "verifyApiKey", "createBinding"];
 /** For a gated call, the release of its start until a server it starts takes it over. */
 const startCall = new AsyncLocalStorage<{ release?: () => void }>();
-/** For a model refresh that may fetch the list: when it began, whether its fetch was skipped, and the start it holds. */
-const refreshing = new AsyncLocalStorage<{ since: number; skipped?: boolean; release?: () => void }>();
+/** For a model refresh that may fetch the list: when it began, the start it holds, and the list it found stored instead. */
+const refreshing = new AsyncLocalStorage<RefreshState>();
+interface RefreshState { since: number; release?: () => void; stored?: { checkedAt: number; models?: unknown[] } }
 
 /**
  * Waits for the process's turn, a conversation's own (urgent) ahead of the others, and then for the computer's start
@@ -275,6 +277,7 @@ async function startSlot(turn: ReturnType<typeof oneAtATime>, file: string, urge
 		const leave = await turn.take(urgent, signal);
 		try {
 			for (;;) {
+				if (!urgent && turn.urgentWaiting()) break;
 				let unlock: (() => void) | undefined;
 				try { unlock = tryComputerLock(file); failures = 0; } catch { if (++failures >= LOCK_FAILURES) unlock = () => {}; }
 				if (unlock) {
@@ -282,7 +285,6 @@ async function startSlot(turn: ReturnType<typeof oneAtATime>, file: string, urge
 					const held = unlock;
 					return () => { if (!done) { done = true; held(); leave(); } };
 				}
-				if (!urgent && turn.urgentWaiting()) break;
 				await delay(LOCK_POLL_MS, undefined, { signal });
 			}
 		} catch (error) {
@@ -427,9 +429,9 @@ function reuseModelList(provider: Members): void {
 		if (context.force) return refresh.call(provider, context);
 		// A list fetched by another process while this one waited to fetch it is as good (adjustConnections).
 		return (async () => {
-			const state: { since: number; skipped?: boolean; release?: () => void } = { since: Date.now() };
+			const state: RefreshState = { since: Date.now() };
 			try { await refreshing.run(state, () => refresh.call(provider, context)); } finally { state.release?.(); }
-			if (state.skipped) await refresh.call(provider, { ...context, allowNetwork: false, stored: modelsStored() });
+			if (state.stored) await refresh.call(provider, { ...context, allowNetwork: false, stored: state.stored });
 		})();
 	};
 }
