@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { readdir, rm } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import tls from "node:tls";
 import { type Relay, startRelay } from "./relay.ts";
 
@@ -15,9 +16,7 @@ import { type Relay, startRelay } from "./relay.ts";
 const SHARED = Symbol.for("pi-antigravity-acp:runtime"), ADAPTED = Symbol.for("pi-antigravity:adapted");
 /** How long a connection waits for the server's first answer; the provider allows 30 s. */
 const START_TIMEOUT_MS = 2 * 60_000;
-/** A start lock held longer than this, or by a process that has ended, is taken over: a start ends by START_TIMEOUT_MS. */
-const LOCK_STALE_MS = START_TIMEOUT_MS + 60_000;
-/** How often a process waiting for the start lock looks again. */
+/** How often a process waiting for the computer's start lock tries again. */
 const LOCK_POLL_MS = 500;
 /** How long a discovered model list is reused before the server is asked again. */
 const MODELS_FRESH_MS = 12 * 60 * 60_000;
@@ -202,89 +201,101 @@ interface ConnectionOptions { initializeTimeoutMs?: number; env?: NodeJS.Process
  * certificates of its own. The factory is synchronous and the proxy's port is known only once it listens, so the
  * runtime's methods that start servers (SERVER_STARTS) wait for that first.
  *
- * Starting servers at once on Windows multiplies the cost: when a conversation's first message on the laptop came with
- * the model list and the allowance figures, three servers started together and none answered within the 2 minutes,
- * while one alone answered in 27 s. There a process starts one at a time, a conversation's own ahead of the others,
- * and holds a lock file while it does (acrossProcesses), since each Desk conversation is a process of its own: with
- * four Gemini conversations working on the laptop, all four timed out again and again.
+ * Starting servers at once on Windows multiplies the cost: three started together by one conversation, and four by four
+ * Gemini conversations (each a process of its own), all failed to answer within the 2 minutes, again and again, while
+ * one alone answered in 27 s. So a server starts only once no other on the computer is starting: the method that
+ * starts it waits for its turn in this process, a conversation's own ahead of the others, and then for the computer's
+ * start lock (computerLock). Both are held until the server answers or fails to (the connection's initialized
+ * promise), or the method ends without starting one; the rest of the method, its sign-in and session, runs freely. A
+ * method whose call is cancelled stops waiting. Sign-in in the browser lasts as long as Jordan takes, so it doesn't wait.
  */
 function adjustConnections(runtime: Members): void {
 	if (typeof runtime.connectionFactory !== "function") return;
 	const create = runtime.connectionFactory as (options: ConnectionOptions) => unknown;
 	const windows = process.platform === "win32", relay = windows ? openRelay() : undefined;
-	const queue = windows ? oneAtATime() : undefined, lock = join(providerFolder(), "server-start.lock");
+	const turn = oneAtATime(), lock = join(providerFolder(), "server-start.sqlite");
+	// The release of the start under way in this process, which holds its turn, so there is at most one.
+	let starting: (() => void) | undefined;
 	for (const method of windows ? SERVER_STARTS : []) {
 		const start = runtime[method];
 		if (typeof start !== "function") continue;
 		runtime[method] = async (...args: unknown[]) => {
 			await relay?.relay.ready;
 			const run = () => (start as (...args: unknown[]) => Promise<unknown>).apply(runtime, args);
-			// A sign-in lasts as long as Jordan takes in the browser, so it doesn't hold up the others.
-			return method === "loginGoogle" ? run() : queue!(method === "createBinding", () => acrossProcesses(lock, run));
+			if (method === "loginGoogle") return run();
+			const signal = args.find((arg): arg is AbortSignal => arg instanceof AbortSignal);
+			const leave = await turn(method === "createBinding", signal);
+			let unlock: () => void;
+			try { unlock = await computerLock(lock, signal); } catch (error) { leave(); throw error; }
+			let done = false;
+			const release = () => { if (!done) { done = true; unlock(); leave(); } };
+			starting = release;
+			try {
+				return await run();
+			} finally {
+				if (starting === release) starting = undefined;
+				release();
+			}
 		};
 	}
 	runtime.connectionFactory = (options: ConnectionOptions) => {
 		if (windows) sweepUnpacks();
 		const env = relay && options?.env ? throughRelay(options.env, relay) : undefined;
-		return create({ ...options, initializeTimeoutMs: Math.max(options?.initializeTimeoutMs ?? 0, START_TIMEOUT_MS), ...(env ? { env } : {}) });
+		const connection = create({ ...options, initializeTimeoutMs: Math.max(options?.initializeTimeoutMs ?? 0, START_TIMEOUT_MS), ...(env ? { env } : {}) });
+		const answered = (connection as { initialized?: unknown } | undefined)?.initialized, release = starting;
+		if (release && answered instanceof Promise) {
+			starting = undefined;
+			answered.then(release, release);
+		}
+		return connection;
 	};
 }
 
-/** The runtime's methods that call the connection factory (0.1.23); all are async. A conversation's own server comes from createBinding. */
+/** The runtime's methods that call the connection factory (0.1.25); all are async. A conversation's own server comes from createBinding. */
 const SERVER_STARTS = ["discoverModels", "fetchQuota", "loginGoogle", "verifyApiKey", "createBinding"];
 
 /**
- * Runs task while holding the computer's start lock: a file this process creates, naming it, and removes when the task
- * ends. A lock whose process has ended, or older than LOCK_STALE_MS, is taken over. Two processes that find the same
- * stale lock can both start, as all did before; a lock that can't be written lets the task run at once.
+ * Waits for the computer's server-start lock and returns its release. The lock is an exclusive transaction on a SQLite
+ * file, as pi-session-ownership's lease is: the system ends it with its process, so a stopped or crashed process never
+ * leaves it held. If it can't be taken at all (a folder that can't be written), the start goes ahead without it.
  */
-export async function acrossProcesses<T>(file: string, task: () => Promise<T>): Promise<T> {
-	const stamp = `${process.pid} ${Date.now()}`;
-	try { mkdirSync(dirname(file), { recursive: true }); } catch { /* the write below says */ }
+export async function computerLock(file: string, signal?: AbortSignal): Promise<() => void> {
+	try { mkdirSync(dirname(file), { recursive: true }); } catch { /* opening the file below says */ }
 	for (;;) {
+		signal?.throwIfAborted();
+		let db: DatabaseSync | undefined;
 		try {
-			writeFileSync(file, stamp, { flag: "wx" });
-			break;
+			db = new DatabaseSync(file, { timeout: 0 });
+			db.exec("PRAGMA journal_mode=DELETE; BEGIN EXCLUSIVE");
+			const held = db;
+			return () => { try { held.close(); } catch { /* closed already */ } };
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "EEXIST") return task();
+			try { db?.close(); } catch { /* not open */ }
+			// SQLITE_BUSY or SQLITE_LOCKED: another start holds it.
+			if (![5, 6].includes((error as { errcode?: number }).errcode ?? 0)) return () => {};
 		}
-		let holder = NaN, age = 0;
-		try {
-			holder = Number(readFileSync(file, "utf8").split(" ")[0]);
-			age = Date.now() - statSync(file).mtimeMs;
-		} catch { continue; }
-		// A lock just created may not hold its process ID yet; its age tells.
-		if ((Number.isInteger(holder) && holder > 0 && !running(holder)) || age > LOCK_STALE_MS) {
-			try { renameSync(file, `${file}.${process.pid}.stale`); rmSync(`${file}.${process.pid}.stale`, { force: true }); } catch { /* taken over by another */ }
-			continue;
-		}
-		await delay(LOCK_POLL_MS);
-	}
-	try {
-		return await task();
-	} finally {
-		try { if (readFileSync(file, "utf8") === stamp) rmSync(file, { force: true }); } catch { /* already gone */ }
+		await delay(LOCK_POLL_MS, undefined, { signal });
 	}
 }
 
-/** Runs one task at a time, in arrival order except that urgent ones go ahead of waiting ones that aren't. */
-function oneAtATime(): <T>(urgent: boolean, task: () => Promise<T>) => Promise<T> {
+/**
+ * One holder at a time, in arrival order except that urgent waiters go ahead of ones that aren't. Resolves to the
+ * holder's release; a waiter whose signal aborts leaves the line with the signal's reason.
+ */
+function oneAtATime(): (urgent: boolean, signal?: AbortSignal) => Promise<() => void> {
 	const waiting: { urgent: boolean; go: () => void }[] = [];
-	let running = false;
-	return async (urgent, task) => {
-		if (running) await new Promise<void>(go => {
-			const ahead = urgent ? waiting.findIndex(entry => !entry.urgent) : -1;
-			waiting.splice(ahead < 0 ? waiting.length : ahead, 0, { urgent, go });
-		});
-		running = true;
-		try {
-			return await task();
-		} finally {
-			const next = waiting.shift();
-			running = !!next;
-			next?.go();
-		}
-	};
+	let held = false;
+	const next = () => { const entry = waiting.shift(); held = !!entry; entry?.go(); };
+	const release = () => { let done = false; return () => { if (!done) { done = true; next(); } }; };
+	return (urgent, signal) => new Promise((resolve, reject) => {
+		if (signal?.aborted) return reject(signal.reason);
+		if (!held) { held = true; return resolve(release()); }
+		const leave = () => { const index = waiting.indexOf(entry); if (index >= 0) waiting.splice(index, 1); reject(signal!.reason); };
+		const entry = { urgent, go: () => { signal?.removeEventListener("abort", leave); resolve(release()); } };
+		signal?.addEventListener("abort", leave, { once: true });
+		const ahead = urgent ? waiting.findIndex(item => !item.urgent) : -1;
+		waiting.splice(ahead < 0 ? waiting.length : ahead, 0, entry);
+	});
 }
 const OWN_NETWORK_SETTINGS = ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "PI_ANTIGRAVITY_ACP_PROXY", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"];
 /**
