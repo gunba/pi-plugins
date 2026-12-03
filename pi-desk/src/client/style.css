@@ -2308,6 +2308,10 @@ details[open] > summary:before {
 /* Side pane widths; a dragged width is set on the root element's style, which overrides these. */
 :root { --work-pane: clamp(380px, 34vw, 760px); --side-panel: min(580px, 45vw); }
 .work-pane { position:relative; display:flex; flex-direction:column; width:var(--work-pane); flex:none; min-height:0; background:var(--sidebar); border-left:1px solid var(--border); }
+/* Beside the conversation, a pane widened on a larger window still leaves the conversation room on a smaller one. */
+@media (min-width: 1181px) {
+  .detail-panel, .work-pane { max-width:max(320px, calc(100vw - var(--sidebar-width, var(--sidebar-pane)) - 420px)); }
+}
 .pane-resize { position:absolute; left:-3px; top:0; bottom:0; width:6px; cursor:col-resize; z-index:3; touch-action:none; }
 .pane-resize:hover { background:color-mix(in srgb, var(--accent) 35%, transparent); }
 .sidebar-resize { left:auto; right:-3px; }

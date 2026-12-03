@@ -211,7 +211,8 @@ interface ConnectionOptions { initializeTimeoutMs?: number; env?: NodeJS.Process
  * method whose call is cancelled stops waiting. Sign-in in the browser lasts as long as Jordan takes, so it doesn't
  * wait; the release a server's start hands over belongs to the call that waited for it (startCall), so sign-in's
  * server can't end another call's start early. A model list that another process fetched while this one waited is
- * not fetched again.
+ * not fetched again: a fetch made for a model refresh holds the lock until the refresh has stored the list, and one
+ * that finds a list stored since its refresh began uses that instead (refreshing).
  */
 function adjustConnections(runtime: Members): void {
 	if (typeof runtime.connectionFactory !== "function") return;
@@ -227,10 +228,14 @@ function adjustConnections(runtime: Members): void {
 			if (method === "loginGoogle") return run();
 			const signal = args.find((arg): arg is AbortSignal => arg instanceof AbortSignal);
 			const release = await startSlot(turn, lock, method === "createBinding", signal);
+			const refresh = method === "discoverModels" ? refreshing.getStore() : undefined;
+			if (refresh) {
+				// The provider keeps its current list when it finds none; reuseModelList then loads the stored one.
+				if ((modelsStored()?.checkedAt ?? 0) > refresh.since) { release(); refresh.skipped = true; return []; }
+				refresh.release = release;
+				try { return await run(); } catch (error) { release(); throw error; }
+			}
 			try {
-				// The provider keeps its current list when it finds none.
-				const since = refreshing.getStore();
-				if (method === "discoverModels" && since !== undefined && modelsCheckedAt() > since) return [];
 				return await startCall.run({ release }, run);
 			} finally {
 				release();
@@ -255,27 +260,36 @@ function adjustConnections(runtime: Members): void {
 const SERVER_STARTS = ["discoverModels", "fetchQuota", "loginGoogle", "verifyApiKey", "createBinding"];
 /** For a gated call, the release of its start until a server it starts takes it over. */
 const startCall = new AsyncLocalStorage<{ release?: () => void }>();
-/** For a model refresh that may fetch the list, when it began. */
-const refreshing = new AsyncLocalStorage<number>();
+/** For a model refresh that may fetch the list: when it began, whether its fetch was skipped, and the start it holds. */
+const refreshing = new AsyncLocalStorage<{ since: number; skipped?: boolean; release?: () => void }>();
 
 /**
  * Waits for the process's turn, a conversation's own (urgent) ahead of the others, and then for the computer's start
- * lock, and returns one release for both. The turn is given back while the lock is held elsewhere, so a conversation's
- * start that comes up meanwhile goes ahead of a waiting model list. If the lock keeps failing for another reason than
- * being held (a folder that can't be written), the start goes ahead without it.
+ * lock, and returns one release for both. Only the turn's holder tries the lock, and one that isn't urgent gives the
+ * turn up when an urgent call is waiting, so a conversation's start goes ahead of a model list or quota check that is
+ * still waiting. If the lock keeps failing for another reason than being held (a folder that can't be written), the
+ * start goes ahead without it.
  */
 async function startSlot(turn: ReturnType<typeof oneAtATime>, file: string, urgent: boolean, signal?: AbortSignal): Promise<() => void> {
 	for (let failures = 0; ;) {
-		const leave = await turn(urgent, signal);
-		let unlock: (() => void) | undefined;
-		try { unlock = tryComputerLock(file); } catch { if (++failures >= LOCK_FAILURES) unlock = () => {}; }
-		if (unlock) {
-			let done = false;
-			const held = unlock;
-			return () => { if (!done) { done = true; held(); leave(); } };
+		const leave = await turn.take(urgent, signal);
+		try {
+			for (;;) {
+				let unlock: (() => void) | undefined;
+				try { unlock = tryComputerLock(file); failures = 0; } catch { if (++failures >= LOCK_FAILURES) unlock = () => {}; }
+				if (unlock) {
+					let done = false;
+					const held = unlock;
+					return () => { if (!done) { done = true; held(); leave(); } };
+				}
+				if (!urgent && turn.urgentWaiting()) break;
+				await delay(LOCK_POLL_MS, undefined, { signal });
+			}
+		} catch (error) {
+			leave();
+			throw error;
 		}
 		leave();
-		await delay(LOCK_POLL_MS, undefined, { signal });
 	}
 }
 
@@ -300,25 +314,26 @@ export function tryComputerLock(file: string): (() => void) | undefined {
 	}
 }
 
-/** When Pi last stored the provider's model list, from any process; 0 if unknown. */
-function modelsCheckedAt(): number {
+/** The provider's model list as Pi last stored it, by any process. */
+function modelsStored(): { checkedAt: number; models?: unknown[] } | undefined {
 	try {
-		const stored = JSON.parse(readFileSync(join(agentFolder(), "models-store.json"), "utf8")) as Record<string, { checkedAt?: unknown } | undefined>;
-		const checked = stored["antigravity-acp"]?.checkedAt;
-		return typeof checked === "number" ? checked : 0;
-	} catch { return 0; }
+		const stored = JSON.parse(readFileSync(join(agentFolder(), "models-store.json"), "utf8")) as Record<string, { checkedAt?: unknown; models?: unknown } | undefined>;
+		const entry = stored["antigravity-acp"];
+		return entry && typeof entry.checkedAt === "number" ? { checkedAt: entry.checkedAt, ...(Array.isArray(entry.models) ? { models: entry.models } : {}) } : undefined;
+	} catch { return undefined; }
 }
 
 /**
- * One holder at a time, in arrival order except that urgent waiters go ahead of ones that aren't. Resolves to the
+ * One holder at a time, in arrival order except that urgent waiters go ahead of ones that aren't. take resolves to the
  * holder's release; a waiter whose signal aborts leaves the line with the signal's reason.
  */
-function oneAtATime(): (urgent: boolean, signal?: AbortSignal) => Promise<() => void> {
+function oneAtATime(): { take: (urgent: boolean, signal?: AbortSignal) => Promise<() => void>; urgentWaiting: () => boolean } {
 	const waiting: { urgent: boolean; go: () => void }[] = [];
 	let held = false;
 	const next = () => { const entry = waiting.shift(); held = !!entry; entry?.go(); };
 	const release = () => { let done = false; return () => { if (!done) { done = true; next(); } }; };
-	return (urgent, signal) => new Promise((resolve, reject) => {
+	const urgentWaiting = () => waiting.some(entry => entry.urgent);
+	return { urgentWaiting, take: (urgent, signal) => new Promise((resolve, reject) => {
 		if (signal?.aborted) return reject(signal.reason);
 		if (!held) { held = true; return resolve(release()); }
 		const leave = () => { const index = waiting.indexOf(entry); if (index >= 0) waiting.splice(index, 1); reject(signal!.reason); };
@@ -326,7 +341,7 @@ function oneAtATime(): (urgent: boolean, signal?: AbortSignal) => Promise<() => 
 		signal?.addEventListener("abort", leave, { once: true });
 		const ahead = urgent ? waiting.findIndex(item => !item.urgent) : -1;
 		waiting.splice(ahead < 0 ? waiting.length : ahead, 0, entry);
-	});
+	}) };
 }
 const OWN_NETWORK_SETTINGS = ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "PI_ANTIGRAVITY_ACP_PROXY", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"];
 /**
@@ -409,7 +424,12 @@ function reuseModelList(provider: Members): void {
 		const checked = context?.stored?.checkedAt;
 		const fresh = context?.allowNetwork && !context.force && typeof checked === "number" && Date.now() - checked < MODELS_FRESH_MS;
 		if (fresh || !context?.allowNetwork) return refresh.call(provider, fresh ? { ...context, allowNetwork: false } : context);
-		// A list fetched by another process while this one waited to fetch it is as good, unless this one was forced.
-		return context.force ? refresh.call(provider, context) : refreshing.run(Date.now(), () => refresh.call(provider, context));
+		if (context.force) return refresh.call(provider, context);
+		// A list fetched by another process while this one waited to fetch it is as good (adjustConnections).
+		return (async () => {
+			const state: { since: number; skipped?: boolean; release?: () => void } = { since: Date.now() };
+			try { await refreshing.run(state, () => refresh.call(provider, context)); } finally { state.release?.(); }
+			if (state.skipped) await refresh.call(provider, { ...context, allowNetwork: false, stored: modelsStored() });
+		})();
 	};
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { UiAction, UiConversation } from "../../../pi-ui/index.ts";
 import type { ChatMessage, HistoryPage, SessionView, ViewSnapshot, WorkerCommand } from "../shared/protocol.ts";
 import { api } from "./connection.ts";
@@ -39,12 +39,15 @@ export function AgentPane({ session, context, views, history, focused, choose, c
 	// A working agent that asked a question shows that, as its conversation does.
 	const asking = (view: ViewSnapshot) => !!data(view).scope && !!session.ui?.interactions.some(question => question.scope?.id === data(view).scope);
 	const working = current.map(view => ({ id: view.id, title: view.title, subtitle: data(view).activity, status: asking(view) ? "waiting" : data(view).status, view }));
+	// What the pane shows now, for an action sent after its confirmation: agents' activity changes the view meanwhile.
+	const latest = useRef({ historyView, connected, generation: session.ui?.generation });
+	latest.current = { historyView, connected, generation: session.ui?.generation };
 	const manage = async (action: UiAction) => {
 		if (!historyView || !session.ui || !connected || historyView.working) return;
 		if (action.destructive && !await confirmation.request({ title: `${action.label}?`, context, accept: action.label,
 			body: <p>Changes this conversation's agent launch settings. Existing agents keep their saved settings.</p> })) return;
-		const view = historyView, generation = session.ui?.generation;
-		if (!connected || !generation) return;
+		const { historyView: view, connected: online, generation } = latest.current;
+		if (!view || !online || !generation || view.working || !view.actions?.some(item => item.id === action.id)) return;
 		try { await api(`/sessions/${session.key}/command`, { id: crypto.randomUUID(), generation,
 			command: { kind: "action", view: view.id, revision: view.revision, action: action.id } }); }
 		catch (error) { reportDeskError(error); }
@@ -65,8 +68,9 @@ export function AgentPane({ session, context, views, history, focused, choose, c
 			requested.current.add(focused); void open(row);
 		}
 	}, [focused, selected, historyView, connected]);
-	// Moving between the list and a conversation keeps the keyboard in the pane, unless it is elsewhere.
-	useEffect(() => {
+	// Moving between the list and a conversation keeps the keyboard in the pane, unless it is elsewhere. A layout effect,
+	// so that it runs before the panel's own, which would otherwise focus the panel's heading.
+	useLayoutEffect(() => {
 		const active = document.activeElement;
 		if (active && active !== document.body && !pane.current?.contains(active)) return;
 		pane.current?.querySelector<HTMLElement>(focused ? ".agent-back" : ".agent-row")?.focus({ preventScroll: true });
@@ -96,13 +100,14 @@ export function AgentPane({ session, context, views, history, focused, choose, c
 	</div>;
 }
 
+/** An agent's state in words; the runtime's own names for a finished or stopped agent mean nothing to Jordan. */
+function agentState(status: string): string {
+	return status === "settled" ? "Finished" : status === "aborted" ? "Stopped" : activityLabel(status);
+}
+
 /** What a row says of an agent's state: only what needs a look, since its place in the list says the rest. */
 function rowState(status: string): string {
-	switch (status) {
-		case "waiting": case "attention": case "error": case "failed": case "interrupted": return activityLabel(status);
-		case "aborted": return "Stopped";
-		default: return "";
-	}
+	return ["waiting", "attention", "error", "failed", "interrupted", "aborted"].includes(status) ? agentState(status) : "";
 }
 
 /** Agents as rows of a name and what they are doing; a working agent's activity shows under its name. */
@@ -189,7 +194,7 @@ function AgentConversation({ session, context, view, connected, epoch, messages,
 		<header className="agent-conversation-heading"><button type="button" className="agent-back" aria-label="All agents" title="All agents" onClick={back}>←</button>
 			<span className={`status-dot ${questions.length ? "waiting" : item.status}`} />
 			<h3 title={view.title}>{view.title}</h3>
-			<span className="agent-current-status">{questions.length ? "Needs input" : activityLabel(item.status)}{item.activity ? ` · ${item.activity}` : ""}</span>
+			<span className="agent-current-status">{questions.length ? "Needs input" : agentState(item.status)}{item.activity ? ` · ${item.activity}` : ""}</span>
 			<button type="button" className="quiet-action" aria-expanded={facts} onClick={() => setFacts(!facts)}>Details</button>
 			<ActionMenu actions={actions.filter(action => !action.input)} disabled={disabled} invoke={action => void control(action)} label="Agent controls" /></header>
 		{facts && <div className="agent-facts"><p>{item.subtitle}</p>
