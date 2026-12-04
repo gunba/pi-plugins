@@ -65,6 +65,14 @@ for (const messageThreads of ["default", "unsupported"]) test(`packaged Claude O
 	try {
 		const login = JSON.stringify({ anthropic: { type: "oauth", access: `sk-ant-oat01-fixture-${id}`, refresh: "fixture", expires: Date.now() + 3600000 } });
 		writeFileSync(join(root, "auth.json"), login);
+		// OAuth wire coverage must not depend on which legacy models remain in the live catalog.
+		writeFileSync(join(root, "models.json"), JSON.stringify({ providers: { anthropic: {
+			api: "anthropic-messages", baseUrl: "https://api.anthropic.com", models: [{
+				id: "claude-sonnet-4-5", name: "OAuth fixture", reasoning: true, input: ["text", "image"],
+				cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 }, contextWindow: 200000, maxTokens: 64000,
+				compat: { supportsStrictTools: true }, promptCache: { short: 300, long: 3600 },
+			}],
+		} } }));
 		const piRuntime = () => ModelRuntime.create({ authPath: join(root, "auth.json"), modelsPath: join(root, "models.json"), allowModelNetwork: false });
 		const settings = SettingsManager.inMemory({ packages: [fileURLToPath(new URL("../..", import.meta.url))],
 			cacheWarming: "off", compaction: { enabled: false, keepRecentTokens: 10 }, retry: { enabled: false } });

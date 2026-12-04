@@ -1,5 +1,6 @@
 import type { ClassifierContext, ClassifierResult } from "@earendil-works/pi-ai";
 import { getShellConfig, SettingsManager } from "@earendil-works/pi-coding-agent";
+import * as piSdk from "@earendil-works/pi-coding-agent";
 import { spawn } from "node:child_process";
 import { randomUUID, createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -197,15 +198,20 @@ export function shellFor(cwd: string, agentDir: string, projectTrusted: boolean)
 
 /** The environment variable a POSIX shell's command travels in (shellInput). */
 const COMMAND_VARIABLE = "PI_WATCH_COMMAND";
+// Older SDKs do not export the name and never select env transport themselves.
+const ENV_COMMAND_VARIABLE = "SHELL_COMMAND_ENV_VAR" in piSdk && typeof piSdk.SHELL_COMMAND_ENV_VAR === "string"
+	? piSdk.SHELL_COMMAND_ENV_VAR : "PI_BASH_COMMAND";
 
 /**
  * What `shell` is given to run `command`: `command` goes where the command would, as the last argument or on standard
- * input, and `env` is added to the shell's environment. A POSIX shell started with -c takes the command from an
+ * input, or in the SDK variable for env transport, whose bootstrap args must not be extended. `env` is added to the
+ * shell's environment. A POSIX shell started with -c takes the command from an
  * environment variable, which is removed before the command's first word runs, so the command's text is in no
  * process's arguments. There, `pgrep -f` or `pkill -f` in the command would match the shell that runs it. A shell
  * started without the variable fails rather than run nothing.
  */
 export function shellInput(shell: Shell, command: string): { command: string; env: NodeJS.ProcessEnv } {
+	if (shell.commandTransport === "env") return { command, env: { [ENV_COMMAND_VARIABLE]: command } };
 	const posix = shell.commandTransport !== "stdin" && shell.args.at(-1) === "-c" && /^(?:ba|da|k|z)?sh(?:\.exe)?$/i.test(shell.shell.split(/[\\/]/).at(-1)!);
 	return posix ? { command: `eval "unset ${COMMAND_VARIABLE}; \${${COMMAND_VARIABLE}?}"`, env: { [COMMAND_VARIABLE]: command } } : { command, env: {} };
 }
@@ -256,7 +262,7 @@ export function judged(result: ClassifierResult): Verdict {
 export function lastLine(shell: Shell, command: string, cwd: string): Promise<string> {
 	return new Promise(resolve => {
 		const viaStdin = shell.commandTransport === "stdin", sent = shellInput(shell, command);
-		const child = spawn(shell.shell, viaStdin ? shell.args : [...shell.args, sent.command],
+		const child = spawn(shell.shell, viaStdin || shell.commandTransport === "env" ? shell.args : [...shell.args, sent.command],
 			{ cwd, env: { ...process.env, ...sent.env }, stdio: [viaStdin ? "pipe" : "ignore", "pipe", "pipe"], windowsHide: true });
 		let output = "";
 		const take = (chunk: Buffer) => { output = (output + chunk.toString("utf8")).slice(-4_000); };

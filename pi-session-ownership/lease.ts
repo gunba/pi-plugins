@@ -3,8 +3,19 @@ import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+/** Canonicalize existing ancestors without creating a lazy session directory. */
 export function sessionPath(file: string): string {
-	return existsSync(file) ? realpathSync.native(file) : join(realpathSync.native(dirname(resolve(file))), basename(file));
+	let path = resolve(file);
+	const missing: string[] = [];
+	for (;;) {
+		try { return join(realpathSync.native(path), ...missing); }
+		catch (error) {
+			const parent = dirname(path);
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT" || parent === path) throw error;
+			missing.unshift(basename(path));
+			path = parent;
+		}
+	}
 }
 
 export function sessionLockPath(file: string): string {

@@ -200,7 +200,13 @@ test("default changes write preferences without selecting a model in any live co
 test("resuming a conversation without user messages keeps its saved model after the default changes", async () => {
 	const root = mkdtempSync(join(tmpdir(), "desk-model-")), agent = join(root, "agent");
 	mkdirSync(agent);
-	const model = "claude-haiku-4-5", next = "claude-sonnet-4-5";
+	const model = "saved-fixture", next = "default-fixture";
+	writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { anthropic: {
+		api: "anthropic-messages", baseUrl: "https://api.anthropic.com", models: [model, next].map(id => ({
+			id, name: id, reasoning: true, input: ["text"], contextWindow: 200000, maxTokens: 64000,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		})),
+	} } }));
 	writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "anthropic", defaultModel: model, defaultThinkingLevel: "high" }));
 	writeFileSync(join(agent, "auth.json"), JSON.stringify({ anthropic: { type: "api_key", key: "fixture" } }));
 	const first = new DeskEngine(() => {}), other = new DeskEngine(() => {}), resumed = new DeskEngine(() => {});

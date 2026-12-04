@@ -224,12 +224,13 @@ export class DeskEngine {
 			const acquired = await resumeLease(options.sessionFile, { takeover: options.takeover, signal: this.starting.signal });
 			this.reserved = acquired.lease; desktop = acquired.desktop;
 		}
+		const sessionDir = options.sessionDir ?? process.env.PI_CODING_AGENT_SESSION_DIR ?? settings.getSessionDir();
 		let manager: SessionManager;
 		try {
 			this.starting.signal.throwIfAborted();
-			manager = options.sessionFile ? SessionManager.open(realpathSync(options.sessionFile))
+			manager = options.sessionFile ? SessionManager.open(realpathSync(options.sessionFile), sessionDir)
 				: options.ephemeral ? SessionManager.inMemory(cwd)
-				: SessionManager.create(cwd, options.sessionDir ?? process.env.PI_CODING_AGENT_SESSION_DIR ?? settings.getSessionDir());
+				: SessionManager.create(cwd, sessionDir);
 			this.claim(manager);
 			// Desktop may have advanced or changed branches since Desk last saw
 			// this file. Its newly flushed native head wins after a handoff.

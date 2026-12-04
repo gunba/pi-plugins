@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { createPartyFork } from "../fork.ts";
 import test from "node:test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { copyCompletedParentTurns } from "../subagents/subagent-runtime.ts";
@@ -78,4 +79,25 @@ test("fork checkpoints survive reopen and nested forks without sharing resident 
 	} finally {
 		rmSync(directory, { recursive: true, force: true });
 	}
+});
+
+test("party context copies remain beside their source in a custom session directory", t => {
+	const root = mkdtempSync(join(tmpdir(), "pi-party-directory-"));
+	const previous = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = join(root, "agent");
+	t.after(() => {
+		if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previous;
+		rmSync(root, { recursive: true, force: true });
+	});
+	const sessions = join(root, "custom-sessions"), parent = SessionManager.create(root, sessions);
+	parent.appendMessage(user("keep this request"));
+	parent.appendMessage(assistant("keep this reply"));
+	parent.appendMessage(user("copy the context"));
+	parent.appendMessage({ ...assistant(""), stopReason: "toolUse", content: [{ type: "toolCall", name: "agent_start", id: "copy", arguments: {} }] });
+	const before = readFileSync(parent.getSessionFile());
+	const child = createPartyFork(parent.getSessionFile(), parent.getSessionId(), "copy");
+	assert.equal(dirname(child.file), sessions);
+	assert.equal(child.cwd, root);
+	assert.deepEqual(readFileSync(parent.getSessionFile()), before);
+	assert.equal(SessionManager.open(child.file, sessions).getBranch().at(-1).message.content, "copy the context");
 });

@@ -1,4 +1,5 @@
 import { SessionManager, type SessionEntry } from "@earendil-works/pi-coding-agent";
+import { dirname } from "node:path";
 
 /** Tools that start a copy of the conversation: agent_start (context "copy"), and agent_fork in earlier histories. */
 const FORK_TOOLS = new Set(["agent_start", "agent_fork"]);
@@ -15,7 +16,7 @@ export function partyForkPoint(branch: readonly SessionEntry[], call: string): s
 
 export function createPartyFork(source: string, session: string, call: string): { cwd: string; file: string } {
 	// A separate manager owns the new branch; the running parent's manager never switches files.
-	const manager = SessionManager.open(source);
+	const manager = SessionManager.open(source, dirname(source));
 	if (manager.getSessionId() !== session) throw Error("The source agent's saved session changed.");
 	const file = manager.createBranchedSession(partyForkPoint(manager.getBranch(), call));
 	if (!file) throw Error("The fork requires a persistent native Pi session.");

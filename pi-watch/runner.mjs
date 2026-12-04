@@ -47,7 +47,7 @@ function atomic(file, value) {
 }
 function start(job, stdout) {
 	const viaStdin = job.transport === "stdin";
-	const child = spawn(job.shell, viaStdin ? job.args : [...job.args, job.command], {
+	const child = spawn(job.shell, viaStdin || job.transport === "env" ? job.args : [...job.args, job.command], {
 		cwd: job.cwd, stdio: [viaStdin ? "pipe" : "ignore", stdout, stdout], windowsHide: true, ...(job.env ? { env: job.env } : {}),
 		// Its own process group, so stopping it reaches everything it started.
 		detached: process.platform !== "win32",

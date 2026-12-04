@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SessionLease } from "../../pi-session-ownership/lease.ts";
+import { SessionLease, SessionOwnedError, sessionPath, sessionLockPath } from "../../pi-session-ownership/lease.ts";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { createHarness, FakeDriverFactory, blockingPrompt, deferred, waitUntil } from "./helpers.mjs";
 
 test("child files reject another owner while active, settled and recovered", async () => {
@@ -63,4 +66,26 @@ test("a follow-up waits for late opening cleanup and that opening retains admiss
 		await waitUntil(() => completed.promptLog.some(item => item.message === "follow-up"));
 		assert.equal(calls, 2);
 	} finally { cleanup.resolve(); await harness.cleanup(); }
+});
+
+test("a lazy session directory retains one lease identity through aliases and materialization", t => {
+	const root = mkdtempSync(join(tmpdir(), "pi-lazy-lease-")), real = join(root, "real"), alias = join(root, "alias");
+	let lease;
+	t.after(() => { lease?.close(); rmSync(root, { recursive: true, force: true }); });
+	mkdirSync(real);
+	symlinkSync(real, alias, "junction");
+	const file = join(real, "sessions", "nested", "session.jsonl"), linked = join(alias, "sessions", "nested", "session.jsonl");
+	const canonical = join(realpathSync.native(real), "sessions", "nested", "session.jsonl");
+	assert.equal(sessionPath(linked), canonical);
+	assert.equal(existsSync(dirname(file)), false, "canonicalizing a future session must not create its directory");
+	const lock = sessionLockPath(linked);
+	lease = new SessionLease(linked);
+	assert.equal(lease.file, canonical);
+	assert.throws(() => new SessionLease(file), SessionOwnedError);
+	writeFileSync(file, "fixture");
+	assert.equal(sessionLockPath(file), lock);
+	assert.throws(() => new SessionLease(linked), SessionOwnedError);
+	lease.close();
+	lease = new SessionLease(file);
+	assert.throws(() => new SessionLease(linked), SessionOwnedError);
 });

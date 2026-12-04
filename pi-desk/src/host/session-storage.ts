@@ -1,4 +1,5 @@
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 
 /**
@@ -13,6 +14,7 @@ export function materializeSession(manager: SessionManager): void {
 	const header = manager.getHeader();
 	if (!header) throw new Error("Persistent session has no native header.");
 	const leaf = manager.getLeafId();
+	mkdirSync(dirname(file), { recursive: true });
 	writeFileSync(file, [header, ...manager.getEntries()].map(entry => JSON.stringify(entry)).join("\n") + "\n", {
 		flag: "wx", mode: 0o600,
 	});

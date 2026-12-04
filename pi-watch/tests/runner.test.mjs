@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import * as piSdk from "@earendil-works/pi-coding-agent";
 import { alive, judgement, lastLine, launchRunner, parseTime, runnerFolder, shellFor, stopCommand } from "../common.ts";
 
 /** Commands are JavaScript run by Node, so they read the same on every platform. */
@@ -143,4 +144,26 @@ test("a command no runner process takes runs under a runner of its own, and only
 		assert.equal((await exit(later)).code, 0);
 		assert.deepEqual(readFileSync(marks, "utf8").split("\n").filter(Boolean), ["alone", "later"]);
 	} finally { await remove(dir, later.pid); }
+});
+
+for (const mode of ["output", "change"]) test(`environment-carried commands reach the runner intact without an argv copy (${mode})`, async () => {
+	const dir = mkdtempSync(join(tmpdir(), "pi-watch-env-")), runners = runnerFolder(dir), folder = join(dir, "watch", "conversation");
+	const variable = piSdk.SHELL_COMMAND_ENV_VAR ?? "PI_BASH_COMMAND";
+	const bootstrap = `if(process.argv.length!==1)throw Error("command leaked into argv");const command=process.env[${JSON.stringify(variable)}];if(!command)throw Error("missing environment command");delete process.env[${JSON.stringify(variable)}];(0,eval)(command)`;
+	const shell = { shell: process.execPath, args: ["-e", bootstrap], commandTransport: "env" };
+	const text = "x".repeat(9000) + "\n'\"Ω end";
+	const command = `const text = ${JSON.stringify(text)};\nprocess.stdout.write(JSON.stringify({text})+"\\n")`;
+	const watch = spec("w1", mode, command, mode === "change" ? { every: 1 } : {});
+	try {
+		await launchRunner(watch, folder, shell, { runners });
+		if (mode === "change") {
+			const change = await until(() => json(watch.change), "environment command's output");
+			assert.equal(change.output, JSON.stringify({ text }));
+			stopCommand(watch); await exit(watch);
+		} else {
+			assert.equal((await exit(watch)).code, 0, readFileSync(watch.log, "utf8"));
+			assert.equal(readFileSync(watch.log, "utf8"), JSON.stringify({ text }) + "\n");
+			assert.equal(await lastLine(shell, "console.log('env progress')", process.cwd()), "env progress");
+		}
+	} finally { stopCommand(watch); await remove(dir, watch.pid); }
 });
