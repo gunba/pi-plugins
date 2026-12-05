@@ -138,6 +138,17 @@ test("discovery loads deferred operations without changing the definition", asyn
   assert.ok(h.declarations.every(tools => tools[0].description === h.declarations[0][0].description));
 });
 
+test("tool_search names the saved tools matching its query, which programs then call", async t => {
+  const h = await harness(t);
+  await mkdir(join(h.root, "tools"));
+  await writeFile(join(h.root, "tools", "render_newsletter.js"), "// Render a newsletter's Markdown as HTML.\n// args: {\"markdown\":\"...\"}\nreturn {html: \"<p>\" + args.markdown + \"</p>\"};\n");
+  const result = await h.run(`const byName = await tools.tool_search({query: "render_newsletter"});
+    const unrelated = await tools.tool_search({query: "gmail thread newsletter labels"});
+    return {loaded: byName.loaded, saved: byName.saved.map(tool => tool.name), unrelated: unrelated.saved ?? [],
+      rendered: await tools.render_newsletter({markdown: "hi"})};`);
+  assert.deepEqual(data(result), { loaded: [], saved: ["render_newsletter"], unrelated: [], rendered: { html: "<p>hi</p>" } });
+});
+
 test("MCP and Chrome keep native data and rejection semantics", async t => {
   const h = await harness(t, pi => {
     for (const name of ["mcp__test__action", "chrome_devtools_evaluate"]) pi.registerTool({ name, label: name,

@@ -118,6 +118,9 @@ function intercept(pi: ExtensionAPI, factory: ExtensionFactory, transform: (defi
 /**
  * The program, given tools that return data or {error}. Saved tools (saved.ts) join the operations: each compiles when
  * first called, so one with an error fails only its own calls, and ALL_TOOLS, searchTools and describeTool include them.
+ * tools.tool_search loads only deferred operations, so its result also names, as saved, the saved tools that match at
+ * least half of its query's words: agents look a tool up by name with it and took an empty loaded list to mean that a
+ * saved tool they had been told to call was missing.
  */
 function script(code: string, saved: readonly SavedTool[] = []): string {
   const options = code.match(/^\s*\/\/ @options:[^\r\n]*(?:\r?\n|$)/)?.[0] ?? "";
@@ -125,19 +128,27 @@ function script(code: string, saved: readonly SavedTool[] = []): string {
   const savedTools = saved.length ? `const __saved = ${JSON.stringify(Object.fromEntries(saved.map(tool => [tool.name,
     { source: tool.source, folder: tool.folder, file: tool.file, description: `${tool.description || "(no description)"}\n\nSaved tool (${tool.file}): tools.${tool.name}(${tool.args || "{}"}). Its program gets args, tools and folder (${tool.folder}).` }])))};
 const __entries = Object.entries(__saved).map(([name, tool]) => ({name, description: tool.description}));
+const __matching = (query, share = 0) => {
+  const words = String(query).toLowerCase().split(/\\W+/).filter(word => word.length > 2);
+  return __entries.map(entry => ({entry, score: words.filter(word => (entry.name + " " + entry.description).toLowerCase().includes(word)).length}))
+    .filter(item => item.score > 0 && item.score >= share * words.length).sort((a, b) => b.score - a.score).map(item => item.entry);
+};
 const __search = async (query, options = {}) => {
   const found = await searchTools(query, options);
   if (options.namespace) return found;
-  const words = String(query).toLowerCase().split(/\\W+/).filter(word => word.length > 2);
-  const scored = __entries.map(entry => ({entry, score: words.filter(word => (entry.name + " " + entry.description).toLowerCase().includes(word)).length}))
-    .filter(item => item.score > 0).sort((a, b) => b.score - a.score).map(item => item.entry);
-  return [...scored, ...found].slice(0, options.limit ?? 8);
+  return [...__matching(query), ...found].slice(0, options.limit ?? 8);
 };
 const __describe = async name => Object.hasOwn(__saved, name) ? __saved[name].description : describeTool(name);
 ` : "";
   const run = saved.length ? `(async (tools, ALL_TOOLS, searchTools, describeTool) => {\n${body}\n})(__tools, [...ALL_TOOLS, ...__entries], __search, __describe)`
     : `(async (tools) => {\n${body}\n})(__tools)`;
-  return `${options}\n${savedTools}const __tools = new Proxy({...tools}, {get(target, name) {
+  return `${options}\n${savedTools}const __call = async (target, name, args) => {
+  let outcome;
+  try { outcome = await target[name](args); } catch (e) { return {error: String(e.message ?? e)}; }
+  if (outcome[1]) { text(outcome[0]); exit(); }
+  return outcome[0];
+};
+const __tools = new Proxy({...tools}, {get(target, name) {
     if (String(name).startsWith("chrome_devtools_") || String(name).startsWith("mcp__")) return target[name];
 ${saved.length ? `    if (typeof name === "string" && !(name in target) && Object.hasOwn(__saved, name)) return async args => {
       const tool = __saved[name];
@@ -147,13 +158,13 @@ ${saved.length ? `    if (typeof name === "string" && !(name in target) && Objec
       try { return await program(args ?? {}, __tools, tool.folder); }
       catch (e) { return {error: \`Saved tool \${name} (\${tool.file}) failed: \${e.message ?? e}\`}; }
     };
-` : ""}    if (typeof name === "string" && !(name in target)) return async () => ({error: \`No operation \${name}. Find one with searchTools(query).\`});
-    return async args => {
-      let outcome;
-      try { outcome = await target[name](args); } catch (e) { return {error: String(e.message ?? e)}; }
-      if (outcome[1]) { text(outcome[0]); exit(); }
-      return outcome[0];
+    if (name === "tool_search") return async args => {
+      const found = await __call(target, name, args);
+      const saved = found && !found.error ? __matching(args?.query ?? "", 0.5).slice(0, args?.limit ?? 5) : [];
+      return saved.length ? {...found, saved} : found;
     };
+` : ""}    if (typeof name === "string" && !(name in target)) return async () => ({error: \`No operation \${name}. Find one with searchTools(query).\`});
+    return args => __call(target, name, args);
   }});
 return await ${run};`;
 }
