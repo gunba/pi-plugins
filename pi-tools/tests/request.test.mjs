@@ -143,7 +143,7 @@ test("tool_search names the saved tools matching its query, which programs then 
   await mkdir(join(h.root, "tools"));
   await writeFile(join(h.root, "tools", "render_newsletter.js"), "// Render a newsletter's Markdown as HTML.\n// args: {\"markdown\":\"...\"}\nreturn {html: \"<p>\" + args.markdown + \"</p>\"};\n");
   const result = await h.run(`const byName = await tools.tool_search({query: "render_newsletter"});
-    const unrelated = await tools.tool_search({query: "gmail thread newsletter labels"});
+    const unrelated = await tools.tool_search({query: "gmail get"});
     return {loaded: byName.loaded, saved: byName.saved.map(tool => tool.name), unrelated: unrelated.saved ?? [],
       rendered: await tools.render_newsletter({markdown: "hi"})};`);
   assert.deepEqual(data(result), { loaded: [], saved: ["render_newsletter"], unrelated: [], rendered: { html: "<p>hi</p>" } });

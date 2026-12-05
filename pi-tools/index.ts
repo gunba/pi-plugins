@@ -126,11 +126,11 @@ function script(code: string, saved: readonly SavedTool[] = []): string {
   const options = code.match(/^\s*\/\/ @options:[^\r\n]*(?:\r?\n|$)/)?.[0] ?? "";
   const body = code.slice(options.length);
   const savedTools = saved.length ? `const __saved = ${JSON.stringify(Object.fromEntries(saved.map(tool => [tool.name,
-    { source: tool.source, folder: tool.folder, file: tool.file, description: `${tool.description || "(no description)"}\n\nSaved tool (${tool.file}): tools.${tool.name}(${tool.args || "{}"}). Its program gets args, tools and folder (${tool.folder}).` }])))};
+    { source: tool.source, folder: tool.folder, file: tool.file, about: `${tool.name} ${tool.description}`.toLowerCase(), description: `${tool.description || "(no description)"}\n\nSaved tool (${tool.file}): tools.${tool.name}(${tool.args || "{}"}). Its program gets args, tools and folder (${tool.folder}).` }])))};
 const __entries = Object.entries(__saved).map(([name, tool]) => ({name, description: tool.description}));
 const __matching = (query, share = 0) => {
   const words = String(query).toLowerCase().split(/\\W+/).filter(word => word.length > 2);
-  return __entries.map(entry => ({entry, score: words.filter(word => (entry.name + " " + entry.description).toLowerCase().includes(word)).length}))
+  return __entries.map(entry => ({entry, score: words.filter(word => __saved[entry.name].about.includes(word)).length}))
     .filter(item => item.score > 0 && item.score >= share * words.length).sort((a, b) => b.score - a.score).map(item => item.entry);
 };
 const __search = async (query, options = {}) => {
@@ -158,7 +158,7 @@ ${saved.length ? `    if (typeof name === "string" && !(name in target) && Objec
       try { return await program(args ?? {}, __tools, tool.folder); }
       catch (e) { return {error: \`Saved tool \${name} (\${tool.file}) failed: \${e.message ?? e}\`}; }
     };
-    if (name === "tool_search") return async args => {
+    if (name === "tool_search" && name in target) return async args => {
       const found = await __call(target, name, args);
       const saved = found && !found.error ? __matching(args?.query ?? "", 0.5).slice(0, args?.limit ?? 5) : [];
       return saved.length ? {...found, saved} : found;
