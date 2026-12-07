@@ -6,11 +6,18 @@
 const ITEM = /^(\s*)([-*+]|\d+[.)])[ \t]+(?:\[([ xX])\][ \t]+)?(.*)$/;
 export interface Item { indent: number; marker: string; task?: string; text: string }
 
+/** A line's indentation in columns, a tab reaching the next multiple of 4 as Markdown counts it. Lines are rewritten with spaces. */
+export function indentOf(line: string): number {
+	let column = 0;
+	for (const char of line) { if (char === " ") column++; else if (char === "\t") column += 4 - column % 4; else break; }
+	return column;
+}
+const reindent = (line: string, indent: number) => " ".repeat(Math.max(0, indent)) + line.trimStart();
+
 export function parseItem(line: string | undefined): Item | undefined {
 	const found = line === undefined ? null : ITEM.exec(line);
-	return found ? { indent: found[1]!.length, marker: found[2]!, ...(found[3] === undefined ? {} : { task: found[3] }), text: found[4]! } : undefined;
+	return found ? { indent: indentOf(found[1]!), marker: found[2]!, ...(found[3] === undefined ? {} : { task: found[3] }), text: found[4]! } : undefined;
 }
-const indentOf = (line: string) => line.length - line.trimStart().length;
 const itemLine = (indent: number, marker: string, task: string | undefined, text: string) =>
 	" ".repeat(indent) + marker + " " + (task === undefined ? "" : `[${task}] `) + text;
 /** Where an item's subtasks and notes start: past its marker. */
@@ -79,16 +86,17 @@ export function withShift(lines: readonly string[], at: number, inward: boolean)
 	if (!item) return same;
 	let target: number | undefined, parent = 0;
 	for (let index = at - 2; index >= 0; index--) {
-		// A heading starts another category, whose items are not this one's.
-		if (/^#{1,6}\s/.test(lines[index]!)) break;
-		const other = parseItem(lines[index]);
-		if (!other) continue;
+		const text = lines[index]!, other = parseItem(text);
+		if (!text.trim()) continue;
+		// A heading, or a paragraph, rule or comment no deeper than the item, ends its list.
+		if (!other) { if (/^#{1,6}\s/.test(text) || indentOf(text) <= item.indent) break; continue; }
 		if (other.indent < item.indent) { if (!inward) { target = other.indent; parent = index + 1; } break; }
 		if (inward && other.indent === item.indent) { target = childIndent(other); break; }
 	}
-	if (target === undefined) return same;
-	const by = target - item.indent, end = subtreeEnd(lines, at);
-	const block = lines.slice(at - 1, end).map(text => !text.trim() ? text : by > 0 ? " ".repeat(by) + text : text.slice(Math.min(-by, indentOf(text))));
+	const end = subtreeEnd(lines, at);
+	if (target === undefined || (!inward && subtreeEnd(lines, parent) < end)) return same;
+	const by = target - item.indent;
+	const block = lines.slice(at - 1, end).map(text => text.trim() ? reindent(text, indentOf(text) + by) : text);
 	if (inward) return { lines: [...lines.slice(0, at - 1), ...block, ...lines.slice(end)], at };
 	const rest = [...lines.slice(0, at - 1), ...lines.slice(end)], after = subtreeEnd(lines, parent) - block.length;
 	return { lines: [...rest.slice(0, after), ...block, ...rest.slice(after)], at: after + 1 };

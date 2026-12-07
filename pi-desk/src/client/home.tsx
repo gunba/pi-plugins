@@ -156,14 +156,14 @@ export function Home({ host, connected, openConversation, openNavigation }: {
 	const openWork = useCallback((work: HomeWork) => current.current.openConversation(referenceKey(work.computer ?? current.current.computer, work.id), work.view), []);
 	const openWatches = useCallback(() => { const { key, openConversation } = current.current; if (key) openConversation(key, "pi-watch"); }, []);
 	/** Jordan's own change to his page, saved over the version he sees; a conflict leaves the page as it now is. */
-	const pageVersion = snapshot.pageVersion;
-	const changePage = useMemo(() => online && pageVersion ? async (text: string) => {
+	const changePage = useMemo(() => online ? async (text: string, version: string) => {
 		const generation = epoch.current;
 		try {
-			const next = await api<HomeSnapshot>("/home/page", { version: pageVersion, text }, computer);
+			const next = await api<HomeSnapshot>("/home/page", { version, text }, computer);
 			if (epoch.current === generation) { accept(next); setError(""); }
+			return next.pageVersion;
 		} catch (error) { if (epoch.current === generation) setError(failure(error)); throw error; }
-	} : undefined, [online, pageVersion, computer]);
+	} : undefined, [online, computer]);
 	const outgoingMessage = useMemo(() => outgoing && chatMessage({ id: outgoing.id, role: "user", text: outgoing.text, at: 0 }), [outgoing]);
 	return <>
 		<header className="topbar home-topbar"><button className="icon-button mobile-nav" aria-label="Open navigation" onClick={openNavigation}>☰</button>
@@ -177,7 +177,7 @@ export function Home({ host, connected, openConversation, openNavigation }: {
 		</header>
 		{(!online || error || snapshot.error) && <div className="connection-banner" role="status">{error || snapshot.error || (host.computers && !server ? "Choose a workspace server under Computers → Keep conversation copies to use Home." : "Workspace server offline. Your canvas and draft stay here.")}</div>}
 		<div ref={body} className={`home-body${chatOpen ? " chat-open" : ""}`} style={{ "--home-chat-share": `${share * 100}%` } as CSSProperties}>
-		<HomePage page={snapshot.page ?? ""} work={snapshot.work ?? NONE} watches={snapshot.watches ?? NONE} open={openWork} openWatches={openWatches} change={changePage} />
+		<HomePage page={snapshot.page ?? ""} version={snapshot.pageVersion} work={snapshot.work ?? NONE} watches={snapshot.watches ?? NONE} open={openWork} openWatches={openWatches} change={changePage} />
 		<section className="home-chat" aria-label="Talk to Home">
 			{chatOpen && <div className="pane-resize home-chat-resize" aria-hidden="true" title="Drag to resize · double-click for the usual width"
 				onPointerDown={event => dragPaneWidth(event, event.currentTarget.parentElement, "--home-chat")} onDoubleClick={() => resetPaneWidth("--home-chat")} />}
