@@ -1,9 +1,11 @@
-import { createContext, memo, useContext, useMemo, useState, type ComponentProps } from "react";
+import { Children, createContext, isValidElement, memo, useContext, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type Dispatch,
+	type MouseEvent, type SetStateAction } from "react";
 import Markdown, { type Components, type ExtraProps } from "react-markdown";
 import { useConfirmation } from "./confirmation.tsx";
 import type { HomeWatch, HomeWork } from "../shared/home.ts";
 import { wakeLabel } from "./activity.ts";
 import { markdownPlugins, markdownUrl } from "./markdown-links.ts";
+import { locate, parseItem, shownText, withAdded, withShift, withText } from "./home-lines.ts";
 
 /** A run of the page's lines: line is the file line (from 1) of the body's first line, end its last. */
 interface Part { body: string; line: number; end: number }
@@ -41,8 +43,14 @@ const watchTitle = (title: string) => title.replace(/\s*[—:-]\s*\/\S+$/, "") |
 const WAKES = 16;
 const TASK = /^(\s*(?:[-*+]|\d+[.)])\s+)\[([ xX])\]/;
 
-/** Changes to the page's lines, made over the file Jordan sees; undefined while it can't be changed. */
-interface Editing { lines: string[]; save: (lines: string[]) => void; busy: boolean }
+/**
+ * The line Jordan is writing in place: new text for the item on line at, or a new item after that item's subtree (beside
+ * it, or beneath it when child). original is that line as it read, so the change finds it if Home moves it meanwhile;
+ * text carries what he has typed when the new line moves.
+ */
+type Open = { kind: "edit"; at: number; original: string } | { kind: "add"; at: number; original: string; child: boolean; task: boolean; text?: string };
+/** Changes to the page's lines, made over the file Jordan sees; undefined while it can't be changed. save resolves to whether it was saved. */
+interface Editing { lines: string[]; save: (lines: string[]) => Promise<boolean>; busy: boolean; open?: Open; setOpen: Dispatch<SetStateAction<Open | undefined>> }
 const EditContext = createContext<Editing | undefined>(undefined);
 /** The file line of the list item a checkbox belongs to. */
 const ItemContext = createContext<number | undefined>(undefined);
@@ -56,19 +64,100 @@ function TaskBox({ checked }: { checked: boolean }) {
 		const lines = [...edit.lines], task = TASK.exec(lines[line - 1] ?? "");
 		if (!task) return;
 		lines[line - 1] = task[1] + (task[2] === " " ? "[x]" : "[ ]") + lines[line - 1]!.slice(task[0].length);
-		edit.save(lines);
+		void edit.save(lines);
 	};
 	return <input type="checkbox" checked={checked} disabled={!edit || edit.busy || line === undefined} onChange={toggle} aria-label={checked ? "Mark not done" : "Mark done"} />;
 }
+
+/**
+ * One line Jordan writes in place. Enter keeps it and starts the next line, Tab and Shift+Tab move it in and out, Escape
+ * drops it, and leaving it keeps it. A change that can't be saved stays open with its text.
+ */
+function LineEditor({ open, initial }: { open: Open; initial: string }) {
+	const edit = useContext(EditContext)!, latest = useRef(edit);
+	latest.current = edit;
+	const [text, setText] = useState(initial), [problem, setProblem] = useState("");
+	const field = useRef<HTMLTextAreaElement>(null), done = useRef(false);
+	useLayoutEffect(() => { const node = field.current; if (node) { node.style.height = "auto"; node.style.height = node.scrollHeight + "px"; } }, [text]);
+	useLayoutEffect(() => { const node = field.current; node?.setSelectionRange(node.value.length, node.value.length); }, []);
+	const close = () => edit.setOpen(current => current === open ? undefined : current);
+	const finish = async (next: "close" | "line" | "in" | "out"): Promise<void> => {
+		if (done.current) return;
+		// A line written while the one before it is saving waits for that save, which changes the page under it.
+		if (latest.current.busy) { await new Promise(resolve => setTimeout(resolve, 100)); return finish(next); }
+		const edit = latest.current, lines = edit.lines, at = locate(lines, open.original, open.at);
+		if (at === undefined) { setProblem("This line changed meanwhile. Copy your text, then press Escape."); return; }
+		let changed: string[], then: Open | undefined;
+		if (open.kind === "add") {
+			// A new line moves in and out before it is saved.
+			if (next === "in" || next === "out") { done.current = true; edit.setOpen({ ...open, at, child: next === "in", text }); return; }
+			const added = withAdded(lines, at, open.child, open.task, text);
+			if (!added) { done.current = true; close(); return; }
+			changed = added.lines;
+			then = next === "line" ? { kind: "add", at: added.at, original: added.lines[added.at - 1]!, child: false, task: open.task } : undefined;
+		} else {
+			changed = text !== initial ? withText(lines, at, text) : [...lines];
+			let now = at;
+			if (next === "in" || next === "out") ({ lines: changed, at: now } = withShift(changed, at, next === "in"));
+			const task = parseItem(changed[at - 1])?.task !== undefined;
+			then = next === "line" ? { kind: "add", at, original: changed[at - 1]!, child: false, task }
+				: next === "close" ? undefined : { kind: "edit", at: now, original: changed[now - 1]! };
+		}
+		done.current = true;
+		if (changed.some((line, index) => line !== lines[index]) || changed.length !== lines.length) {
+			if (!await edit.save(changed)) { done.current = false; return; }
+		}
+		if (then?.kind === "edit") done.current = false;
+		edit.setOpen(current => current === open ? then : current);
+	};
+	return <>
+		{open.kind === "add" && <button type="button" className={"home-line-kind" + (open.task ? " task" : "")} aria-label={open.task ? "Make it a note" : "Make it a task"}
+			title={open.task ? "A task · click for a note" : "A note · click for a task"} onMouseDown={event => event.preventDefault()}
+			onClick={() => edit.setOpen({ ...open, task: !open.task, text })} />}
+		<textarea ref={field} className="home-line-editor" autoFocus rows={1} value={text} aria-label={open.kind === "add" ? "New line" : "Edit line"}
+			placeholder={open.kind === "add" ? (open.task ? "New task" : "Note") : undefined}
+			onChange={event => { setText(event.target.value); setProblem(""); }}
+			onBlur={() => void finish("close")}
+			onKeyDown={event => {
+				if (event.key === "Escape") { event.preventDefault(); done.current = true; close(); }
+				else if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void finish("line"); }
+				else if (event.key === "Tab") { event.preventDefault(); void finish(event.shiftKey ? "out" : "in"); }
+			}} />
+		{problem && <p className="home-line-problem" role="alert">{problem}</p>}
+	</>;
+}
+
+const isList = (child: unknown) => isValidElement(child) && (child.type === "ul" || child.type === "ol");
+const isCheckbox = (child: unknown) => isValidElement(child) && (child.props as { node?: { tagName?: string } }).node?.tagName === "input";
 
 function Item({ node, children, className }: ComponentProps<"li"> & ExtraProps) {
 	const edit = useContext(EditContext), line = useContext(LineContext);
 	const start = node?.position?.start.line, end = node?.position?.end.line;
 	const first = start === undefined ? undefined : line + start - 1, last = end === undefined ? undefined : line + end - 1;
-	return <ItemContext.Provider value={first}><li className={className}>{children}
-		{edit && first !== undefined && last !== undefined && <button type="button" className="home-item-delete" disabled={edit.busy}
-			aria-label="Delete" title="Delete" onClick={() => edit.save(edit.lines.filter((_, index) => index < first - 1 || index > last - 1))}>×</button>}
+	const parsed = edit && first !== undefined ? parseItem(edit.lines[first - 1]) : undefined, shown = parsed && shownText(parsed.text);
+	const item = shown && parsed;
+	const open = item ? edit?.open : undefined, editing = open?.kind === "edit" && open.at === first, adding = open?.kind === "add" && open.at === first ? open : undefined;
+	// A click on the item's own text, not on a link, a control or a line beneath it, writes it in place.
+	const begin = (event: MouseEvent<HTMLLIElement>) => {
+		const target = event.target as HTMLElement;
+		if (!edit || !item || first === undefined || target.closest("a, input, button, textarea") || target.closest("li") !== event.currentTarget
+			|| !window.getSelection()?.isCollapsed) return;
+		edit.setOpen({ kind: "edit", at: first, original: edit.lines[first - 1]! });
+	};
+	const parts = Children.toArray(children);
+	const added = adding && <li key="home-new-line" className={"home-new-line" + (adding.task ? " task-list-item" : "")}>
+		<LineEditor key={`${adding.at}:${adding.child}`} open={adding} initial={adding.text ?? ""} /></li>;
+	const own = <ItemContext.Provider value={first}><li className={(className ?? "") + (item ? " home-editable" : "")} onClick={begin}>
+		{editing ? <>{parts.filter(isCheckbox)}<LineEditor open={open} initial={shown!.shown} />{parts.filter(isList)}</> : children}
+		{adding?.child && <ul>{added}</ul>}
+		{edit && first !== undefined && last !== undefined && !editing && <>
+			{item && <button type="button" className="home-item-add" disabled={edit.busy} aria-label="Add a line beneath" title="Add a note or subtask beneath"
+				onClick={() => edit.setOpen({ kind: "add", at: first, original: edit.lines[first - 1]!, child: true, task: false })}>+</button>}
+			<button type="button" className="home-item-delete" disabled={edit.busy}
+				aria-label="Delete" title="Delete" onClick={() => void edit.save(edit.lines.filter((_, index) => index < first - 1 || index > last - 1))}>×</button>
+		</>}
 	</li></ItemContext.Provider>;
+	return adding && !adding.child ? <>{own}{added}</> : own;
 }
 /**
  * The page's lines without the category whose heading is on file line `first`: the heading and the lines under it, up
@@ -101,7 +190,7 @@ function Category({ node, children }: ComponentProps<"h3"> & ExtraProps) {
 		// An empty category goes at once; one with tasks only once Jordan has seen what goes with it.
 		if (items && !await confirmation.request({ title: "Delete this category?", context: name, accept: "Delete",
 			body: <p>Its {items === 1 ? "task goes" : `${items} tasks go`} with it.</p> })) return;
-		edit.save(lines);
+		void edit.save(lines);
 	};
 	return <h3>{children}
 		{edit && first !== undefined && <button type="button" className="home-item-delete" disabled={edit.busy}
@@ -132,7 +221,7 @@ function AddTask({ after }: { after: number }) {
 	return <form className="home-add-form" onSubmit={event => {
 		event.preventDefault();
 		if (!text.trim()) return;
-		edit.save([...edit.lines.slice(0, after), "- [ ] " + text.trim(), ...edit.lines.slice(after)]); setText("");
+		void edit.save([...edit.lines.slice(0, after), "- [ ] " + text.trim(), ...edit.lines.slice(after)]); setText("");
 	}}><input autoFocus aria-label="New task" placeholder="New task" value={text} disabled={edit.busy} onChange={event => setText(event.target.value)}
 		onKeyDown={event => { if (event.key === "Escape") { setOpen(false); setText(""); } }} onBlur={() => { if (!text.trim()) setOpen(false); }} /></form>;
 }
@@ -147,16 +236,21 @@ function Wakes({ title, items }: { title: string; items: { key: string; at: numb
 /**
  * Home: the live work Desk knows about, then Jordan's tasks file as his page, which the Home conversation keeps and
  * lays out. Each ## section is a column, side by side when there is room and stacked on a phone. Jordan can tick,
- * delete, add and edit lines himself; change saves the whole file over the version shown, and is absent when it can't.
+ * delete, add and edit lines himself, write an item in place and add notes and subtasks beneath it; change saves the
+ * whole file over the version shown, and is absent when it can't.
  */
 export const HomePage = memo(function HomePage({ page, work, watches, open, openWatches, change }: {
 	page: string; work: HomeWork[]; watches: HomeWatch[]; open: (work: HomeWork) => void; openWatches: () => void;
 	change?: (text: string) => Promise<void>;
 }) {
 	const { lead, columns } = useMemo(() => sections(page), [page]), lines = useMemo(() => page.split("\n"), [page]);
-	const [busy, setBusy] = useState(false), [draft, setDraft] = useState<string>();
-	const save = (text: string) => { if (!change) return; setBusy(true); void change(text).then(() => setDraft(undefined), () => {}).finally(() => setBusy(false)); };
-	const editing = useMemo<Editing | undefined>(() => change ? { lines, busy, save: next => save(next.join("\n")) } : undefined, [lines, busy, change]);
+	const [busy, setBusy] = useState(false), [draft, setDraft] = useState<string>(), [writing, setWriting] = useState<Open>();
+	const save = (text: string): Promise<boolean> => {
+		if (!change) return Promise.resolve(false);
+		setBusy(true);
+		return change(text).then(() => { setDraft(undefined); return true; }, () => false).finally(() => setBusy(false));
+	};
+	const editing = useMemo<Editing | undefined>(() => change ? { lines, busy, open: writing, setOpen: setWriting, save: next => save(next.join("\n")) } : undefined, [lines, busy, change, writing]);
 	// Secondary agents follow the conversation that started them.
 	const now = Date.now(), sameConversation = (a: HomeWork, b: HomeWork) => a.id === b.id && (a.computer ?? "") === (b.computer ?? "");
 	// A conversation can run dozens of agents: the first few show, then a count that opens the conversation.
