@@ -115,7 +115,7 @@ function LineEditor({ open }: { open: Open }) {
 	// Leaving Home (another conversation opened) unmounts the field before the delay ends: it keeps the line then.
 	useEffect(() => () => { if (leaving.current !== undefined) leave.current(); }, []);
 	return <span className="home-line">
-		{/* A tap on a phone leaves the field before it reaches this; a new line waits a moment, and this takes it back. */}
+		{/* A tap on a phone leaves the field before it reaches this; leaving waits a moment, and this takes it back. */}
 		{open.kind === "add" && <button type="button" className={"home-line-kind" + (open.task ? " task" : "")} aria-label={open.task ? "Make it a note" : "Make it a task"}
 			title={open.task ? "A task · click for a note" : "A note · click for a task"} onMouseDown={event => event.preventDefault()}
 			onClick={() => { stay(); edit.update(open.id, { task: !open.task }); field.current?.focus(); }} />}
@@ -126,8 +126,8 @@ function LineEditor({ open }: { open: Open }) {
 			onFocus={stay}
 			onBlur={event => {
 				if (event.relatedTarget instanceof Node && event.currentTarget.parentElement?.contains(event.relatedTarget)) return;
-				// Only a new line has a marker to tap, so only it waits.
-				if (open.kind === "edit") leave.current(); else leaving.current = setTimeout(() => leave.current(), 250);
+				// The press that left it (on the item's checkbox, or the line's marker) lands first.
+				leaving.current = setTimeout(() => leave.current(), 250);
 			}}
 			onKeyDown={event => {
 				if (event.nativeEvent.isComposing) return;
@@ -177,7 +177,7 @@ function Item({ node, children, className }: ComponentProps<"li"> & ExtraProps) 
 	const body = <ItemContext.Provider value={first}><li className={(className ?? "") + (item ? " home-editable" : "")} onClick={begin} onMouseDown={keep}>
 		{editing ? <>{checkbox(parts)}<LineEditor key={editing.id} open={editing} />{parts.filter(isList)}</> : children}
 		{adding?.child && <ul>{added}</ul>}
-		{edit && first !== undefined && last !== undefined && !editing && <>
+		{edit && column && first !== undefined && last !== undefined && !editing && <>
 			{item && <button type="button" className="home-item-add" aria-label="Add a line beneath" title="Add a note or subtask beneath"
 				onClick={() => {
 					const original = edit.lines[first - 1]!, { line } = edit.settle(first);
@@ -218,7 +218,9 @@ export function withoutCategory(lines: readonly string[], first: number): { line
 	return { lines: kept, items };
 }
 function Category({ node, children }: ComponentProps<"h3"> & ExtraProps) {
-	const edit = useContext(EditContext), line = useContext(LineContext);
+	const column = useContext(ColumnContext), shared = useContext(EditContext), line = useContext(LineContext);
+	// Only a column's categories are changed here; the text above the columns is changed with Edit page.
+	const edit = column ? shared : undefined;
 	const start = node?.position?.start.line, first = start === undefined ? undefined : line + start - 1;
 	const confirmation = useConfirmation(`home-category:${first}`);
 	const remove = async () => {

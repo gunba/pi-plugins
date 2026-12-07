@@ -37,7 +37,7 @@
 .home-lead { margin-bottom:22px; font-size:15px; }
 /* Columns share a row by how much each holds (--weight, set from its text), and wrap when they no longer fit. */
 .home-columns { display:flex; flex-wrap:wrap; gap:28px 32px; align-items:flex-start; }
-.home-column { --home-hue:var(--accent); flex:var(--weight,1) 1 calc(var(--weight,1) * 210px); min-width:200px; }
+.home-column { --home-hue:var(--accent); flex:var(--weight,1) 1 calc(var(--weight,1) * 210px); min-width:min(200px, 100%); }
 .home-column:nth-child(5n+2) { --home-hue:var(--home-teal); }
 .home-column:nth-child(5n+3) { --home-hue:var(--home-lilac); }
 .home-column:nth-child(5n+4) { --home-hue:var(--home-sage); }
@@ -50,18 +50,21 @@
 .home-column .markdown ul { margin:0 0 12px; padding-left:0; list-style:none; }
 .home-column .markdown :is(ul, ol) :is(ul, ol) { margin:3px 0 4px; padding-left:20px; }
 .home-column .markdown li { position:relative; margin:3px 0; }
-/* Jordan's own controls on the page: they stay out of the way until he points at a line. */
-/* They cover the end of the line while pointed at, so the text has the column's whole width. */
-.home-item-delete, .home-item-add { position:absolute; top:0; right:0; z-index:1; background:var(--bg); box-shadow:-6px 0 6px var(--bg); width:20px; height:20px; min-height:0; padding:0; border:0; border-radius:4px; background:none; color:var(--muted); font-size:15px; line-height:20px; text-indent:0; opacity:0; }
+/*
+ * Jordan's own controls on the page stay out of the way until he points at a line; then they cover its end, so the text
+ * has the column's whole width. Hidden, they take no clicks.
+ */
+.home-item-delete, .home-item-add { position:absolute; top:0; right:0; z-index:1; width:20px; height:20px; min-height:0; padding:0; border:0; border-radius:4px; background:var(--bg); color:var(--muted); font-size:15px; line-height:20px; text-indent:0; opacity:0; pointer-events:none; }
+.home-item-add, .home-column .markdown h3 > .home-item-delete, li:not(:has(> .home-item-add)) > .home-item-delete { box-shadow:-6px 0 6px var(--bg); }
 .home-column .markdown h3 { position:relative; padding-right:22px; }
 .home-column .markdown h3 > .home-item-delete { top:-3px; letter-spacing:0; }
 .home-item-add { right:20px; }
-.home-column .markdown :is(li, h3):hover > :is(.home-item-delete, .home-item-add), :is(.home-item-delete, .home-item-add):focus-visible { opacity:1; }
+.home-column .markdown :is(li, h3):hover > :is(.home-item-delete, .home-item-add), :is(.home-item-delete, .home-item-add):focus-visible { opacity:1; pointer-events:auto; }
 .home-item-delete:hover { color:var(--danger); background:var(--surface); }
 .home-item-add:hover { color:var(--home-hue); background:var(--surface); }
 /* Without a pointer they always show, beside the text. */
 @media (hover:none) {
- .home-item-delete, .home-item-add { opacity:.35; }
+ .home-item-delete, .home-item-add { opacity:.35; pointer-events:auto; box-shadow:none; background:none; }
  .home-column .markdown li { padding-right:42px; }
  .home-column .markdown :is(ul, ol) :is(ul, ol) { margin-right:-42px; }
 }
