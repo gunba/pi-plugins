@@ -1,4 +1,4 @@
-import { Children, createContext, isValidElement, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type MouseEvent,
+import { Children, createContext, isValidElement, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type MouseEvent,
 	type ReactNode } from "react";
 import Markdown, { type Components, type ExtraProps } from "react-markdown";
 import { useConfirmation } from "./confirmation.tsx";
@@ -29,6 +29,13 @@ function sections(page: string): { lead: Part; columns: (Part & { title: string;
 		part.body += (part.body || part.end >= part.line ? "\n" : "") + shown; part.end = line;
 	});
 	return { lead, columns };
+}
+/** How much a column shows: its text without notes, link addresses or Markdown marks. */
+const size = (body: string) => body.replace(/<!--[\s\S]*?-->/g, "").replace(/\]\([^)]*\)/g, "]").replace(/[*_`#>[\]]|^\s*[-+]\s/gm, "").replace(/\s+/g, " ").trim().length;
+/** Each column's share of a row: more for one holding more, within limits so none is squeezed or sprawls. */
+function weights(bodies: string[]): number[] {
+	const sizes = bodies.map(size), mean = sizes.reduce((sum, value) => sum + value, 0) / (sizes.length || 1) || 1;
+	return sizes.map(value => Math.round(Math.min(1.6, Math.max(0.85, Math.sqrt(value / mean))) * 100) / 100);
 }
 const tone = (status: string) => /waiting|approv|question/i.test(status) ? "waiting" : /block|fail/i.test(status) ? "blocked"
 	: /^(idle|closed|watching|offline)/i.test(status) ? "quiet" : "working";
@@ -102,20 +109,25 @@ function LineEditor({ open }: { open: Open }) {
 	const edit = useContext(EditContext)!, field = useRef<HTMLTextAreaElement>(null), leaving = useRef<ReturnType<typeof setTimeout>>(undefined);
 	useLayoutEffect(() => { const node = field.current; if (node) { node.style.height = "auto"; node.style.height = node.scrollHeight + "px"; } }, [open.text]);
 	useLayoutEffect(() => { const node = field.current; node?.focus(); node?.setSelectionRange(node.value.length, node.value.length); }, []);
-	useEffect(() => () => clearTimeout(leaving.current), []);
+	const leave = useRef(() => {});
+	leave.current = () => { clearTimeout(leaving.current); leaving.current = undefined; edit.finish("keep", open.id); };
+	const stay = () => { clearTimeout(leaving.current); leaving.current = undefined; };
+	// Leaving Home (another conversation opened) unmounts the field before the delay ends: it keeps the line then.
+	useEffect(() => () => { if (leaving.current !== undefined) leave.current(); }, []);
 	return <span className="home-line">
-		{/* A tap on a phone leaves the field before it reaches this; the field waits a moment, and this takes it back. */}
+		{/* A tap on a phone leaves the field before it reaches this; a new line waits a moment, and this takes it back. */}
 		{open.kind === "add" && <button type="button" className={"home-line-kind" + (open.task ? " task" : "")} aria-label={open.task ? "Make it a note" : "Make it a task"}
 			title={open.task ? "A task · click for a note" : "A note · click for a task"} onMouseDown={event => event.preventDefault()}
-			onClick={() => { clearTimeout(leaving.current); edit.update(open.id, { task: !open.task }); field.current?.focus(); }} />}
+			onClick={() => { stay(); edit.update(open.id, { task: !open.task }); field.current?.focus(); }} />}
 		<textarea ref={field} className="home-line-editor" rows={1} value={open.text} aria-label={open.kind === "add" ? "New line" : "Edit line"}
 			placeholder={open.kind === "add" ? (open.task ? "New task" : "Note") : undefined}
 			onChange={event => edit.update(open.id, { text: event.target.value })}
 			// Moving to the field's own control is not leaving it.
-			onFocus={() => clearTimeout(leaving.current)}
+			onFocus={stay}
 			onBlur={event => {
 				if (event.relatedTarget instanceof Node && event.currentTarget.parentElement?.contains(event.relatedTarget)) return;
-				leaving.current = setTimeout(() => edit.finish("keep", open.id), 250);
+				// Only a new line has a marker to tap, so only it waits.
+				if (open.kind === "edit") leave.current(); else leaving.current = setTimeout(() => leave.current(), 250);
 			}}
 			onKeyDown={event => {
 				if (event.nativeEvent.isComposing) return;
@@ -279,6 +291,7 @@ export const HomePage = memo(function HomePage({ page, version, work, watches, o
 	const [pending, setPending] = useState<string[]>(), [unsaved, setUnsaved] = useState<string[]>([]);
 	const shown = useMemo(() => pending?.join("\n") ?? page, [pending, page]);
 	const { lead, columns } = useMemo(() => sections(shown), [shown]), lines = useMemo(() => shown.split("\n"), [shown]);
+	const shares = useMemo(() => weights(columns.map(column => column.body)), [columns]);
 	const [draft, setDraft] = useState<string>(), [writing, setWriting] = useState<Open>();
 	// What handlers need between renders: the lines shown and the line being written as soon as they change.
 	const latest = useRef({ page, lines, version, change, writing });
@@ -407,7 +420,7 @@ export const HomePage = memo(function HomePage({ page, version, work, watches, o
 				{unsaved.map((text, index) => <blockquote key={index}>{text}</blockquote>)}<button type="button" className="quiet-action" onClick={() => setUnsaved([])}>Dismiss</button></div>}
 			{lead.body.trim() && <div className="home-lead"><Text line={lead.line}>{lead.body}</Text></div>}
 			{columns.length ? <div className="home-columns">{columns.map((column, index) => {
-				return <section key={index} className="home-column"><h2>{column.title}</h2><Text line={column.line} column>{column.body}</Text>
+				return <section key={index} className="home-column" style={{ "--weight": shares[index] } as CSSProperties}><h2>{column.title}</h2><Text line={column.line} column>{column.body}</Text>
 					<AddTask heading={column.heading} /></section>;
 			})}</div> : !hasPage && <p className="home-empty muted">No tasks yet.</p>}
 		</EditContext.Provider>}

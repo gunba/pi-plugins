@@ -6,7 +6,7 @@
 .home-run { color:var(--muted); font-size:11px; white-space:nowrap; }
 .home-canvas { flex:1; min-height:160px; position:relative; overflow:auto; background:var(--bg); scrollbar-width:thin; }
 /* Jordan's page: live work, then the tasks file's sections as columns, each with its own hue. */
-.home-page { max-width:1320px; margin:0 auto; padding:30px 40px 48px; --home-sage:#5f8f6b; --home-teal:#2f8a87; --home-lilac:#8a6fc4; --home-amber:#b07a1f; --home-rose:#b55a6a; }
+.home-page { max-width:1680px; margin:0 auto; padding:30px 40px 48px; --home-sage:#5f8f6b; --home-teal:#2f8a87; --home-lilac:#8a6fc4; --home-amber:#b07a1f; --home-rose:#b55a6a; }
 :root[data-theme="dark"] .home-page { --home-sage:#8dbb97; --home-teal:#62bdb7; --home-lilac:#b59cf0; --home-amber:#d9a54a; --home-rose:#e08a98; }
 .home-live { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:26px; }
 .home-live-item { display:flex; align-items:baseline; gap:8px; max-width:100%; padding:7px 12px; border:1px solid var(--border); border-radius:999px; background:var(--surface); color:var(--text); font-size:12.5px; }
@@ -35,8 +35,9 @@
 .home-wakes li.home button::before { box-shadow:inset 0 0 0 1.5px var(--muted); }
 .home-wakes li.home span { color:var(--muted); }
 .home-lead { margin-bottom:22px; font-size:15px; }
-.home-columns { display:grid; grid-template-columns:repeat(auto-fit,minmax(250px,1fr)); gap:30px 44px; align-items:start; }
-.home-column { --home-hue:var(--accent); min-width:0; }
+/* Columns share a row by how much each holds (--weight, set from its text), and wrap when they no longer fit. */
+.home-columns { display:flex; flex-wrap:wrap; gap:28px 32px; align-items:flex-start; }
+.home-column { --home-hue:var(--accent); flex:var(--weight,1) 1 calc(var(--weight,1) * 210px); min-width:200px; }
 .home-column:nth-child(5n+2) { --home-hue:var(--home-teal); }
 .home-column:nth-child(5n+3) { --home-hue:var(--home-lilac); }
 .home-column:nth-child(5n+4) { --home-hue:var(--home-sage); }
@@ -47,17 +48,23 @@
 .home-column .markdown h3 { margin:16px 0 6px; color:var(--muted); font-size:11.5px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; }
 .home-column .markdown p { margin:0 0 10px; }
 .home-column .markdown ul { margin:0 0 12px; padding-left:0; list-style:none; }
-.home-column .markdown :is(ul, ol) :is(ul, ol) { margin:3px -42px 4px 0; padding-left:20px; }
-.home-column .markdown li { position:relative; margin:3px 0; padding-right:42px; }
+.home-column .markdown :is(ul, ol) :is(ul, ol) { margin:3px 0 4px; padding-left:20px; }
+.home-column .markdown li { position:relative; margin:3px 0; }
 /* Jordan's own controls on the page: they stay out of the way until he points at a line. */
-.home-item-delete, .home-item-add { position:absolute; top:0; right:0; width:20px; height:20px; min-height:0; padding:0; border:0; border-radius:4px; background:none; color:var(--muted); font-size:15px; line-height:20px; text-indent:0; opacity:0; }
+/* They cover the end of the line while pointed at, so the text has the column's whole width. */
+.home-item-delete, .home-item-add { position:absolute; top:0; right:0; z-index:1; background:var(--bg); box-shadow:-6px 0 6px var(--bg); width:20px; height:20px; min-height:0; padding:0; border:0; border-radius:4px; background:none; color:var(--muted); font-size:15px; line-height:20px; text-indent:0; opacity:0; }
 .home-column .markdown h3 { position:relative; padding-right:22px; }
 .home-column .markdown h3 > .home-item-delete { top:-3px; letter-spacing:0; }
 .home-item-add { right:20px; }
 .home-column .markdown :is(li, h3):hover > :is(.home-item-delete, .home-item-add), :is(.home-item-delete, .home-item-add):focus-visible { opacity:1; }
 .home-item-delete:hover { color:var(--danger); background:var(--surface); }
 .home-item-add:hover { color:var(--home-hue); background:var(--surface); }
-@media (hover:none) { .home-item-delete, .home-item-add { opacity:.35; } }
+/* Without a pointer they always show, beside the text. */
+@media (hover:none) {
+ .home-item-delete, .home-item-add { opacity:.35; }
+ .home-column .markdown li { padding-right:42px; }
+ .home-column .markdown :is(ul, ol) :is(ul, ol) { margin-right:-42px; }
+}
 /* Jordan writes a line in place: its text becomes a field of the same size, and a new line takes the next row. */
 .home-column .markdown li.home-editable { cursor:text; }
 .home-line-editor { display:block; width:calc(100% + 8px); min-height:0; margin:-2px -4px; padding:1px 4px; border:1px solid color-mix(in srgb,var(--home-hue) 55%,var(--border)); border-radius:5px; background:var(--surface); color:var(--text); font:inherit; line-height:inherit; resize:none; overflow:hidden; box-shadow:none; }
@@ -124,6 +131,7 @@
  .home-edit textarea, .home-add-form input, .home-line-editor { font-size:16px; }
  .home-page { padding:18px 16px 32px; }
  .home-columns { gap:26px; }
+ .home-column { flex-basis:100%; }
  .home-topbar .conversation-heading { display:block; }
  .home-topbar .conversation-heading span { display:none; }
  .home-run { display:none; }
