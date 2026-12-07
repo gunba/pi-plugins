@@ -27,6 +27,11 @@ function scriptTool<T extends { name: string; outputSchema?: TSchema }>(tool: T)
 export const REQUEST_PREFIX = "Run a JavaScript program (QuickJS) that calls operations and returns data.";
 const CORE = new Set(["codemode", "tool_search", "read", "bash", "edit", "write", "ask_user", "web_search", "web_fetch", "watch"]);
 /**
+ * Operations left out of the list in the program tool's description, which every request carries: the Gemini provider
+ * calls its permission and question tools itself, and no MCP server here offers resources. searchTools still finds them.
+ */
+const UNLISTED = new Set(["antigravity_acp_permission", "antigravity_acp_question", "list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"]);
+/**
  * The definition, naming the session's other always-available operations so a tool added in a new version is listed.
  * Tools loaded on demand are left out: loading one must not change the definition, and searchTools finds them.
  */
@@ -340,7 +345,7 @@ export function createStructuredToolExtension(): ExtensionFactory {
         // Every operation a program can call, so agents know them all: the declared ones, those loaded on demand (callable
         // from programs without loading) and the browser's. MCP servers' tools are listed by server in the system prompt.
         const declared = new Set(loadout.declared.map(tool => tool.name));
-        const others = loadout.registered.filter(tool => !CORE.has(tool.name) && !tool.name.startsWith("mcp__")
+        const others = loadout.registered.filter(tool => !CORE.has(tool.name) && !UNLISTED.has(tool.name) && !tool.name.startsWith("mcp__")
           && (declared.has(tool.name) || ["deferred", "codemode"].includes(loadout.getExposure(tool.name))));
         // Hidden tools' rules leave the system prompt with their declarations, so the program tool carries them; the
         // file operations' rules are already in their signatures above.
