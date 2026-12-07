@@ -36,6 +36,18 @@ export function subtreeEnd(lines: readonly string[], first: number): number {
 	return end;
 }
 
+/** The last line with text in the column whose ## heading is on line `heading`, or the heading when it has none. */
+export function columnEnd(lines: readonly string[], heading: number): number {
+	let last = heading, fence = false;
+	for (let index = heading; index < lines.length; index++) {
+		const text = lines[index]!;
+		if (/^\s*(```|~~~)/.test(text)) fence = !fence;
+		if (!fence && /^##\s/.test(text)) break;
+		if (text.trim()) last = index + 1;
+	}
+	return last;
+}
+
 /**
  * The line that still reads `original`: line `hint` when it does, else the only other line that does. Undefined when
  * the line was changed or removed meanwhile (Home keeps the same file), so a change never lands on another item.

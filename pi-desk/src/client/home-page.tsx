@@ -5,7 +5,7 @@ import { useConfirmation } from "./confirmation.tsx";
 import type { HomeWatch, HomeWork } from "../shared/home.ts";
 import { wakeLabel } from "./activity.ts";
 import { markdownPlugins, markdownUrl } from "./markdown-links.ts";
-import { locate, parseItem, shownText, withAdded, withShift, withText } from "./home-lines.ts";
+import { columnEnd, locate, parseItem, shownText, withAdded, withShift, withText } from "./home-lines.ts";
 
 /** A run of the page's lines: line is the file line (from 1) of the body's first line, end its last. */
 interface Part { body: string; line: number; end: number }
@@ -59,7 +59,17 @@ type Finish = "keep" | "next" | "in" | "out" | "drop";
 interface Editing {
 	lines: string[]; apply: (lines: string[], text?: string) => Promise<boolean>; open?: Open; at?: number; write: (open?: Open) => void;
 	/** Changes the line being written when it is still line id; a field left as the next line opens changes nothing. */
-	update: (id: number, change: Partial<Pick<Open, "text" | "task">>) => void; finish: (how: Finish, id: number) => void;
+	update: (id: number, change: Partial<Pick<Open, "text" | "task">>) => void;
+	/** Ends writing line id; the line the item written is on afterwards. */
+	finish: (how: Finish, id: number) => number | undefined;
+	/**
+	 * Keeps the line being written, as leaving it does, so another change starts from it; the line that item is on
+	 * afterwards. Every other change settles first and then works on current(), the latest lines, finding its own line
+	 * by its text, because a save or settle can move lines after the page last rendered.
+	 */
+	settle: () => number | undefined; current: () => string[];
+	/** The line being written now; after settle, only one whose place has gone, which stays open with its notice. */
+	writing: () => Open | undefined;
 }
 let writes = 0;
 const EditContext = createContext<Editing | undefined>(undefined);
@@ -74,9 +84,11 @@ function TaskBox({ checked }: { checked: boolean }) {
 	const edit = useContext(EditContext), line = useContext(ItemContext);
 	const toggle = () => {
 		if (!edit || line === undefined) return;
-		const lines = [...edit.lines], task = TASK.exec(lines[line - 1] ?? "");
-		if (!task) return;
-		lines[line - 1] = task[1] + (task[2] === " " ? "[x]" : "[ ]") + lines[line - 1]!.slice(task[0].length);
+		// The item being written is wherever keeping it put it; another is found by its text.
+		const original = edit.lines[line - 1] ?? "", written = edit.open?.kind === "edit" && edit.at === line, moved = edit.settle();
+		const lines = [...edit.current()], at = written ? moved : locate(lines, original, line), task = at === undefined ? null : TASK.exec(lines[at - 1] ?? "");
+		if (at === undefined || !task) return;
+		lines[at - 1] = task[1] + (task[2] === " " ? "[x]" : "[ ]") + lines[at - 1]!.slice(task[0].length);
 		void edit.apply(lines);
 	};
 	return <input type="checkbox" checked={checked} disabled={!edit || line === undefined} onChange={toggle} aria-label={checked ? "Mark not done" : "Mark done"} />;
@@ -87,18 +99,24 @@ function TaskBox({ checked }: { checked: boolean }) {
  * Escape drops it, and leaving it keeps it.
  */
 function LineEditor({ open }: { open: Open }) {
-	const edit = useContext(EditContext)!, field = useRef<HTMLTextAreaElement>(null);
+	const edit = useContext(EditContext)!, field = useRef<HTMLTextAreaElement>(null), leaving = useRef<ReturnType<typeof setTimeout>>(undefined);
 	useLayoutEffect(() => { const node = field.current; if (node) { node.style.height = "auto"; node.style.height = node.scrollHeight + "px"; } }, [open.text]);
 	useLayoutEffect(() => { const node = field.current; node?.focus(); node?.setSelectionRange(node.value.length, node.value.length); }, []);
+	useEffect(() => () => clearTimeout(leaving.current), []);
 	return <span className="home-line">
+		{/* A tap on a phone leaves the field before it reaches this; the field waits a moment, and this takes it back. */}
 		{open.kind === "add" && <button type="button" className={"home-line-kind" + (open.task ? " task" : "")} aria-label={open.task ? "Make it a note" : "Make it a task"}
 			title={open.task ? "A task · click for a note" : "A note · click for a task"} onMouseDown={event => event.preventDefault()}
-			onClick={() => { edit.update(open.id, { task: !open.task }); field.current?.focus(); }} />}
+			onClick={() => { clearTimeout(leaving.current); edit.update(open.id, { task: !open.task }); field.current?.focus(); }} />}
 		<textarea ref={field} className="home-line-editor" rows={1} value={open.text} aria-label={open.kind === "add" ? "New line" : "Edit line"}
 			placeholder={open.kind === "add" ? (open.task ? "New task" : "Note") : undefined}
 			onChange={event => edit.update(open.id, { text: event.target.value })}
 			// Moving to the field's own control is not leaving it.
-			onBlur={event => { if (!(event.relatedTarget instanceof Node && event.currentTarget.parentElement?.contains(event.relatedTarget))) edit.finish("keep", open.id); }}
+			onFocus={() => clearTimeout(leaving.current)}
+			onBlur={event => {
+				if (event.relatedTarget instanceof Node && event.currentTarget.parentElement?.contains(event.relatedTarget)) return;
+				leaving.current = setTimeout(() => edit.finish("keep", open.id), 250);
+			}}
 			onKeyDown={event => {
 				if (event.nativeEvent.isComposing) return;
 				const how: Finish | undefined = event.key === "Escape" ? "drop" : event.key === "Enter" ? "next" : event.key === "Tab" ? (event.shiftKey ? "out" : "in") : undefined;
@@ -131,12 +149,18 @@ function Item({ node, children, className }: ComponentProps<"li"> & ExtraProps) 
 	const own = (event: MouseEvent<HTMLLIElement>) => (event.target as HTMLElement).closest("li") === event.currentTarget;
 	const begin = (event: MouseEvent<HTMLLIElement>) => {
 		const target = event.target as HTMLElement;
-		if (!edit || !item || !shown || first === undefined || editing || edit.open || target.closest("a, input, button, textarea") || !own(event)
+		if (!edit || !item || !shown || first === undefined || editing || target.closest("a, input, button, textarea") || !own(event)
 			|| !window.getSelection()?.isCollapsed) return;
-		edit.write({ id: ++writes, kind: "edit", at: first, original: edit.lines[first - 1]!, text: shown.shown, initial: shown.shown });
+		const original = edit.lines[first - 1]!;
+		edit.settle();
+		// A line that couldn't be kept stays open with its notice.
+		if (!edit.current().includes(original) || edit.writing()) return;
+		edit.write({ id: ++writes, kind: "edit", at: first, original, text: shown.shown, initial: shown.shown });
 	};
-	// Pressing beside the field of the item being written keeps it focused.
-	const keep = (event: MouseEvent<HTMLLIElement>) => { if (editing && own(event) && !(event.target instanceof HTMLTextAreaElement)) event.preventDefault(); };
+	// Pressing beside the field of the item being written keeps it focused; its checkbox still works.
+	const keep = (event: MouseEvent<HTMLLIElement>) => {
+		if (editing && own(event) && !(event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement)) event.preventDefault();
+	};
 	const parts = Children.toArray(children);
 	const added = adding && <li key="home-new-line" className={"home-new-line" + (adding.task ? " task-list-item" : "")}><LineEditor key={adding.id} open={adding} /></li>;
 	const body = <ItemContext.Provider value={first}><li className={(className ?? "") + (item ? " home-editable" : "")} onClick={begin} onMouseDown={keep}>
@@ -144,9 +168,18 @@ function Item({ node, children, className }: ComponentProps<"li"> & ExtraProps) 
 		{adding?.child && <ul>{added}</ul>}
 		{edit && first !== undefined && last !== undefined && !editing && <>
 			{item && <button type="button" className="home-item-add" aria-label="Add a line beneath" title="Add a note or subtask beneath"
-				onClick={() => { if (!edit.open) edit.write({ id: ++writes, kind: "add", at: first, original: edit.lines[first - 1]!, text: "", child: true, task: false }); }}>+</button>}
+				onClick={() => {
+					const original = edit.lines[first - 1]!;
+					edit.settle();
+					if (!edit.writing()) edit.write({ id: ++writes, kind: "add", at: first, original, text: "", child: true, task: false });
+				}}>+</button>}
 			<button type="button" className="home-item-delete" aria-label="Delete" title="Delete"
-				onClick={() => void edit.apply(edit.lines.filter((_, index) => index < first - 1 || index > last - 1))}>×</button>
+				onClick={() => {
+					const original = edit.lines[first - 1]!;
+					edit.settle();
+					const lines = edit.current(), at = locate(lines, original, first);
+					if (at !== undefined) void edit.apply(lines.filter((_, index) => index < at - 1 || index > at - 1 + last - first));
+				}}>×</button>
 		</>}
 	</li></ItemContext.Provider>;
 	return adding && !adding.child ? <>{body}{added}</> : body;
@@ -178,11 +211,15 @@ function Category({ node, children }: ComponentProps<"h3"> & ExtraProps) {
 	const confirmation = useConfirmation(`home-category:${first}`);
 	const remove = async () => {
 		if (!edit || first === undefined) return;
-		const { lines, items } = withoutCategory(edit.lines, first), name = edit.lines[first - 1]!.replace(/^#+\s*/, "");
+		const heading = edit.lines[first - 1]!, name = heading.replace(/^#+\s*/, "");
+		edit.settle();
+		const before = edit.current(), at = locate(before, heading, first), { items } = at === undefined ? { items: 0 } : withoutCategory(before, at);
 		// An empty category goes at once; one with tasks only once Jordan has seen what goes with it.
 		if (items && !await confirmation.request({ title: "Delete this category?", context: name, accept: "Delete",
 			body: <p>Its {items === 1 ? "task goes" : `${items} tasks go`} with it.</p> })) return;
-		void edit.apply(lines);
+		// The page can change while he decides: the category is found again in the lines as they are then.
+		const lines = edit.current(), now = locate(lines, heading, at ?? first);
+		if (now !== undefined) void edit.apply(withoutCategory(lines, now).lines);
 	};
 	return <h3>{children}
 		{edit && first !== undefined && <button type="button" className="home-item-delete"
@@ -205,15 +242,20 @@ const Text = memo(function Text({ children, line, column = false }: { children: 
 		<Markdown remarkPlugins={PLUGINS} urlTransform={pageUrl} components={COMPONENTS}>{children}</Markdown></div></LineContext.Provider></ColumnContext.Provider>;
 });
 
-/** A line Jordan adds to a column, as an open task after the column's last line. */
-function AddTask({ after }: { after: number }) {
+/** A line Jordan adds to a column, as an open task after the last line of the column whose ## heading is on line heading. */
+function AddTask({ heading }: { heading: number }) {
 	const edit = useContext(EditContext), [text, setText] = useState(""), [open, setOpen] = useState(false);
 	if (!edit) return null;
 	if (!open) return <button type="button" className="home-add" onClick={() => setOpen(true)}>+ Add</button>;
 	return <form className="home-add-form" onSubmit={event => {
 		event.preventDefault();
 		if (!text.trim()) return;
-		void edit.apply([...edit.lines.slice(0, after), "- [ ] " + text.trim(), ...edit.lines.slice(after)], text); setText("");
+		const original = edit.lines[heading - 1]!;
+		edit.settle();
+		const lines = edit.current(), at = locate(lines, original, heading);
+		if (at === undefined) return;
+		const after = columnEnd(lines, at);
+		void edit.apply([...lines.slice(0, after), "- [ ] " + text.trim(), ...lines.slice(after)], text); setText("");
 	}}><input autoFocus aria-label="New task" placeholder="New task" value={text} onChange={event => setText(event.target.value)}
 		onKeyDown={event => { if (event.key === "Escape") { setOpen(false); setText(""); } }} onBlur={() => { if (!text.trim()) setOpen(false); }} /></form>;
 }
@@ -243,31 +285,46 @@ export const HomePage = memo(function HomePage({ page, version, work, watches, o
 	// What handlers need between renders: the lines shown and the line being written as soon as they change.
 	const latest = useRef({ lines, version, change, writing });
 	latest.current = { lines, version, change, writing };
-	const queue = useRef<{ running: boolean; next?: string[]; waiting: ((saved: boolean) => void)[]; texts: string[] }>({ running: false, waiting: [], texts: [] });
+	/**
+	 * The saves: the lines still to save, who waits for them, and what Jordan wrote in them. saved is the version the last
+	 * save made, and behind the versions it saved over: the page as rendered can still be one of those for a moment, so
+	 * the pending lines stay shown and the next save goes over saved until the page has caught up.
+	 */
+	const queue = useRef<{ running: boolean; next?: string[]; waiting: ((saved: boolean) => void)[]; texts: string[]; saved?: string; behind: Set<string> }>(
+		{ running: false, waiting: [], texts: [], behind: new Set() });
+	/** Shows the page as rendered again once it has caught up with the saves, or moved past them. */
+	const caughtUp = () => {
+		const q = queue.current;
+		if (q.running || q.next || q.behind.has(latest.current.version ?? "")) return;
+		q.saved = undefined; q.behind.clear();
+		setPending(undefined);
+	};
 	/** Saves the latest pending lines, one save at a time, each over the version the one before it made. */
 	const drain = async () => {
 		const q = queue.current;
 		q.running = true;
-		let base = latest.current.version;
+		let base = q.saved !== undefined && q.behind.has(latest.current.version ?? "") ? q.saved : latest.current.version;
 		while (q.next) {
-			const next = q.next, waiting = q.waiting.splice(0), save = latest.current.change;
+			const next = q.next, waiting = q.waiting.splice(0), texts = q.texts.splice(0), save = latest.current.change, over = base;
 			q.next = undefined;
 			let saved = false;
-			try { if (save && base) { base = await save(next.join("\n"), base); saved = true; } } catch { /* home.tsx shows the error. */ }
-			if (!saved) {
+			try { if (save && over) { base = await save(next.join("\n"), over); saved = true; } } catch { /* home.tsx shows the error. */ }
+			if (!saved || !base) {
 				// The file changed meanwhile, or Desk couldn't be reached: the page shows the file again, with what Jordan wrote.
-				const lost = q.texts.splice(0), later = q.waiting.splice(0);
-				q.next = undefined; q.running = false;
+				const lost = [...texts, ...q.texts.splice(0)], later = q.waiting.splice(0);
+				q.next = undefined; q.running = false; q.saved = undefined; q.behind.clear();
 				if (lost.length) setUnsaved(current => [...current, ...lost]);
 				setPending(undefined);
-				for (const done of [...waiting, ...later]) done(false);
+				for (const done of [...waiting, ...later]) done(saved);
 				return;
 			}
+			q.behind.add(over!); q.saved = base;
 			for (const done of waiting) done(true);
 		}
-		q.texts = []; q.running = false;
-		setPending(undefined);
+		q.running = false;
+		caughtUp();
 	};
+	useEffect(caughtUp, [version]);
 	const apply = (next: string[], text?: string) => new Promise<boolean>(resolve => {
 		const q = queue.current;
 		latest.current.lines = next; setPending(next);
@@ -277,32 +334,39 @@ export const HomePage = memo(function HomePage({ page, version, work, watches, o
 	});
 	const write = (next?: Open) => { latest.current.writing = next; setWriting(next); };
 	const update = (id: number, change: Partial<Pick<Open, "text" | "task">>) => { const current = latest.current.writing; if (current?.id === id) write({ ...current, ...change }); };
-	const finish = (how: Finish, id: number) => {
+	const finish = (how: Finish, id: number): number | undefined => {
 		const current = latest.current.writing;
 		// A field that has already finished (one left as the next line opens) changes nothing.
-		if (!current || current.id !== id) return;
-		if (how === "drop") return write(undefined);
+		if (!current || current.id !== id) return undefined;
+		if (how === "drop") { write(undefined); return undefined; }
 		const lines = latest.current.lines, at = locate(lines, current.original, current.at);
-		if (at === undefined) return;
+		if (at === undefined) return undefined;
 		if (current.kind === "add") {
 			// A new line moves in and out before it is saved.
-			if (how === "in" || how === "out") return write({ ...current, at, child: how === "in" });
+			if (how === "in" || how === "out") { write({ ...current, at, child: how === "in" }); return undefined; }
 			const added = withAdded(lines, at, !!current.child, !!current.task, current.text);
-			if (!added) return write(undefined);
+			if (!added) { write(undefined); return undefined; }
 			void apply(added.lines, current.text);
-			return write(how === "next" ? { id: ++writes, kind: "add", at: added.at, original: added.lines[added.at - 1]!, text: "", task: current.task } : undefined);
+			write(how === "next" ? { id: ++writes, kind: "add", at: added.at, original: added.lines[added.at - 1]!, text: "", task: current.task } : undefined);
+			return added.at;
 		}
-		let changed = current.text !== current.initial ? withText(lines, at, current.text) : lines, now = at;
+		const typed = current.text !== current.initial;
+		let changed = typed ? withText(lines, at, current.text) : lines, now = at;
 		if (how === "in" || how === "out") ({ lines: changed, at: now } = withShift(changed, at, how === "in"));
-		if (changed.length !== lines.length || changed.some((text, index) => text !== lines[index])) void apply(changed, current.text);
-		write(how === "next" ? { id: ++writes, kind: "add", at: now, original: changed[now - 1]!, text: "", task: parseItem(changed[now - 1])?.task !== undefined }
-			: how === "keep" ? undefined : { ...current, at: now, original: changed[now - 1]!, initial: current.text });
+		if (changed.length !== lines.length || changed.some((text, index) => text !== lines[index])) void apply(changed, typed ? current.text : undefined);
+		// Writing on, the field shows the line as saved: "[ ] " typed on a note became its checkbox.
+		const item = parseItem(changed[now - 1]), shown = item && shownText(item.text)?.shown;
+		write(how === "next" ? { id: ++writes, kind: "add", at: now, original: changed[now - 1]!, text: "", task: item?.task !== undefined }
+			: how === "keep" ? undefined : { ...current, at: now, original: changed[now - 1]!, text: shown ?? current.text, initial: shown ?? current.text });
+		return now;
 	};
+	const settle = () => { const current = latest.current.writing; return current ? finish("keep", current.id) : undefined; };
 	const at = writing ? locate(lines, writing.original, writing.at) : undefined;
 	// A new line with nothing in it whose place has gone (its line wasn't saved) just closes.
 	const gone = !!writing && at === undefined && !writing.text.trim();
 	useEffect(() => { if (gone) write(undefined); }, [gone]);
-	const editing = useMemo<Editing | undefined>(() => change && version ? { lines, apply, open: writing, at, write, update, finish } : undefined, [lines, change, version, writing, at]);
+	const editing = useMemo<Editing | undefined>(() => change && version ? { lines, apply, open: writing, at, write, update, finish, settle,
+		current: () => latest.current.lines, writing: () => latest.current.writing } : undefined, [lines, change, version, writing, at]);
 	// Secondary agents follow the conversation that started them.
 	const now = Date.now(), sameConversation = (a: HomeWork, b: HomeWork) => a.id === b.id && (a.computer ?? "") === (b.computer ?? "");
 	// A conversation can run dozens of agents: the first few show, then a count that opens the conversation.
@@ -330,17 +394,15 @@ export const HomePage = memo(function HomePage({ page, version, work, watches, o
 			<div className="home-edit-actions"><button type="submit" disabled={!!pending || draft === shown}>Save</button>
 				<button type="button" className="quiet-action" disabled={!!pending} onClick={() => setDraft(undefined)}>Cancel</button></div>
 		</form> : <EditContext.Provider value={editing}>
-			{editing && <button type="button" className="quiet-action home-edit-page" onClick={() => { write(undefined); setDraft(shown); }}>Edit page</button>}
+			{editing && <button type="button" className="quiet-action home-edit-page" onClick={() => { settle(); setDraft(latest.current.lines.join("\n")); }}>Edit page</button>}
 			{writing && at === undefined && !gone && <div className="home-notice" role="alert"><p>The line you were writing was changed meanwhile, so this wasn't saved:</p>
 				<blockquote>{writing.text || "(nothing yet)"}</blockquote><button type="button" className="quiet-action" onClick={() => write(undefined)}>Dismiss</button></div>}
 			{unsaved.length > 0 && <div className="home-notice" role="alert"><p>{unsaved.length === 1 ? "This wasn't" : "These weren't"} saved, because the page changed at the same moment or Desk couldn't be reached:</p>
 				{unsaved.map((text, index) => <blockquote key={index}>{text}</blockquote>)}<button type="button" className="quiet-action" onClick={() => setUnsaved([])}>Dismiss</button></div>}
 			{lead.body.trim() && <div className="home-lead"><Text line={lead.line}>{lead.body}</Text></div>}
 			{columns.length ? <div className="home-columns">{columns.map((column, index) => {
-				// A new task goes after the column's last written line, or under its heading when it has none.
-				const written = lines.slice(column.heading, column.end).map((text, at) => text.trim() ? column.heading + at + 1 : 0).filter(Boolean);
 				return <section key={index} className="home-column"><h2>{column.title}</h2><Text line={column.line} column>{column.body}</Text>
-					<AddTask after={written.at(-1) ?? column.heading} /></section>;
+					<AddTask heading={column.heading} /></section>;
 			})}</div> : !hasPage && <p className="home-empty muted">No tasks yet.</p>}
 		</EditContext.Provider>}
 	</div></div>;

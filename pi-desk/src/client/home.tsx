@@ -48,6 +48,8 @@ export function Home({ host, connected, openConversation, openNavigation }: {
 	const pendingRef = useRef(pending); pendingRef.current = pending;
 	const composer = useRef<ComposerControl>(null);
 	const epoch = useRef(0), posting = useRef(false);
+	/** Page saves made; a poll that a save overtook brings the page from before it, so its snapshot is dropped. */
+	const pageSaves = useRef(0);
 	const attachments = useAttachments(storageKey, setError);
 	const key = snapshot.session ? referenceKey(computer, snapshot.session) : undefined;
 	const session = host.sessions.find(item => item.key === key);
@@ -87,8 +89,9 @@ export function Home({ host, connected, openConversation, openNavigation }: {
 		const poll = async () => {
 			try {
 				if (online) {
+					const saves = pageSaves.current;
 					const next = await api<HomeSnapshot>(revision.current ? `/home?known=${revision.current}` : "/home", undefined, computer);
-					if (epoch.current === generation) accept(next);
+					if (epoch.current === generation && pageSaves.current === saves) accept(next);
 				}
 			}
 			catch (error) { if (epoch.current === generation) setError(failure(error)); }
@@ -159,6 +162,7 @@ export function Home({ host, connected, openConversation, openNavigation }: {
 	const changePage = useMemo(() => online ? async (text: string, version: string) => {
 		const generation = epoch.current;
 		try {
+			pageSaves.current++;
 			const next = await api<HomeSnapshot>("/home/page", { version, text }, computer);
 			if (epoch.current === generation) { accept(next); setError(""); }
 			return next.pageVersion;
