@@ -164,6 +164,8 @@ export function Home({ host, connected, openConversation, openNavigation }: {
 		try {
 			pageSaves.current++;
 			const next = await api<HomeSnapshot>("/home/page", { version, text }, computer);
+			// A poll that started while this save was on its way can still bring the page from before it.
+			pageSaves.current++;
 			if (epoch.current === generation) { accept(next); setError(""); }
 			return next.pageVersion;
 		} catch (error) { if (epoch.current === generation) setError(failure(error)); throw error; }
