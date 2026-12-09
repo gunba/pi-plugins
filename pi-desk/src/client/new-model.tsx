@@ -58,32 +58,34 @@ export function ResumeModel({ sessions, session, disabled, change }: {
 /**
  * The models a conversation started now on the computer can use, asked of it each time the choice is shown. A running
  * conversation's list dates from its own start: one from before a sign-in lacks that provider. Undefined until the
- * computer answers, and for a Desk too old to answer.
+ * computer answers, and for a Desk too old to answer; settled once it has answered or failed.
  */
-function useComputerModels(computer: string | undefined): SessionSnapshot["models"] | undefined {
-	const [answer, setAnswer] = useState<{ computer: string | undefined; models: SessionSnapshot["models"] }>();
+function useComputerModels(computer: string | undefined): { models?: SessionSnapshot["models"]; settled: boolean } {
+	const [answer, setAnswer] = useState<{ computer: string | undefined; models?: SessionSnapshot["models"] }>();
 	useEffect(() => {
 		let alive = true;
-		api<{ models: SessionSnapshot["models"] }>("/models", undefined, computer).then(value => { if (alive) setAnswer({ computer, models: value.models }); }, () => {});
+		api<{ models: SessionSnapshot["models"] }>("/models", undefined, computer)
+			.then(value => { if (alive) setAnswer({ computer, models: value.models }); }, () => { if (alive) setAnswer({ computer }); });
 		return () => { alive = false; };
 	}, [computer]);
-	return answer && answer.computer === computer ? answer.models : undefined;
+	return answer && answer.computer === computer ? { models: answer.models, settled: true } : { settled: false };
 }
 
 /** Model and reasoning for a new conversation, chosen with the same picker as the composer. */
 export function NewConversationModel({ sessions, computer, value, change, disabled }: {
 	sessions: WorkspaceSession[]; computer?: string; value: ModelChoice; change: (value: ModelChoice) => void; disabled: boolean;
 }) {
-	const current = useComputerModels(computer);
+	const { models: current, settled } = useComputerModels(computer);
 	const source = sessions.find(session => (computer === undefined || session.computer === computer) && session.snapshot?.models.length)?.snapshot;
 	const models = current?.length ? current : source?.models;
 	const [provider = "", id = ""] = value.model.split(/\/(.*)/s), fallback = source?.defaultModel;
 	const chosen = planCopy(models ?? [], { provider, id }) ?? planCopy(models ?? [], fallback);
 	const chosenRef = chosen ? `${chosen.provider}/${chosen.id}` : "";
 	// A remembered or default choice of a model the plan also offers is moved to the plan's copy, which is what gets
-	// created; with no choice, Pi's default would otherwise be created rather than the copy shown.
+	// created; with no choice, Pi's default would otherwise be created rather than the copy shown. A running
+	// conversation's list may predate a sign-in, so nothing moves until the computer's own list has answered.
 	const asked = value.model || (fallback ? `${fallback.provider}/${fallback.id}` : "");
-	useEffect(() => { if (asked && chosenRef && asked !== chosenRef) change({ ...value, model: chosenRef }); }, [asked, chosenRef]);
+	useEffect(() => { if (settled && asked && chosenRef && asked !== chosenRef) change({ ...value, model: chosenRef }); }, [settled, asked, chosenRef]);
 	if (!models?.length) return null;
 	return <div className="new-model-fields">
 		<div className="new-model-field"><span>Model</span>
