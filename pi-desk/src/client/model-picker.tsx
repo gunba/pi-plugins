@@ -15,15 +15,16 @@ const providerNames: Record<string, string> = {
  * Pi's "google" provider runs Gemini on an API key, billed per token, and a free key is refused for newer models
  * ("limit: 0" for Gemini 4); Pi's Google AI plan sign-in (google-ai-ultra) and the older Antigravity provider
  * (antigravity-acp) run the same models within the subscription. Where several offer a model only the first signed-in
- * copy in this order is listed, and a choice of another copy becomes that one.
+ * copy in this order is listed, and a choice of another copy, even one whose provider is no longer signed in, becomes
+ * that one. Undefined when no copy of the model is in models.
  */
 const PLAN_COPIES: Record<string, string[]> = { google: ["google-ai-ultra", "antigravity-acp"], "antigravity-acp": ["google-ai-ultra"] };
-export function planCopy(models: readonly Model[], model: Model | undefined): Model | undefined {
-	for (const plan of (model && PLAN_COPIES[model.provider]) ?? []) {
-		const copy = models.find(candidate => candidate.provider === plan && candidate.id === model!.id);
+export function planCopy(models: readonly Model[], model: Pick<Model, "provider" | "id"> | undefined): Model | undefined {
+	if (!model) return undefined;
+	for (const provider of [...PLAN_COPIES[model.provider] ?? [], model.provider]) {
+		const copy = models.find(candidate => candidate.provider === provider && candidate.id === model.id);
 		if (copy) return copy;
 	}
-	return model;
 }
 export function ModelPicker({ snapshot, disabled, select, accounts, history, refresh }: {
 	snapshot: Pick<SessionSnapshot, "id" | "leaf" | "empty" | "activity" | "model" | "models" | "modelSwitchConstraint">; disabled: boolean; select: (model: Model, context?: ModelContext) => void;
@@ -47,7 +48,12 @@ export function ModelPicker({ snapshot, disabled, select, accounts, history, ref
 			if (snapshot.activity !== "idle") return "Finish current work before switching providers.";
 		}
 	};
-	const filtered = open ? snapshot.models.filter(model => planCopy(snapshot.models, model) === model).filter(model => `${model.name} ${model.id} ${providerNames[model.provider] ?? model.provider}`.toLowerCase().includes(query.trim().toLowerCase())) : [];
+	// A model gives way to its plan copy only where the copy can be chosen, and the conversation's own stays listed.
+	const listed = (model: Model) => {
+		const copy = planCopy(snapshot.models, model);
+		return !copy || copy === model || (!!selected && modelKey(model) === modelKey(selected)) || (!!reason(copy) && !reason(model));
+	};
+	const filtered = open ? snapshot.models.filter(model => listed(model)).filter(model => `${model.name} ${model.id} ${providerNames[model.provider] ?? model.provider}`.toLowerCase().includes(query.trim().toLowerCase())) : [];
 	const groups = new Map<string, Model[]>();
 	for (const model of filtered) {
 		const group = groups.get(model.provider) ?? [];

@@ -61,13 +61,13 @@ export function ResumeModel({ sessions, session, disabled, change }: {
  * computer answers, and for a Desk too old to answer.
  */
 function useComputerModels(computer: string | undefined): SessionSnapshot["models"] | undefined {
-	const [models, setModels] = useState<SessionSnapshot["models"]>();
+	const [answer, setAnswer] = useState<{ computer: string | undefined; models: SessionSnapshot["models"] }>();
 	useEffect(() => {
 		let alive = true;
-		api<{ models: SessionSnapshot["models"] }>("/models", undefined, computer).then(value => { if (alive) setModels(value.models); }, () => {});
+		api<{ models: SessionSnapshot["models"] }>("/models", undefined, computer).then(value => { if (alive) setAnswer({ computer, models: value.models }); }, () => {});
 		return () => { alive = false; };
 	}, [computer]);
-	return models;
+	return answer && answer.computer === computer ? answer.models : undefined;
 }
 
 /** Model and reasoning for a new conversation, chosen with the same picker as the composer. */
@@ -77,12 +77,13 @@ export function NewConversationModel({ sessions, computer, value, change, disabl
 	const current = useComputerModels(computer);
 	const source = sessions.find(session => (computer === undefined || session.computer === computer) && session.snapshot?.models.length)?.snapshot;
 	const models = current?.length ? current : source?.models;
-	const find = (provider?: string, id?: string) => models?.find(model => model.provider === provider && model.id === id);
-	const [provider, id] = value.model.split(/\/(.*)/s);
-	const chosen = planCopy(models ?? [], find(provider, id) ?? (source?.defaultModel ? find(source.defaultModel.provider, source.defaultModel.id) : undefined));
+	const [provider = "", id = ""] = value.model.split(/\/(.*)/s), fallback = source?.defaultModel;
+	const chosen = planCopy(models ?? [], { provider, id }) ?? planCopy(models ?? [], fallback);
 	const chosenRef = chosen ? `${chosen.provider}/${chosen.id}` : "";
-	// A remembered choice of a model the plan also offers is moved to the plan's copy, which is what gets created.
-	useEffect(() => { if (value.model && chosenRef && value.model !== chosenRef) change({ ...value, model: chosenRef }); }, [value.model, chosenRef]);
+	// A remembered or default choice of a model the plan also offers is moved to the plan's copy, which is what gets
+	// created; with no choice, Pi's default would otherwise be created rather than the copy shown.
+	const asked = value.model || (fallback ? `${fallback.provider}/${fallback.id}` : "");
+	useEffect(() => { if (asked && chosenRef && asked !== chosenRef) change({ ...value, model: chosenRef }); }, [asked, chosenRef]);
 	if (!models?.length) return null;
 	return <div className="new-model-fields">
 		<div className="new-model-field"><span>Model</span>

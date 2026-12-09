@@ -178,7 +178,9 @@ export class Logins {
 			// A notice with links, such as the terms Google's plan shows right after its sign-in link, adds to that link
 			// rather than replacing it, and stays shown while later messages and prompts change.
 			operation.notice = event.message;
-			operation.links = [...operation.links ?? [], ...safeLinks([...event.links])];
+			const links = [...operation.links ?? []];
+			for (const link of safeLinks([...event.links])) if (!links.some(shown => shown.url === link.url)) links.push(link);
+			operation.links = links;
 		} else operation.message = event.message;
 	}
 	private prompt(operation: SignIn, active: Active, prompt: AuthPrompt): Promise<string> {
