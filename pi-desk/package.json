@@ -1,6 +1,6 @@
 {
   "name": "@gunba/pi-desk",
-  "version": "0.5.452",
+  "version": "0.5.453",
   "description": "A desktop and mobile client for Pi.",
   "type": "module",
   "license": "MIT",
