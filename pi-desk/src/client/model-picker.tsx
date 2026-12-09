@@ -9,17 +9,21 @@ type Model = SessionSnapshot["models"][number];
 const modelKey = (model: Model) => `${model.provider}:${model.id}`;
 const providerNames: Record<string, string> = {
 	anthropic: "Anthropic", "openai-codex": "OpenAI Codex", openai: "OpenAI API",
-	google: "Gemini API key", "google-gemini-cli": "Google Gemini", "antigravity-acp": "Gemini (Google AI plan)", "github-copilot": "GitHub Copilot",
+	google: "Gemini API key", "google-gemini-cli": "Google Gemini", "google-ai-ultra": "Gemini (Google AI plan)", "antigravity-acp": "Gemini (Antigravity)", "github-copilot": "GitHub Copilot",
 };
 /**
  * Pi's "google" provider runs Gemini on an API key, billed per token, and a free key is refused for newer models
- * ("limit: 0" for Gemini 4); the signed-in Google AI plan (antigravity-acp) runs the same models within the
- * subscription. Where both offer a model only the plan's is listed, and a choice of the key's copy becomes the plan's.
+ * ("limit: 0" for Gemini 4); Pi's Google AI plan sign-in (google-ai-ultra) and the older Antigravity provider
+ * (antigravity-acp) run the same models within the subscription. Where several offer a model only the first signed-in
+ * copy in this order is listed, and a choice of another copy becomes that one.
  */
-const PLAN_COPIES: Record<string, string> = { google: "antigravity-acp" };
+const PLAN_COPIES: Record<string, string[]> = { google: ["google-ai-ultra", "antigravity-acp"], "antigravity-acp": ["google-ai-ultra"] };
 export function planCopy(models: readonly Model[], model: Model | undefined): Model | undefined {
-	const plan = model && PLAN_COPIES[model.provider];
-	return (plan && models.find(candidate => candidate.provider === plan && candidate.id === model.id)) || model;
+	for (const plan of (model && PLAN_COPIES[model.provider]) ?? []) {
+		const copy = models.find(candidate => candidate.provider === plan && candidate.id === model!.id);
+		if (copy) return copy;
+	}
+	return model;
 }
 export function ModelPicker({ snapshot, disabled, select, accounts, history, refresh }: {
 	snapshot: Pick<SessionSnapshot, "id" | "leaf" | "empty" | "activity" | "model" | "models" | "modelSwitchConstraint">; disabled: boolean; select: (model: Model, context?: ModelContext) => void;

@@ -80,6 +80,7 @@ export function SignInProgress({ operation, disabled, cancel, answer }: { operat
 			{operation.device.expires && <small>Expires {new Date(operation.device.expires).toLocaleTimeString()}</small>}
 		</div>}
 		{operation.links?.map(link => <a className="quiet-action" key={link.url} href={link.url} target="_blank" rel="noopener noreferrer">{link.label} ↗</a>)}
+		{operation.notice && <p><small>{operation.notice}</small></p>}
 		{copyError && <p className="error-text" role="alert">{copyError}</p>}
 		{operation.prompt && <SignInPrompt key={operation.prompt.id} prompt={operation.prompt} apiKey={operation.type === "api_key"} disabled={disabled} answer={answer} />}
 		<button disabled={disabled} onClick={() => void cancel()}>{operation.type === "api_key" ? "Cancel key entry" : "Cancel sign-in"}</button>

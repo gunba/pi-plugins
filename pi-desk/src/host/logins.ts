@@ -133,7 +133,7 @@ export class Logins {
 		return this.snapshot();
 	}
 	private finish(operation: SignIn, update: Partial<SignIn>): void {
-		Object.assign(operation, { device: undefined, prompt: undefined, links: undefined }, update);
+		Object.assign(operation, { device: undefined, prompt: undefined, links: undefined, notice: undefined }, update);
 	}
 	private async signIn(operation: SignIn, active: Active): Promise<void> {
 		const signal = active.controller.signal;
@@ -174,7 +174,12 @@ export class Logins {
 			if (operation.provider === "openai-codex") throw Error("Codex did not start device-code sign-in. Cancel this flow and use its device-code method.");
 			operation.message = event.instructions ?? "Open the provider page to continue sign-in.";
 			operation.links = safeLinks([{ label: "Open sign-in page", url: event.url }]);
-		} else { operation.message = event.message; if (event.type === "info" && event.links) operation.links = safeLinks([...event.links]); }
+		} else if (event.type === "info" && event.links?.length) {
+			// A notice with links, such as the terms Google's plan shows right after its sign-in link, adds to that link
+			// rather than replacing it, and stays shown while later messages and prompts change.
+			operation.notice = event.message;
+			operation.links = [...operation.links ?? [], ...safeLinks([...event.links])];
+		} else operation.message = event.message;
 	}
 	private prompt(operation: SignIn, active: Active, prompt: AuthPrompt): Promise<string> {
 		const signal = prompt.signal ? AbortSignal.any([prompt.signal, active.controller.signal]) : active.controller.signal;

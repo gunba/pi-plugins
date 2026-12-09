@@ -8,6 +8,8 @@ export interface SignIn {
 	id: string; provider: string; type: ProviderAuthType; created: string;
 	state: "starting" | "waiting" | "completed" | "failed" | "cancelled";
 	message?: string; error?: string;
+	/** A provider's notice that stays shown for the rest of the sign-in, such as the terms its plan follows. */
+	notice?: string;
 	links?: { label: string; url: string }[];
 	device?: { code: string; expires?: number };
 	prompt?: { id: string; kind: "select" | "text" | "manual_code" | "secret"; message: string; placeholder?: string; options?: { id: string; label: string; description?: string }[] };
