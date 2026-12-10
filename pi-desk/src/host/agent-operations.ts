@@ -2,6 +2,7 @@ import { HOME_WORK } from "../shared/home.ts";
 import { homedir, hostname } from "node:os";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { createPartyFork } from "../../../pi-agents/fork.ts";
+import { currentModelRef } from "../../../pi-agents/retired-providers.ts";
 import type { PartyComputer, PartyOperation, OperationResult } from "../../../pi-agents/network.ts";
 import type { PartyOperations } from "../../../pi-agents/operations.ts";
 import { MESSAGE_PARTS } from "../../../pi-agents/store.ts";
@@ -23,8 +24,8 @@ const requester = (computer: string, sender: string) => computer === "local" ? s
 export async function applyModelChoice(managed: ManagedSession, request: ModelChoice): Promise<{ model?: string; reasoning?: string }> {
 	const worker = managed.worker!, applied: { model?: string; reasoning?: string } = {};
 	if (request.model) {
-		const models = managed.view.snapshot?.models ?? [];
-		const matches = models.filter(model => `${model.provider}/${model.id}` === request.model || model.id === request.model);
+		const models = managed.view.snapshot?.models ?? [], wanted = currentModelRef(request.model);
+		const matches = models.filter(model => `${model.provider}/${model.id}` === wanted || model.id === wanted);
 		const listed = () => models.slice(0, 60).map(model => `${model.provider}/${model.id}`).join(", ");
 		if (!matches.length) throw Error(`Model ${request.model} is not available on this computer. Available: ${listed() || "none"}.`);
 		if (matches.length > 1) throw Error(`Model ${request.model} is ambiguous. Use one of: ${matches.map(model => `${model.provider}/${model.id}`).join(", ")}.`);

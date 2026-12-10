@@ -63,6 +63,7 @@ import { installHome } from "./home-extension.ts";
 import { HOME_MODEL, HOME_THINKING } from "../shared/home.ts";
 import { entryCheckpoint, readableContextStart } from "../../../pi-codex-wire/extensions/checkpoint-state.ts";
 import { lazyMcpTransports } from "../../../pi-agents/lazy-mcp.ts";
+import { currentProvider } from "../../../pi-agents/retired-providers.ts";
 
 /** The list of attached files Desk appends to a message (attachments.ts), and a file it names. */
 const ATTACHED = "\n\nAttached files on the host:\n";
@@ -287,7 +288,8 @@ export class DeskEngine {
 			services.resourceLoader = context.resources;
 			const saved = sessionManager.buildSessionProjection();
 			const model = options.homeDirectory ? services.modelRuntime.getModel(HOME_MODEL.provider, HOME_MODEL.id)
-				: saved.model && services.modelRuntime.getModel(saved.model.provider, saved.model.modelId);
+				// One saved on a retired provider resumes on the copy that runs its model now, not on the default.
+				: saved.model && services.modelRuntime.getModel(currentProvider(saved.model.provider), saved.model.modelId);
 			// Restored watches may wake during session startup; Home must not briefly run the computer's default model.
 			if (options.homeDirectory && (!model || !services.modelRuntime.hasConfiguredAuth(model.provider)))
 				throw Error("Home needs openai-codex/gpt-6.1-terra in this computer's model store and a usable Codex login.");
@@ -327,6 +329,8 @@ export class DeskEngine {
 		await this.bind(this.runtime.session);
 		if (this.closed) throw new Error("Session startup was cancelled.");
 		for (const diagnostic of this.runtime.diagnostics) this.presentation.notify(diagnostic.message, diagnostic.type);
+		// Pi's own words when the conversation's model couldn't be used, such as a provider no longer signed in.
+		if (this.runtime.modelFallbackMessage) this.presentation.notify(this.runtime.modelFallbackMessage, "warning");
 		// Pi refreshes model catalogs at startup only in its terminal mode; Desk does it here, in the background.
 		void this.refreshModels().catch(() => {});
 		return this.snapshot();

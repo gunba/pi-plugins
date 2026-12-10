@@ -13,6 +13,7 @@ import { parseForkTurns } from "./task-names.ts";
 import { agentLabel, primaryAgents } from "../primary.ts";
 import { renderPartyCall, renderPartyResult } from "../render.ts";
 import { MAX_MESSAGE_FILES } from "../store.ts";
+import { currentModelRef } from "../retired-providers.ts";
 
 /**
  * The agent tools. A primary agent is a conversation in Jordan's Desk, on any of his computers, that he can open and
@@ -192,7 +193,7 @@ export function createSubagentToolDefinitions(
 					...(typeof turns === "number" ? { forkTurns: turns } : {}),
 					runInBackground: true,
 					parent: parentInvocation(binding, toolCallId, ctx),
-					model: params.model,
+					model: params.model && currentModelRef(params.model),
 					thinkingLevel: params.reasoning,
 					...(params.wake === "all" ? { wake: "all" as const } : {}),
 					signal,

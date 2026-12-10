@@ -3,6 +3,7 @@ import type { SessionSnapshot } from "../shared/protocol.ts";
 import { api } from "./connection.ts";
 import type { WorkspaceSession } from "./workspace.ts";
 import { ModelPicker, planCopy } from "./model-picker.tsx";
+import { currentProvider } from "../../../pi-agents/retired-providers.ts";
 import { useAnchoredPopover } from "./anchored-popover.ts";
 import { Icon } from "./icons.tsx";
 
@@ -43,8 +44,10 @@ function ReasoningMenu({ value, change, disabled, id = "new-conversation-reasoni
 export function ResumeModel({ sessions, session, disabled, change }: {
 	sessions: WorkspaceSession[]; session: WorkspaceSession; disabled: boolean; change: (value: Partial<ModelChoice>) => void;
 }) {
-	const source = sessions.find(item => item.computer === session.computer && item.snapshot?.models.length)?.snapshot, last = session.lastModel;
-	if (!source || !last) return null;
+	const source = sessions.find(item => item.computer === session.computer && item.snapshot?.models.length)?.snapshot, saved = session.lastModel;
+	if (!source || !saved) return null;
+	// Desk resumes one saved on a retired provider on the provider that runs its model now.
+	const last = { ...saved, provider: currentProvider(saved.provider) };
 	const chosen = source.models.find(model => model.provider === last.provider && model.id === last.id);
 	return <div className="resume-model">
 		<ModelPicker disabled={disabled} select={model => change({ model: `${model.provider}/${model.id}` })}
@@ -85,7 +88,13 @@ export function NewConversationModel({ sessions, computer, value, change, disabl
 	// created; with no choice, Pi's default would otherwise be created rather than the copy shown. A running
 	// conversation's list may predate a sign-in, so nothing moves until the computer's own list has answered.
 	const asked = value.model || (fallback ? `${fallback.provider}/${fallback.id}` : "");
-	useEffect(() => { if (settled && asked && chosenRef && asked !== chosenRef) change({ ...value, model: chosenRef }); }, [settled, asked, chosenRef]);
+	// A remembered choice that no offered model matches, such as one whose provider is not signed in here, is dropped,
+	// so that Pi's default is created rather than a model the computer would refuse.
+	useEffect(() => {
+		if (!settled || !asked || asked === chosenRef) return;
+		if (chosenRef) change({ ...value, model: chosenRef });
+		else if (value.model && models?.length) change({ ...value, model: "" });
+	}, [settled, asked, chosenRef, !!models?.length]);
 	if (!models?.length) return null;
 	return <div className="new-model-fields">
 		<div className="new-model-field"><span>Model</span>

@@ -27,10 +27,10 @@ function scriptTool<T extends { name: string; outputSchema?: TSchema }>(tool: T)
 export const REQUEST_PREFIX = "Run a JavaScript program (QuickJS) that calls operations and returns data.";
 const CORE = new Set(["codemode", "tool_search", "read", "bash", "edit", "write", "ask_user", "web_search", "web_fetch", "watch"]);
 /**
- * Operations left out of the list in the program tool's description, which every request carries: the Gemini provider
- * calls its permission and question tools itself, and no MCP server here offers resources. searchTools still finds them.
+ * Operations left out of the list in the program tool's description, which every request carries: no MCP server here
+ * offers resources. searchTools still finds them.
  */
-const UNLISTED = new Set(["antigravity_acp_permission", "antigravity_acp_question", "list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"]);
+const UNLISTED = new Set(["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"]);
 /**
  * The definition, naming the session's other always-available operations so a tool added in a new version is listed.
  * Tools loaded on demand are left out: loading one must not change the definition, and searchTools finds them.

@@ -82,7 +82,8 @@ function GeminiMark() {
 }
 
 export function ProviderIcon({ id, title }: { id: string; title: string }) {
-	// Google's providers and Antigravity's ("antigravity-acp") serve Gemini models.
+	// Google's providers serve Gemini models, as did the retired Antigravity provider ("antigravity-acp") that older
+	// conversations name.
 	const brand = id.startsWith("openai") ? "openai" : /^(google|antigravity)/.test(id) ? "gemini" : id.startsWith("anthropic") ? "anthropic" : "other";
 	return <span className={`provider-icon provider-${brand}`} aria-hidden="true">
 		{/* The mark runs from x 1 to 25: a 24-wide view cut its last stroke. */}

@@ -19,8 +19,8 @@ interface ControllerTask { home: string; cwd: string; node: string; entry: strin
 /**
  * The scheduler owns the controller, outside the host's process tree/job. Its priority is 6, the lowest of the normal
  * ones: Task Scheduler's default, 7, gives the controller and everything it starts (the host, conversations and their
- * tools) below-normal CPU priority and low I/O priority. On the work laptop, an Antigravity server, which unpacks
- * 6,277 files at each start, then took 70 to 110 s to start instead of 27.
+ * tools) below-normal CPU priority and low I/O priority. On the work laptop, the Antigravity server Desk once ran for
+ * Gemini, which unpacked 6,277 files at each start, then took 70 to 110 s to start instead of 27.
  */
 export function controllerTaskScript(c: ControllerTask): string {
 	controllerAck(c.home, c.launch);

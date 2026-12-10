@@ -16,6 +16,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { ensureWorkCoordination } from "../../pi-work-coordination/index.ts";
 import { lazyMcpTransports } from "../lazy-mcp.ts";
+import { currentProvider } from "../retired-providers.ts";
 import { NativeQueueGuard } from "../../pi-work-coordination/native-queue.ts";
 import { noticeBatch, noticeBatchContent } from "./notice-batcher.ts";
 import { FollowupDelivery, type FollowupInput } from "./followup-delivery.ts";
@@ -322,20 +323,19 @@ export class PiSdkDriverFactory implements ChildDriverFactory {
 
 	async open(input: Parameters<ChildDriverFactory["open"]>[0]): Promise<ChildDriver> {
 		input.signal.throwIfAborted();
-		const model = this.host.resolveModel(input.descriptor.model);
+		const ref = { ...input.descriptor.model, provider: currentProvider(input.descriptor.model.provider) };
+		const model = this.host.resolveModel(ref);
 		if (!model)
-			throw new Error(
-				`cannot restore child model ${input.descriptor.model.provider}/${input.descriptor.model.id}`,
-			);
+			throw new Error(`cannot restore child model ${ref.provider}/${ref.id}`);
 		// Each activation gets current credential and provider state. Sharing one
 		// ModelRuntime across durable children leaves OAuth state stale after the
 		// parent refreshes or replaces credentials.
 		const modelRuntime = await this.createModelRuntime(input.signal);
-		await this.host.prepareModelRuntime?.(input.descriptor.model, modelRuntime, input.signal);
-		const provider = modelRuntime.getProvider(input.descriptor.model.provider);
+		await this.host.prepareModelRuntime?.(ref, modelRuntime, input.signal);
+		const provider = modelRuntime.getProvider(ref.provider);
 		const boundProvider = provider && bindChildProvider(provider, input.descriptor.childSessionId);
 		if (boundProvider) {
-			inheritCompactor(modelRuntime.getRegisteredNativeProvider(input.descriptor.model.provider), boundProvider);
+			inheritCompactor(modelRuntime.getRegisteredNativeProvider(ref.provider), boundProvider);
 			modelRuntime.registerNativeProvider(boundProvider);
 		}
 		input.signal.throwIfAborted();
@@ -373,8 +373,7 @@ export class PiSdkDriverFactory implements ChildDriverFactory {
 		const extensionErrors: string[] = [];
 		let factoryFailure: unknown;
 		const checkProvider = () => {
-			if (input.descriptor.model.provider === "openai-codex"
-				&& modelRuntime.getRegisteredNativeProvider(input.descriptor.model.provider) !== boundProvider) {
+			if (ref.provider === "openai-codex" && modelRuntime.getRegisteredNativeProvider(ref.provider) !== boundProvider) {
 				throw new Error("A child tool extension replaced the required Codex Wire provider.");
 			}
 		};
