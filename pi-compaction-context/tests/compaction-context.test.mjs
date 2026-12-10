@@ -192,7 +192,7 @@ test("a summary request Google's plan API refuses without saying why is sent aga
 
 test("Google's bare refusal of a conversation near or past the window is the overflow Pi compacts and retries for", () => {
  const { hooks } = harness();
- const gemini = { provider: 'google-ai-ultra', id: 'gemini-4-neon', api: 'google-interactions', contextWindow: 10_000 };
+ const gemini = { provider: 'google-ai-ultra', id: 'small-test-model', api: 'google-interactions', contextWindow: 10_000 };
  const failed = { role: 'assistant', stopReason: 'error', errorMessage: '400 Invalid input received.', content: [], usage };
  const ctx = branch => ({ model: gemini, sessionManager: { getSessionId: () => 's1', getBranch: () => branch } });
  const long = chain([message('u1', { role: 'user', content: 'x'.repeat(28_000) })]), short = chain([message('u1', { role: 'user', content: 'Hello' })]);
@@ -202,6 +202,10 @@ test("Google's bare refusal of a conversation near or past the window is the ove
  assert.equal(hooks.message_end({ message: failed }, ctx(short)), undefined, 'a short conversation was refused for something else');
  assert.equal(hooks.message_end({ message: failed }, { ...ctx(long), model: { ...gemini, api: 'anthropic-messages' } }), undefined);
  assert.equal(hooks.message_end({ message: { ...failed, stopReason: 'stop' } }, ctx(long)), undefined);
+ assert.equal(hooks.message_end({ message: { ...failed, errorMessage: 'The input token count (1300000) exceeds the maximum number of tokens allowed (1048576).' } }, ctx(long)),
+  undefined, 'an error Pi already reads as an overflow');
+ // Judged against the window Google enforces (Gemini 4 Neon's 1,048,576 tokens), not a lowered context budget.
+ assert.equal(hooks.message_end({ message: failed }, { ...ctx(long), model: { ...gemini, id: 'gemini-4-neon' } }), undefined);
 });
 
 test('a summary asked for near the context budget may be as long as the model allows', async () => {

@@ -1,11 +1,12 @@
 import { buildSessionProjection, estimateTokens, type ExtensionAPI, type ExtensionContext, type SessionBeforeCompactEvent } from "@earendil-works/pi-coding-agent";
-import type { Api, Model } from "@earendil-works/pi-ai";
+import { isContextOverflow, type Api, type Model } from "@earendil-works/pi-ai";
 import { cacheBlocker, keptEntry, summarizeConversation, summarizeFromCache, summaryRequest, tooLong, type SentRequest } from "./summary.ts";
 import { fileCalls, restore } from "./restore.ts";
 import { BRIEF_ENTRY, BRIEF_EVENT, writeBrief, type BriefProbe } from "./brief.ts";
 import { summariesAhead, type SummariesAhead } from "./ahead.ts";
 import { getPresentation } from "../../pi-ui/index.ts";
 import { compactionKey, recordCompactionFailure } from "../../pi-context-window/compaction.ts";
+import { modelCapacity } from "../../pi-context-window/config.ts";
 
 /** The note after a compaction saying where the detail its summary left out can still be found. */
 export const HISTORY_NOTE = "pi-history-note";
@@ -17,8 +18,9 @@ export const CONTINUE = "Carry on from where the conversation left off without a
 type Thinking = ReturnType<ExtensionAPI["getThinkingLevel"]>;
 
 /**
- * The share of the model's window from which a request that a provider refuses without saying why (see tooLong) is
- * taken to be too long. Pi's estimate ran 1.27 to 1.43 times under Google's count for a Gemini conversation.
+ * The share of the window the provider enforces (not the conversation's context budget) from which a request that it
+ * refuses without saying why (see tooLong) is taken to be too long. Pi's estimate ran 1.27 to 1.43 times under
+ * Google's count for a Gemini conversation.
  */
 const UNSTATED_OVERFLOW_SHARE = 0.6;
 
@@ -30,13 +32,14 @@ const UNSTATED_OVERFLOW_SHARE = 0.6;
  */
 export function unstatedOverflow(message: { role: string; stopReason?: string; errorMessage?: string }, model: Model<Api> | undefined,
   context: () => number): string | undefined {
-  if (message.role !== "assistant" || message.stopReason !== "error" || !model || model.contextWindow <= 0) return undefined;
-  const error = message.errorMessage ?? "";
-  if (!tooLong(model, error) || /context window exceeded/i.test(error)) return undefined;
+  if (message.role !== "assistant" || message.stopReason !== "error" || !model) return undefined;
+  const error = message.errorMessage ?? "", window = modelCapacity(model);
+  // An error Pi already reads as an overflow needs nothing added.
+  if (window <= 0 || !tooLong(model, error) || isContextOverflow(message as Parameters<typeof isContextOverflow>[0])) return undefined;
   const tokens = context();
-  if (tokens < UNSTATED_OVERFLOW_SHARE * model.contextWindow) return undefined;
+  if (tokens < UNSTATED_OVERFLOW_SHARE * window) return undefined;
   return `${error} The conversation is about ${tokens.toLocaleString("en-AU")} tokens by Pi's estimate, which runs under the `
-    + `provider's count, so the request is taken as too long: context window exceeded (${model.contextWindow.toLocaleString("en-AU")} tokens).`;
+    + `provider's count, so the request is taken as too long: context window exceeded (${window.toLocaleString("en-AU")} tokens).`;
 }
 
 /**

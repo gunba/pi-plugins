@@ -30,8 +30,9 @@ export async function retryCompaction<T>(produce: () => Promise<T>, settings: { 
 		catch (error) {
 			signal.throwIfAborted();
 			const errorMessage = error instanceof Error ? error.message : "Compaction failed";
-			if (!settings.enabled || attempt >= settings.maxRetries
-				|| !isRetryableAssistantError({ stopReason: "error", errorMessage } as AssistantMessage)) throw error;
+			const failed = { stopReason: "error", errorMessage } as AssistantMessage;
+			// A request refused as too long fails the same way when sent again unchanged.
+			if (!settings.enabled || attempt >= settings.maxRetries || isContextOverflow(failed) || !isRetryableAssistantError(failed)) throw error;
 			const ms = settings.baseDelayMs * 2 ** attempt;
 			notify(attempt + 1, settings.maxRetries, ms);
 			await delay(ms, undefined, { signal });

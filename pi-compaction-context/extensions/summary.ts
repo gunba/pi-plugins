@@ -232,15 +232,19 @@ export async function summarizeConversation(pi: ExtensionAPI, ctx: ExtensionCont
 	const fixed = Math.ceil((systemPrompt.length + JSON.stringify(tools).length + instruction.length) / 4);
 	// Pi's estimate ran low for a conversation that has just overflowed, so that one is cut further.
 	const window = model.contextWindow > 0 ? model.contextWindow - event.preparation.settings.reserveTokens : Infinity;
+	let previous: number | undefined;
 	for (let share = event.reason === "overflow" ? 0.7 : 1, attempt = 0; ; share *= SHRINK, attempt++) {
 		const fitted = fitMessages(projection.messages, share * window - fixed);
+		// Messages left out of the request, or stubbed results; a cut that leaves out nothing more can't help.
+		const cut = fitted.results + fitted.dropped;
 		const context: Context = { systemPrompt, tools, messages: [...convertToLlm(fitted.messages), { role: "user", content: instruction, timestamp: Date.now() }] };
 		try {
 			const result = await request(pi, ctx, event.signal, () => ctx.modelRegistry.streamSimple(fullWindow(model), context, {
 				signal: event.signal, sessionId: ctx.sessionManager.getSessionId(), cacheRetention: "none", reasoning: reasoning(thinking) }).result());
 			return { ...result, omittedResults: fitted.results, omittedMessages: fitted.dropped };
 		} catch (error) {
-			if (attempt >= SHRINK_ATTEMPTS || event.signal.aborted || !tooLong(model, error instanceof Error ? error.message : "")) throw error;
+			if (attempt >= SHRINK_ATTEMPTS || event.signal.aborted || cut === previous || !tooLong(model, error instanceof Error ? error.message : "")) throw error;
+			previous = cut;
 		}
 	}
 }
