@@ -1,5 +1,5 @@
 import { convertToLlm, estimateTokens, type ExtensionAPI, type ExtensionContext, type SessionBeforeCompactEvent, type SessionProjection } from "@earendil-works/pi-coding-agent";
-import type { Api, AssistantMessage, Context, Model } from "@earendil-works/pi-ai";
+import { isContextOverflow, type Api, type AssistantMessage, type Context, type Model } from "@earendil-works/pi-ai";
 import { cacheExpired } from "../../pi-context-window/prompt-cache.ts";
 import { retryCompaction } from "../../pi-context-window/compaction.ts";
 import { modelCapacity } from "../../pi-context-window/config.ts";
@@ -232,9 +232,31 @@ export async function summarizeConversation(pi: ExtensionAPI, ctx: ExtensionCont
 	const fixed = Math.ceil((systemPrompt.length + JSON.stringify(tools).length + instruction.length) / 4);
 	// Pi's estimate ran low for a conversation that has just overflowed, so that one is cut further.
 	const window = model.contextWindow > 0 ? model.contextWindow - event.preparation.settings.reserveTokens : Infinity;
-	const fitted = fitMessages(projection.messages, (event.reason === "overflow" ? 0.7 : 1) * window - fixed);
-	const context: Context = { systemPrompt, tools, messages: [...convertToLlm(fitted.messages), { role: "user", content: instruction, timestamp: Date.now() }] };
-	const result = await request(pi, ctx, event.signal, () => ctx.modelRegistry.streamSimple(fullWindow(model), context, {
-		signal: event.signal, sessionId: ctx.sessionManager.getSessionId(), cacheRetention: "none", reasoning: reasoning(thinking) }).result());
-	return { ...result, omittedResults: fitted.results, omittedMessages: fitted.dropped };
+	for (let share = event.reason === "overflow" ? 0.7 : 1, attempt = 0; ; share *= SHRINK, attempt++) {
+		const fitted = fitMessages(projection.messages, share * window - fixed);
+		const context: Context = { systemPrompt, tools, messages: [...convertToLlm(fitted.messages), { role: "user", content: instruction, timestamp: Date.now() }] };
+		try {
+			const result = await request(pi, ctx, event.signal, () => ctx.modelRegistry.streamSimple(fullWindow(model), context, {
+				signal: event.signal, sessionId: ctx.sessionManager.getSessionId(), cacheRetention: "none", reasoning: reasoning(thinking) }).result());
+			return { ...result, omittedResults: fitted.results, omittedMessages: fitted.dropped };
+		} catch (error) {
+			if (attempt >= SHRINK_ATTEMPTS || event.signal.aborted || !tooLong(model, error instanceof Error ? error.message : "")) throw error;
+		}
+	}
+}
+
+/**
+ * Pi's estimate can run well under the provider's count: Google counted 1,027,777 tokens in part of a Gemini
+ * conversation that Pi put at 812,449, about 1.3 times as many. A summary request refused as too long is sent again cut
+ * to this share of the last, at most SHRINK_ATTEMPTS times.
+ */
+const SHRINK = 0.6, SHRINK_ATTEMPTS = 2;
+
+/**
+ * Whether a provider refused a request for its length. Google's Gemini plan API (google-interactions) gives only
+ * "400 Invalid input received." for a request longer than the model's window.
+ */
+export function tooLong(model: Pick<Model<Api>, "api">, errorMessage: string): boolean {
+	return isContextOverflow({ stopReason: "error", errorMessage } as AssistantMessage)
+		|| model.api === "google-interactions" && /\binvalid input received\b/i.test(errorMessage);
 }

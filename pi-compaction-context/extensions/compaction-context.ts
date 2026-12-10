@@ -1,6 +1,6 @@
-import { buildSessionProjection, type ExtensionAPI, type ExtensionContext, type SessionBeforeCompactEvent } from "@earendil-works/pi-coding-agent";
+import { buildSessionProjection, estimateTokens, type ExtensionAPI, type ExtensionContext, type SessionBeforeCompactEvent } from "@earendil-works/pi-coding-agent";
 import type { Api, Model } from "@earendil-works/pi-ai";
-import { cacheBlocker, keptEntry, summarizeConversation, summarizeFromCache, summaryRequest, type SentRequest } from "./summary.ts";
+import { cacheBlocker, keptEntry, summarizeConversation, summarizeFromCache, summaryRequest, tooLong, type SentRequest } from "./summary.ts";
 import { fileCalls, restore } from "./restore.ts";
 import { BRIEF_ENTRY, BRIEF_EVENT, writeBrief, type BriefProbe } from "./brief.ts";
 import { summariesAhead, type SummariesAhead } from "./ahead.ts";
@@ -15,6 +15,29 @@ export const historyNote = (session: string) => `[Earlier history] The full conv
 export const CONTINUE = "Carry on from where the conversation left off without asking the user any further questions. Resume directly: don't acknowledge this summary or recap what was happening, and don't open with \"I'll continue\" or similar. Pick up the last task as if there had been no break.";
 
 type Thinking = ReturnType<ExtensionAPI["getThinkingLevel"]>;
+
+/**
+ * The share of the model's window from which a request that a provider refuses without saying why (see tooLong) is
+ * taken to be too long. Pi's estimate ran 1.27 to 1.43 times under Google's count for a Gemini conversation.
+ */
+const UNSTATED_OVERFLOW_SHARE = 0.6;
+
+/**
+ * The reply with an error Pi recognises as a context overflow, so that it compacts and sends the turn again, when the
+ * provider refused the request in words that don't say why and the conversation is near or past the model's window.
+ * A conversation that moved from the Antigravity provider, which kept its own context, reached Google's plan API at
+ * 3.3 million tokens; Google answered "400 Invalid input received." and Pi neither compacted nor retried.
+ */
+export function unstatedOverflow(message: { role: string; stopReason?: string; errorMessage?: string }, model: Model<Api> | undefined,
+  context: () => number): string | undefined {
+  if (message.role !== "assistant" || message.stopReason !== "error" || !model || model.contextWindow <= 0) return undefined;
+  const error = message.errorMessage ?? "";
+  if (!tooLong(model, error) || /context window exceeded/i.test(error)) return undefined;
+  const tokens = context();
+  if (tokens < UNSTATED_OVERFLOW_SHARE * model.contextWindow) return undefined;
+  return `${error} The conversation is about ${tokens.toLocaleString("en-AU")} tokens by Pi's estimate, which runs under the `
+    + `provider's count, so the request is taken as too long: context window exceeded (${model.contextWindow.toLocaleString("en-AU")} tokens).`;
+}
 
 /**
  * The compaction for a non-Codex conversation, written the way Claude Code writes it (see summary.ts): the summary
@@ -102,6 +125,11 @@ export default function compactionContext(pi: ExtensionAPI): void {
   const ahead = summariesAhead(pi, sent);
   let turnRequest = false, lastCompaction = "none since this conversation started";
   pi.on("context_with_system", () => { turnRequest = true; });
+  pi.on("message_end", (event, ctx) => {
+    const errorMessage = unstatedOverflow(event.message, ctx.model, () => buildSessionProjection(ctx.sessionManager.getBranch()).messages
+      .reduce((sum, message) => sum + estimateTokens(message), 0));
+    return errorMessage ? { message: { ...event.message, errorMessage } as typeof event.message } : undefined;
+  });
   // Codex conversations compact natively in Codex Wire. Failures cancel: Pi's own summary never stands in.
   pi.on("session_before_compact", async (event, ctx) => {
     const model = ctx.model;

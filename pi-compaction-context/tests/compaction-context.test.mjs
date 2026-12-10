@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { isContextOverflow } from '@earendil-works/pi-ai';
 import test from 'node:test';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -158,6 +159,49 @@ test('without a usable cached request the whole conversation is sent again, cut 
  assert.equal(compaction.firstKeptEntryId, 'a4');
  assert.ok(compaction.summary.startsWith('Imported\n\n' + CONTINUE), 'no history note without conversation_search');
  assert.deepEqual({ request: compaction.details.request, reason: compaction.details.reason }, { request: 'full', reason: 'the context overflowed' });
+});
+
+test("a summary request Google's plan API refuses without saying why is sent again with less of the conversation", async () => {
+ // A Gemini conversation moved from the Antigravity provider: Google refused a summary request cut to fit by Pi's
+ // estimate, which ran about 1.3 times under its count, with "400 Invalid input received."
+ const big = 'x'.repeat(4_000);
+ const branch = chain([
+  message('u1', { role: 'user', content: 'Import the files' }),
+  ...[1, 2, 3, 4, 5, 6].flatMap(n => [
+   message('a' + n, { role: 'assistant', content: [call('t' + n, 'codemode', { code: '…' })], provider: 'google-ai-ultra', usage, stopReason: 'toolUse' }),
+   message('r' + n, result('t' + n, big))]),
+ ]);
+ const { hooks } = harness({ tools: ['codemode'] });
+ const { ctx } = context(branch, undefined, '/');
+ ctx.model = { provider: 'google-ai-ultra', id: 'gemini-4-neon', api: 'google-interactions', contextWindow: 10_000 };
+ const requests = [];
+ ctx.modelRegistry.streamSimple = (model, context) => ({ result: async () => {
+  requests.push(context.messages.filter(m => m.role === 'toolResult' && m.content[0].text === big).length);
+  return requests.length === 1 ? { role: 'assistant', stopReason: 'error', errorMessage: '400 Invalid input received.', content: [], usage } : reply('<summary>Imported</summary>');
+ } });
+ const { compaction } = await hooks.session_before_compact(event(branch, { preparation: { ...event(branch).preparation, settings: { reserveTokens: 0, keepRecentTokens: 20_000 } } }), ctx);
+ assert.equal(requests.length, 2);
+ assert.ok(requests[1] < requests[0], `the second request kept ${requests[1]} whole results, the first ${requests[0]}`);
+ assert.ok(compaction.summary.startsWith('Imported'));
+ // A refusal that isn't about length is not sent again.
+ const other = context(branch, { role: 'assistant', stopReason: 'error', errorMessage: '400 Invalid input received.', content: [], usage }, '/');
+ other.ctx.model = { provider: 'anthropic', id: 'claude-opus-5-5', api: 'anthropic-messages', contextWindow: 70_000 };
+ assert.deepEqual(await hooks.session_before_compact(event(branch), other.ctx), { cancel: true });
+ assert.equal(other.requests.filter(request => request.context).length, 1);
+});
+
+test("Google's bare refusal of a conversation near or past the window is the overflow Pi compacts and retries for", () => {
+ const { hooks } = harness();
+ const gemini = { provider: 'google-ai-ultra', id: 'gemini-4-neon', api: 'google-interactions', contextWindow: 10_000 };
+ const failed = { role: 'assistant', stopReason: 'error', errorMessage: '400 Invalid input received.', content: [], usage };
+ const ctx = branch => ({ model: gemini, sessionManager: { getSessionId: () => 's1', getBranch: () => branch } });
+ const long = chain([message('u1', { role: 'user', content: 'x'.repeat(28_000) })]), short = chain([message('u1', { role: 'user', content: 'Hello' })]);
+ const changed = hooks.message_end({ message: failed }, ctx(long));
+ assert.ok(isContextOverflow(changed.message), changed.message.errorMessage);
+ assert.match(changed.message.errorMessage, /^400 Invalid input received\. The conversation is about 7,000 tokens/);
+ assert.equal(hooks.message_end({ message: failed }, ctx(short)), undefined, 'a short conversation was refused for something else');
+ assert.equal(hooks.message_end({ message: failed }, { ...ctx(long), model: { ...gemini, api: 'anthropic-messages' } }), undefined);
+ assert.equal(hooks.message_end({ message: { ...failed, stopReason: 'stop' } }, ctx(long)), undefined);
 });
 
 test('a summary asked for near the context budget may be as long as the model allows', async () => {
