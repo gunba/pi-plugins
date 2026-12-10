@@ -256,9 +256,9 @@ export default function webSearchExtension(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "web_search",
 		label: "Web search",
-		description: "Search the web.",
+		description: `Search the web for current facts. Returns up to ${RESULTS} ranked pages with excerpts focused on the goal, which often answer it without reading the page; programs get {pages, failures}.`,
 		promptSnippet: "Search the web",
-		promptGuidelines: ["Read pages with web_fetch, not curl; one web_search per question; cite sources as Markdown links."],
+		promptGuidelines: ["Read pages with web_fetch, not curl, which many sites answer with a bot check. One web_search per question: its queries are searched together. Cite sources as Markdown links."],
 		parameters: SEARCH_PARAMETERS,
 		renderResult: renderSearchResult,
 		execute: (_id, params, signal, _update, ctx) => search(params as SearchParams, signal, ctx),
@@ -266,7 +266,7 @@ export default function webSearchExtension(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "web_fetch",
 		label: "Web fetch",
-		description: "Read web pages, PDFs and files by URL. Use the browser for pages behind a sign-in.",
+		description: "Read web pages, PDFs and files by URL, including pages built by JavaScript: excerpts focused on the goal, or the whole text. Pages the service can't read, and local addresses, are read from this computer. Programs get {pages, failures}. Use the browser for pages behind a sign-in.",
 		promptSnippet: "Read web pages",
 		parameters: FETCH_PARAMETERS,
 		renderResult: renderSearchResult,

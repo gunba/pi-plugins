@@ -381,10 +381,11 @@ class PlanController {
 			});
 		});
 		// In long conversations the plan falls behind the work: nothing but the model's own earlier plan calls shows it
-		// the plan, and those recede. An active or completed plan untouched for PLAN_CHECK_EVERY of the model's own tool
-		// calls gets a short reminder at the end of the next result, and again every PLAN_CHECK_EVERY calls while it stays
-		// untouched: a completed one, because the model has gone on working without a plan, and a paused or blocked one,
-		// because the model working again has left it behind (1,867 calls under paused plans in two weeks, none checked).
+		// the plan, and those recede. A plan not yet complete, untouched for PLAN_CHECK_EVERY of the model's own tool calls,
+		// gets a short reminder at the end of the next result, and again every PLAN_CHECK_EVERY calls while it stays
+		// untouched: a paused or blocked one too, because the model working again has left it behind (1,867 calls under
+		// paused plans in two weeks, none checked). Work after a completed plan isn't pressed into a new one: of 158
+		// reminders to create one up to 10 Dec 2026, 90 were passed over, the model having judged no plan was needed.
 		// Only that new result changes, so earlier context and the prompt cache are left as they were.
 		this.pi.on("tool_result", event => {
 			if (this.stopping) return;
@@ -407,7 +408,7 @@ class PlanController {
 				this.kept.length ? renderKeptSteps(this.kept) : "", ...this.notices].filter(Boolean).join("\n");
 			this.dropped = []; this.refused = []; this.kept = []; this.notices = [];
 			let text = dropped;
-			if (!plan || !key || PLAN_TOOL_NAMES.has(event.toolName)) { this.sinceUpdate = 0; this.asked = undefined; }
+			if (!plan || !key || plan.phase === "complete" || PLAN_TOOL_NAMES.has(event.toolName)) { this.sinceUpdate = 0; this.asked = undefined; }
 			else {
 				// The regular check repeats the notes. A message is checked once, or not at all if the regular check comes first.
 				const regular = !(++this.sinceUpdate % PLAN_CHECK_EVERY), asked = this.asked && ++this.asked.calls >= REQUEST_CHECK_AFTER ? this.asked : undefined;

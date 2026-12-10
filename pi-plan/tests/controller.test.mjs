@@ -194,12 +194,10 @@ test("a plan untouched for 25 of the model's tool calls is recalled in the next 
 		+ "If this is other work with more than one step, create_plan for it now.");
 	await update(h, { action: "edit", steps: [{ content: "Test it", status: "completed" }, { content: "Release it", status: "completed" }] });
 	assert.equal((await read(h)).phase, "paused", "an edit leaves it paused");
-	// Work after a completed plan is work in no plan.
+	// Work after a completed plan is left to the model, which judges whether it needs a plan.
 	await update(h, { action: "complete" });
 	assert.match((await h.emit("tool_result", { toolName: "update_plan", toolCallId: "d", content: [], isError: false })).find(Boolean).content[0].text, /^\n\[Plan\] Completed "Ship the fix"/);
-	for (let index = 1; index < 25; index++) assert.equal(await call(), undefined);
-	assert.equal((await call()).content[1].text,
-		`\n[Plan check] 25 tool calls since the plan "Ship the fix" was completed; the work since is in no plan. If it has more than one step, create_plan for it now.`);
+	for (let index = 0; index < 50; index++) assert.equal(await call(), undefined);
 	await h.emit("session_shutdown");
 });
 
@@ -221,12 +219,11 @@ test("work after a new message from the user or another agent is checked against
 	await update(h, { action: "edit", steps: [{ content: "Write it", status: "in_progress" }, { content: "Changelog", status: "pending" }, { content: "Release it", status: "pending" }] });
 	await h.emit("tool_result", { toolName: "update_plan", toolCallId: "u", content: [], isError: false });
 	for (let index = 0; index < 12; index++) assert.equal(await call(), undefined);
-	// After a completed plan, a request with more than one step needs a new one.
+	// After a completed plan, a new request is left to the model.
 	await update(h, { action: "complete" });
 	await h.emit("tool_result", { toolName: "update_plan", toolCallId: "d", content: [], isError: false });
 	await h.emit("message_end", { message: { role: "user", content: "Now port it to the other addon.", timestamp: Date.now() } });
-	for (let index = 1; index < 8; index++) assert.equal(await call(), undefined);
-	assert.equal((await call()).content[1].text, '\n[Plan check] 8 tool calls since the user\'s latest message, which came after the plan "Ship the fix" was completed. If it asked for work with more than one step, create_plan for it now.');
+	for (let index = 0; index < 30; index++) assert.equal(await call(), undefined);
 	await h.emit("session_shutdown");
 });
 

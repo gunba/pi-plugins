@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { Type } from "typebox";
-import { AssistantMessageEventStream, InMemoryCredentialStore, getCurrentTools } from "@earendil-works/pi-ai";
+import { AssistantMessageEventStream, InMemoryCredentialStore, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import structuredTools from "../index.ts";
 import outputBudget from "../../pi-output-budget/extensions/index.ts";
@@ -39,12 +39,13 @@ async function harness(t, extra = () => {}) {
       await rm(root, { recursive: true, force: true });
     }
   });
-  const declarations = [], events = [];
+  const declarations = [], prompts = [], events = [];
   let code, serial = 0, issued = false;
   const runtime = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null,
     modelsStorePath: join(root, "models.json"), allowModelNetwork: false, refreshOnCreate: false });
   const stream = (_model, context) => {
     declarations.push(getCurrentTools(context.messages));
+    prompts.push(getCurrentSystemPrompt(context.messages));
     const result = issued
       ? { stopReason: "stop", content: [{ type: "text", text: "done" }] }
       : { stopReason: "toolUse", content: [{ type: "toolCall", id: `call-${++serial}`, name: "codemode", arguments: { code } }] };
@@ -67,7 +68,7 @@ async function harness(t, extra = () => {}) {
   describeSessionTools(session); describeAgentTools(session.agent.state);
   await session.bindExtensions({ mode: "rpc" });
   session.subscribe(event => events.push(event));
-  return { root, session, declarations, events, async run(source) {
+  return { root, session, declarations, prompts, events, async run(source) {
     code = source; issued = false;
     await session.prompt("Run the request.");
     const result = session.messages.filter(message => message.role === "toolResult").at(-1);
@@ -99,6 +100,8 @@ test("one declaration supports ordered writes, dependent reads, loops, projectio
   assert.deepEqual(h.declarations.map(tools => tools.map(tool => tool.name)), [["codemode"], ["codemode"]]);
   const bytes = Buffer.byteLength(JSON.stringify(h.declarations[0]));
   assert.ok(bytes <= 3584, `The stable tool definition is ${bytes} bytes; budget is 3584.`);
+  // The definition lists the operations; Pi's codemode section would declare each of them again in full.
+  assert.doesNotMatch(h.prompts[0], /### `(read|bash|edit|write)`/);
   const nested = h.events.filter(event => event.type === "tool_execution_end" && event.parentToolCallId);
   assert.deepEqual(nested.map(event => event.toolName), ["write", "write", "read", "read", "edit", "read", "bash"]);
   assert.equal(nested[2].isError, true);

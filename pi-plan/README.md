@@ -58,14 +58,13 @@ so a list sent as JSON text is parsed as the list.
 A plan check comes at the end of a tool result once the model has made 25 tool
 calls without changing the plan, and every 25 calls after:
 for an active plan, where it stands and what to update when the work has moved
-on; for a completed one, that the work since is in no plan. A paused or blocked
-plan is checked too, once the model is working again: it is told that the plan
-still takes edits, and that resuming an automatic plan sets it continuing by
-itself again.
-A message from the user or another agent is checked against the plan too: once
-the model has made 8 tool calls after it and the plan has not changed since,
-the next result asks it to add the work the message asked for, or to start a
-new plan for it when the old one is complete.
+on. A paused or blocked plan is checked too, once the model is working again: it
+is told that the plan still takes edits, and that resuming an automatic plan sets
+it continuing by itself again. A completed plan is not checked: whether later
+work needs a plan is the model's call.
+A message from the user or another agent is checked against an unfinished plan
+too: once the model has made 8 tool calls after it and the plan has not changed
+since, the next result asks it to add the work the message asked for.
 A plan can complete with steps still open; they keep their recorded states.
 Finishing every step does not by itself prove the objective complete.
 `create_plan` while a plan is unfinished completes that plan, as it stands, and

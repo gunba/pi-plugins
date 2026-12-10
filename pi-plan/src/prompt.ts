@@ -17,17 +17,12 @@ export const REQUEST_CHECK_AFTER = 8;
 /** The reminder after work has gone on past a new message while the plan stayed as it was. */
 export function renderRequestCheck(plan: PlanSnapshot, calls: number, from: string): string {
 	const short = (text: string) => JSON.stringify(text.length > 120 ? `${text.slice(0, 117)}…` : text);
-	if (plan.phase === "complete")
-		return `[Plan check] ${calls} tool calls since ${from} latest message, which came after the plan ${short(plan.objective)} was completed. If it asked for work with more than one step, create_plan for it now.`;
 	return `[Plan check] ${calls} tool calls since ${from} latest message, and the plan ${short(plan.objective)} has not changed since it came. If it asked for work the plan does not list, add that work as steps now with update_plan${plan.phase === "active" ? "" : ' (action "edit")'}, or create_plan if it is separate work with more than one step.`;
 }
 
 /** The reminder added to a tool result: where the plan stands, so the model can bring it up to date. */
 export function renderPlanCheck(plan: PlanSnapshot, calls: number): string {
 	const summary = stepSummary(plan.steps), short = (text: string) => JSON.stringify(text.length > 120 ? `${text.slice(0, 117)}…` : text);
-	// After 48 of 139 completed plans in two weeks, models went on for 25 or more calls with no plan, after 23 for over 100.
-	if (plan.phase === "complete")
-		return `[Plan check] ${calls} tool calls since the plan ${short(plan.objective)} was completed; the work since is in no plan. If it has more than one step, create_plan for it now.`;
 	if (plan.phase === "paused" || plan.phase === "blocked") {
 		const progress = summary.total ? ` ${summary.completed} of ${summary.total} steps are marked done${summary.current ? `; current: ${short(summary.current)}` : ""}.` : "";
 		// Resuming an automatic plan sets it continuing by itself again, which whoever stopped it may not want.

@@ -1,6 +1,6 @@
 import {
   createCodemodeExtension, createToolSearchExtension,
-  type ExecuteToolOptions, type ExtensionAPI, type ExtensionFactory, type ExtensionToolContext, type ToolDefinition,
+  type ExecuteToolOptions, type ExtensionAPI, type ExtensionFactory, type ExtensionToolContext, type ToolDefinition, type ToolInfo,
 } from "@earendil-works/pi-coding-agent";
 import { Type, type TSchema } from "typebox";
 import { RUN_PROGRAM, visibleSaved, type ProgramRun, type SavedTool } from "./saved.ts";
@@ -49,7 +49,7 @@ edit({path,edits:[{oldText,newText}]}) -> text. Each oldText must occur once in 
 write({path,content}) -> text. Creates folders; replaces the file: for new files and full rewrites.
 Common operations:
 ask_user({question,options?:[text],context?,done_when?,wait?}) -> {response,cancelled}: when only Jordan can decide, supply or approve something. done_when: a command that exits 0 once it's done; wait:false: carry on; the answer wakes you.
-web_search({goal,queries}): current facts; one search per question. web_fetch({urls,goal?,full?}) -> {pages,failures}: read pages and PDFs by URL. Cite sources as links.
+web_search({goal,queries}) -> {pages,failures}: current facts. web_fetch({urls,goal?,full?}) -> {pages,failures}: read pages and PDFs by URL.
 watch({command?,program?,every?,until?,wake_when?,stop?}): end with a watch to be woken by a command, program, time or change; with every, checks run without you. Never loop to wait.
 Other operations (describeTool(name) gives one's contract):
 ${others.join("\n")}
@@ -111,14 +111,40 @@ const intro = (name: string, description: string) => {
 const external = (name: string) => name.startsWith("chrome_devtools_") || name.startsWith("mcp__");
 
 /** Capture a built-in's definition without duplicating its implementation or reaching into private modules. */
-function intercept(pi: ExtensionAPI, factory: ExtensionFactory, transform: (definition: ToolDefinition) => ToolDefinition): void {
+function intercept(pi: ExtensionAPI, factory: ExtensionFactory, transform: (definition: ToolDefinition) => ToolDefinition,
+  sections?: (sections: Record<string, string>) => void): void {
   factory(new Proxy(pi, {
     get(target, property, receiver) {
       if (property === "registerTool") return (definition: ToolDefinition) => target.registerTool(transform(definition));
+      if (property === "on" && sections) return ((event: string, handler: (...args: any[]) => unknown) => target.on(event as "input",
+        event !== "before_agent_start" ? handler as never : (async (started: { systemPromptOptions: { sections: Record<string, string> } }, ctx: unknown) => {
+          const result = await handler(started, ctx);
+          sections(started.systemPromptOptions.sections);
+          return result;
+        }) as never)) as ExtensionAPI["on"];
       return Reflect.get(target, property, receiver);
     },
   }));
 }
+
+/**
+ * The codemode prompt section for the single-tool interface: the namespaces of the tools scripts can call, one line
+ * each, or undefined when there are none. Pi's own section (mode "only") also declares in full every operation the
+ * interface hides and names the rest, which the program tool's description already lists in a line each; from Pi 1.9
+ * that sent the same operations twice, about 4,000 tokens on every request, some with the wrong result type. The
+ * namespaces are those Pi lists: of tools reached from scripts, on demand, or active and hidden by the interface.
+ */
+export function namespaceSection(tools: readonly ToolInfo[], active: ReadonlySet<string>): string | undefined {
+  const listed = tools.filter(tool => tool.exposure === "codemode" || tool.exposure === "deferred" || (tool.exposure === "direct" && active.has(tool.name)));
+  const namespaces = [...new Map(listed.flatMap(tool => tool.namespace ? [[tool.namespace.name, tool.namespace] as const] : [])).values()]
+    .sort((a, b) => a.name.localeCompare(b.name));
+  if (!namespaces.length) return undefined;
+  return ['Namespaces of tools scripts can call; a namespace is not a tool, api("<namespace>") shows its tools:', ...namespaces.map(namespace => {
+    const summary = namespace.description?.trim().replace(/\s+/g, " ") ?? "";
+    return `- ${namespace.name}${summary ? `: ${summary.length <= 250 ? summary : `${summary.slice(0, 249).trimEnd()}…`}` : ""}`;
+  })].join("\n");
+}
+const CODEMODE_SECTION = "codemode";
 
 /**
  * The program, given tools that return data or {error}. Saved tools (saved.ts) join the operations: each compiles when
@@ -360,6 +386,10 @@ export function createStructuredToolExtension(): ExtensionFactory {
         return run(id, (params as { code: string }).code, signal, update, ctx);
       },
     };
+  }, sections => {
+    if (sections[CODEMODE_SECTION] === undefined) return;
+    const section = namespaceSection(pi.getAllTools(), new Set(pi.getActiveTools()));
+    if (section) sections[CODEMODE_SECTION] = section; else delete sections[CODEMODE_SECTION];
   });
 }
 
