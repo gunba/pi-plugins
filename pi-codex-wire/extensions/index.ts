@@ -20,7 +20,7 @@ import { WireTransport } from "./transport.ts";
 import { ALLOWANCE_EVENT } from "./allowance.ts";
 import codexUsage from "./usage.ts";
 import limitWaits from "./limit-wait.ts";
-import { Catalog } from "./catalog.ts";
+import { Catalog, CatalogUnavailable } from "./catalog.ts";
 import { shapeModelBody, responseNormalizer, effectiveReasoningEffort } from "./model-shape.ts";
 import { readUserAgent, saveUserAgent, readClient, savedClient, saveClient, readPrewarm, savedPrewarm, savePrewarm,
   readFast, savedFast, saveFast, type FastMode } from "./settings.ts";
@@ -31,6 +31,7 @@ import { replayCheckpoints, createCheckpoint } from "./checkpoint.ts";
 import { CHECKPOINT, SESSION_WINDOW_ENTRY } from "./checkpoint-state.ts";
 import { compactBody, requestCompact } from "./compact.ts";
 import { codexRequestAuth, compactInput } from "./compact-input.ts";
+import { renewRejectedToken, settleRenewals } from "./auth-renewal.ts";
 import { getPresentation, type UiDetails } from "../../pi-ui/index.ts";
 
 type Options = StreamOptions | SimpleStreamOptions;
@@ -325,9 +326,25 @@ export default function codexWire(pi: ExtensionAPI): void {
           const fetchSignal = init?.signal ? AbortSignal.any([requestSignal, init.signal]) : requestSignal;
           const headers = new Headers(init?.headers);
           headers.delete(SIDE_REQUEST_HEADER);
+          // A sign-in token OpenAI rejected before its stated expiry is renewed once and the request sent again.
+          let renewing = false;
+          const renewed = async (): Promise<boolean> => {
+            if (renewing || !ctx.modelRegistry.isUsingOAuth(model)) return false;
+            renewing = true;
+            const rejected = headers.get("authorization")?.replace(/^Bearer\s+/i, "");
+            const token = rejected ? await renewRejectedToken(rejected, fetchSignal) : undefined;
+            if (!token) return false;
+            headers.set("authorization", `Bearer ${token}`);
+            currentDiagnostics.write({ kind: "token-renewed", requestId });
+            return true;
+          };
           await ensureIdentity(options?.fetch);
           fetchSignal.throwIfAborted();
-          const metadata = await catalog!.model(model.id, String(url), headers, fetchSignal, options?.fetch);
+          const lookup = () => catalog!.model(model.id, String(url), headers, fetchSignal, options?.fetch);
+          const metadata = await lookup().catch(async error => {
+            if (error instanceof CatalogUnavailable && error.status === 401 && await renewed()) return lookup();
+            throw error;
+          });
           metadataForRequest = metadata;
           fetchSignal.throwIfAborted();
           if (metadata.used_fallback_model_metadata === true && !fallbackWarnings.has(model.id)) {
@@ -368,8 +385,8 @@ export default function codexWire(pi: ExtensionAPI): void {
           if (metadata.use_responses_lite === true) outgoing.set("x-openai-internal-codex-responses-lite", "true");
           currentDiagnostics.write({ kind: "capabilities", requestId, lite: metadata.use_responses_lite === true,
             verbositySupported: metadata.support_verbosity === true, nativeFallback: metadata.used_fallback_model_metadata === true });
-          return currentTransport.request({
-            url: String(url), body: shaped, headers: outgoing,
+          const send = (sent: Headers) => currentTransport.request({
+            url: String(url), body: shaped, headers: sent,
             signal: fetchSignal, fetcher: options?.fetch,
             compression: requestCompression(compression === "on", model.provider, String(url), headers),
             normalizeEvent: responseNormalizer(metadata.use_responses_lite === true),
@@ -378,6 +395,15 @@ export default function codexWire(pi: ExtensionAPI): void {
             onFallback: () => ctx.ui.notify(
               "Codex Wire is using HTTPS temporarily. WebSocket will be retried automatically on a later request.", "info"),
           });
+          const response = await send(outgoing);
+          if (response.status !== 401) return response;
+          let again: boolean;
+          try { again = await renewed(); } catch (error) { await response.body?.cancel().catch(() => {}); throw error; }
+          if (!again) return response;
+          await response.body?.cancel().catch(() => {});
+          const retry = new Headers(outgoing);
+          retry.set("authorization", headers.get("authorization")!);
+          return send(retry);
         };
       } else {
         opts.onResponse = async (response, requestedModel) => {
@@ -440,35 +466,47 @@ export default function codexWire(pi: ExtensionAPI): void {
         const { url, headers } = codexRequestAuth(model.baseUrl, auth.apiKey, model.headers, auth.headers);
         await ensureIdentity();
         signal.throwIfAborted();
-        const metadata = await catalog!.model(model.id, url, headers, signal);
-        signal.throwIfAborted();
-        if (session.compactContext !== operation.context) {
-          session.transport.close(); session.protocol.beginTurn(operation.reason); session.compactContext = operation.context;
+        const compact = async () => {
+          const metadata = await catalog!.model(model.id, url, headers, signal);
+          signal.throwIfAborted();
+          if (session.compactContext !== operation.context) {
+            session.transport.close(); session.protocol.beginTurn(operation.reason); session.compactContext = operation.context;
+          }
+          const source = compactInput(model, operation.context, operation.thinking);
+          prependCodexInstructions(source, metadata);
+          const tier = currentFast() === "ultrafast" ? "ultrafast" : "priority";
+          if (fastMode !== "off" && operation.ctx.modelRegistry.isUsingOAuth(selected) && fastAvailable(metadata, model.id, tier)) {
+            source.service_tier = tier;
+          }
+          if (metadata.default_reasoning_summary !== undefined) {
+            source.reasoning = { ...object(source.reasoning), summary: metadata.default_reasoning_summary };
+          }
+          const compactHistory = itemHistory(operation.context.messages, owner);
+          session.protocol.setRequest({ model: model.id, effort: effectiveReasoningEffort(source) });
+          const body = session.protocol.shapeBody(replayCheckpoints(shapeModelBody(compactBody(source), metadata, owner,
+            { history: compactHistory }), operation.context, url));
+          const outgoing = session.protocol.compactHeaders(headers, operation.reason);
+          outgoing.delete("x-codex-routing-hint");
+          const routingHint = requestRoutingHint(model.provider, url, headers, model.id, body.service_tier);
+          if (routingHint) outgoing.set("x-codex-routing-hint", routingHint);
+          if (metadata.use_responses_lite === true) outgoing.set("x-openai-internal-codex-responses-lite", "true");
+          const result = await requestCompact({ url, body, headers: outgoing, signal, requestId: randomUUID(),
+            compression: requestCompression(compression === "on", model.provider, url, headers),
+            timeoutMs: operation.timeoutMs, trace: requestTrace(primaryThreadId, owner, operation.context, operation.signal) },
+            currentDiagnostics, session.transport, operation.keptFrom);
+          signal.throwIfAborted();
+          return createCheckpoint(result.output, result.usage);
+        };
+        try { return await compact(); } catch (error) {
+          // As for requests: a sign-in token OpenAI rejected before its stated expiry is renewed once.
+          const rejected = (error as { status?: unknown }).status === 401 && operation.ctx.modelRegistry.isUsingOAuth(selected)
+            ? headers.get("authorization")?.replace(/^Bearer\s+/i, "") : undefined;
+          const token = rejected ? await renewRejectedToken(rejected, signal) : undefined;
+          if (!token) throw error;
+          headers.set("authorization", `Bearer ${token}`);
+          currentDiagnostics.write({ kind: "token-renewed", requestId: "compaction" });
+          return await compact();
         }
-        const source = compactInput(model, operation.context, operation.thinking);
-        prependCodexInstructions(source, metadata);
-        const tier = currentFast() === "ultrafast" ? "ultrafast" : "priority";
-        if (fastMode !== "off" && operation.ctx.modelRegistry.isUsingOAuth(selected) && fastAvailable(metadata, model.id, tier)) {
-          source.service_tier = tier;
-        }
-        if (metadata.default_reasoning_summary !== undefined) {
-          source.reasoning = { ...object(source.reasoning), summary: metadata.default_reasoning_summary };
-        }
-        const compactHistory = itemHistory(operation.context.messages, owner);
-        session.protocol.setRequest({ model: model.id, effort: effectiveReasoningEffort(source) });
-        const body = session.protocol.shapeBody(replayCheckpoints(shapeModelBody(compactBody(source), metadata, owner,
-          { history: compactHistory }), operation.context, url));
-        const outgoing = session.protocol.compactHeaders(headers, operation.reason);
-        outgoing.delete("x-codex-routing-hint");
-        const routingHint = requestRoutingHint(model.provider, url, headers, model.id, body.service_tier);
-        if (routingHint) outgoing.set("x-codex-routing-hint", routingHint);
-        if (metadata.use_responses_lite === true) outgoing.set("x-openai-internal-codex-responses-lite", "true");
-        const result = await requestCompact({ url, body, headers: outgoing, signal, requestId: randomUUID(),
-          compression: requestCompression(compression === "on", model.provider, url, headers),
-          timeoutMs: operation.timeoutMs, trace: requestTrace(primaryThreadId, owner, operation.context, operation.signal) },
-          currentDiagnostics, session.transport, operation.keptFrom);
-        signal.throwIfAborted();
-        return createCheckpoint(result.output, result.usage);
       } finally { pending.delete(controller); trimIdleSessions(); }
     });
     // models.json recomposes effective providers without replacing their native registration.
@@ -541,7 +579,7 @@ export default function codexWire(pi: ExtensionAPI): void {
   };
   pi.on("session_compact", newWindow);
   pi.on("session_tree", newWindow);
-  pi.on("session_shutdown", () => { stop(); });
+  pi.on("session_shutdown", async () => { stop(); await settleRenewals(); });
   pi.registerCommand("fast", {
     description: "ChatGPT Codex speed (higher credit use): on, off, ultrafast, or status",
     handler: async (args, ctx) => {

@@ -709,3 +709,106 @@ test('saved native profile activates without a CLI flag and explicit flags take 
   assert.equal(h.provider(), active);
   assert.match(h.notices.at(-1), /single-line/);
 });
+
+/** A Codex access token for the fixture account, expiring this many seconds from now, told apart by tag. */
+const codexToken = (seconds, tag, account = "FAKE ACCOUNT") => `e30.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + seconds,
+  "https://api.openai.com/auth": { chatgpt_account_id: account } })).toString("base64url")}.${tag}`;
+
+/** Stores a Codex sign-in, its expiry on this computer's clock this many seconds from now. */
+function storeCodex(h, access, refresh, seconds) {
+  writeFileSync(join(h.directory, "auth.json"), JSON.stringify({ "openai-codex": { type: "oauth", access, refresh,
+    expires: Date.now() + seconds * 1000, accountId: "FAKE ACCOUNT" } }));
+}
+
+/**
+ * OpenAI's token endpoint answers with answer(); Codex accepts only the accepted token for requests, and for the model
+ * catalog too when catalog is set.
+ */
+function rejectingCodex(t, accepted, answer, catalog = false) {
+  const refreshes = [], sent = [], catalogs = [], realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (!String(url).startsWith("https://auth.openai.com/")) return realFetch(url, init);
+    refreshes.push(new URLSearchParams(String(init.body)).get("refresh_token"));
+    return answer();
+  };
+  t.after(() => { globalThis.fetch = realFetch; });
+  const rejection = () => Response.json({ error: { message: "Your authentication token has expired. Please try refreshing it.",
+    code: "token_expired" } }, { status: 401 });
+  const fetcher = async (url, init) => {
+    const authorization = new Headers(init.headers).get("authorization");
+    if (String(url).includes("/models?")) {
+      catalogs.push(authorization);
+      return catalog && authorization !== `Bearer ${accepted}` ? rejection() : Response.json({ models: [{ slug: model.id }] });
+    }
+    sent.push(authorization);
+    if (authorization !== `Bearer ${accepted}`) return rejection();
+    return new Response('data: {"type":"response.completed","response":{"id":"fixture","status":"completed","output":[]}}\n\n',
+      { headers: { "content-type": "text/event-stream" } });
+  };
+  return { refreshes, sent, catalogs, fetcher };
+}
+
+test("a Codex token OpenAI rejects before its expiry is renewed once and the request sent again", async t => {
+  const h = harness(t);
+  const rejected = codexToken(864000 - 600, "rejected"), renewed = codexToken(864000, "renewed");
+  storeCodex(h, rejected, "first", 864000 - 600);
+  const codex = rejectingCodex(t, renewed, () => Response.json({ access_token: renewed, refresh_token: "second", expires_in: 864000 }));
+  const result = await h.provider().streamSimple(model, { messages: [] }, { apiKey: rejected, fetch: codex.fetcher }).result();
+  assert.equal(result.stopReason, "stop", result.errorMessage);
+  assert.deepEqual(codex.sent, [`Bearer ${rejected}`, `Bearer ${renewed}`]);
+  assert.deepEqual(codex.refreshes, ["first"]);
+  assert.equal(JSON.parse(readFileSync(join(h.directory, "auth.json"), "utf8"))["openai-codex"].refresh, "second");
+  // A request that still carries the rejected token takes the renewed one without renewing it again.
+  codex.sent.length = 0;
+  const again = await h.provider().streamSimple(model, { messages: [] }, { apiKey: rejected, fetch: codex.fetcher }).result();
+  assert.equal(again.stopReason, "stop", again.errorMessage);
+  assert.deepEqual(codex.sent, [`Bearer ${rejected}`, `Bearer ${renewed}`]);
+  assert.deepEqual(codex.refreshes, ["first"]);
+});
+
+test("a Codex token the model catalog rejects is renewed before the request is sent", async t => {
+  const h = harness(t);
+  const rejected = codexToken(864000 - 600, "rejected"), renewed = codexToken(864000, "renewed");
+  storeCodex(h, rejected, "first", 864000 - 600);
+  const codex = rejectingCodex(t, renewed, () => Response.json({ access_token: renewed, refresh_token: "second", expires_in: 864000 }), true);
+  const result = await h.provider().streamSimple(model, { messages: [] }, { apiKey: rejected, fetch: codex.fetcher }).result();
+  assert.equal(result.stopReason, "stop", result.errorMessage);
+  assert.deepEqual(codex.catalogs, [`Bearer ${rejected}`, `Bearer ${renewed}`]);
+  assert.deepEqual(codex.sent, [`Bearer ${renewed}`]);
+  assert.deepEqual(codex.refreshes, ["first"]);
+});
+
+test("a rejected Codex token is renewed by its stored expiry, whatever OpenAI's clock says", async t => {
+  const h = harness(t);
+  // OpenAI's clock runs ten minutes behind this computer's: the token's own expiry is earlier than the stored one.
+  const rejected = codexToken(864000 - 1200, "rejected"), renewed = codexToken(864000, "renewed");
+  storeCodex(h, rejected, "first", 864000 - 600);
+  const codex = rejectingCodex(t, renewed, () => Response.json({ access_token: renewed, refresh_token: "second", expires_in: 864000 }));
+  const result = await h.provider().streamSimple(model, { messages: [] }, { apiKey: rejected, fetch: codex.fetcher }).result();
+  assert.equal(result.stopReason, "stop", result.errorMessage);
+  assert.deepEqual(codex.refreshes, ["first"]);
+});
+
+test("a rejected Codex token that can't be renewed reports OpenAI's error", async t => {
+  const h = harness(t);
+  const rejected = codexToken(864000 - 600, "rejected");
+  storeCodex(h, rejected, "ended", 864000 - 600);
+  const codex = rejectingCodex(t, "none", () => Response.json({ error: { message: "Your session has expired. Please log in again.",
+    code: "refresh_token_expired" } }, { status: 401 }));
+  const result = await h.provider().streamSimple(model, { messages: [] }, { apiKey: rejected, maxRetries: 0, fetch: codex.fetcher }).result();
+  assert.equal(result.stopReason, "error");
+  assert.match(result.errorMessage, /authentication token has expired/);
+  assert.deepEqual(codex.sent, [`Bearer ${rejected}`]);
+  assert.deepEqual(codex.refreshes, ["ended"]);
+});
+
+test("a rejected Codex token is not replaced by another account's", async t => {
+  const h = harness(t);
+  const rejected = codexToken(864000 - 600, "rejected"), other = codexToken(864000, "other", "OTHER ACCOUNT");
+  storeCodex(h, other, "other", 864000);
+  const codex = rejectingCodex(t, other, () => Response.json({}));
+  const result = await h.provider().streamSimple(model, { messages: [] }, { apiKey: rejected, maxRetries: 0, fetch: codex.fetcher }).result();
+  assert.equal(result.stopReason, "error");
+  assert.deepEqual(codex.sent, [`Bearer ${rejected}`]);
+  assert.deepEqual(codex.refreshes, []);
+});

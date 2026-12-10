@@ -34,6 +34,15 @@ export function resolveModelMetadata(id: string, entries: JsonObject[]): JsonObj
   };
 }
 
+/** The Codex model catalog answered with an HTTP error. */
+export class CatalogUnavailable extends Error {
+  readonly status: number;
+  constructor(status: number) {
+    super(`Codex model catalog unavailable (HTTP ${status}); no inference was sent`);
+    this.status = status;
+  }
+}
+
 /** Retain capabilities and the native introduction, not the full model instructions. */
 export class Catalog {
   private readonly snapshots = new Map<string, JsonObject[]>();
@@ -59,7 +68,7 @@ export class Catalog {
       const timeout = AbortSignal.timeout(15_000);
       const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
       const response = await fetcher(url, { headers, signal: requestSignal });
-      if (!response.ok) throw new Error(`Codex model catalog unavailable (HTTP ${response.status}); no inference was sent`);
+      if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new CatalogUnavailable(response.status); }
       const payload = object(await response.json());
       requestSignal.throwIfAborted();
       if (!Array.isArray(payload.models)) throw new Error("Invalid Codex model catalog; no inference was sent");
