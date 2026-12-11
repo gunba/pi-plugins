@@ -132,16 +132,21 @@ function intercept(pi: ExtensionAPI, factory: ExtensionFactory, transform: (defi
  * each, or undefined when there are none. Pi's own section (mode "only") also declares in full every operation the
  * interface hides and names the rest, which the program tool's description already lists in a line each; from Pi 1.9
  * that sent the same operations twice, about 4,000 tokens on every request, some with the wrong result type. The
- * namespaces are those Pi lists: of tools reached from scripts, on demand, or active and hidden by the interface.
+ * namespaces are those Pi lists: of tools reached from scripts, on demand, or active and hidden by the interface, and
+ * pending ones (an MCP server's first connection, or a reconnect after a failure) with none of their tools listed yet,
+ * marked as connecting with Pi's wording, since a script's call to one of their tools waits for them.
  */
-export function namespaceSection(tools: readonly ToolInfo[], active: ReadonlySet<string>): string | undefined {
+export function namespaceSection(tools: readonly ToolInfo[], active: ReadonlySet<string>,
+  pending: ReturnType<ExtensionAPI["getPendingNamespaces"]> = []): string | undefined {
   const listed = tools.filter(tool => tool.exposure === "codemode" || tool.exposure === "deferred" || (tool.exposure === "direct" && active.has(tool.name)));
-  const namespaces = [...new Map(listed.flatMap(tool => tool.namespace ? [[tool.namespace.name, tool.namespace] as const] : [])).values()]
-    .sort((a, b) => a.name.localeCompare(b.name));
+  const named = new Map(listed.flatMap(tool => tool.namespace ? [[tool.namespace.name, tool.namespace] as const] : []));
+  const connecting = new Set(pending.map(entry => entry.namespace).filter(namespace => !named.has(namespace.name)));
+  const namespaces = [...named.values(), ...connecting].sort((a, b) => a.name.localeCompare(b.name));
   if (!namespaces.length) return undefined;
   return ['Namespaces of tools scripts can call; a namespace is not a tool, api("<namespace>") shows its tools:', ...namespaces.map(namespace => {
     const summary = namespace.description?.trim().replace(/\s+/g, " ") ?? "";
-    return `- ${namespace.name}${summary ? `: ${summary.length <= 250 ? summary : `${summary.slice(0, 249).trimEnd()}…`}` : ""}`;
+    const state = connecting.has(namespace) ? " (connecting: its tools are not listed yet; a call to one by name waits for it)" : "";
+    return `- ${namespace.name}${state}${summary ? `: ${summary.length <= 250 ? summary : `${summary.slice(0, 249).trimEnd()}…`}` : ""}`;
   })].join("\n");
 }
 const CODEMODE_SECTION = "codemode";
@@ -388,7 +393,7 @@ export function createStructuredToolExtension(): ExtensionFactory {
     };
   }, sections => {
     if (sections[CODEMODE_SECTION] === undefined) return;
-    const section = namespaceSection(pi.getAllTools(), new Set(pi.getActiveTools()));
+    const section = namespaceSection(pi.getAllTools(), new Set(pi.getActiveTools()), pi.getPendingNamespaces());
     if (section) sections[CODEMODE_SECTION] = section; else delete sections[CODEMODE_SECTION];
   });
 }
