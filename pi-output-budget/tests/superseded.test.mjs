@@ -1,6 +1,36 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { withoutSuperseded } from "../extensions/superseded.ts";
+import { supersededCalls, withoutSuperseded } from "../extensions/superseded.ts";
+
+const operation = (id, name, args, isError = false) => [
+	{ role: "assistant", content: [{ type: "toolCall", id, name, arguments: args }] },
+	{ role: "toolResult", toolCallId: id, toolName: name, isError },
+];
+
+test("a document's text and page images do not replace one another", () => {
+	const path = "report.pdf";
+	const found = supersededCalls([
+		...operation("text", "read", { path, limit: 5 }),
+		...operation("first", "read", { path, page: 1 }),
+		...operation("second", "read", { path, page: 2 }),
+		...operation("again", "read", { path, page: 1 }),
+	], process.cwd());
+	assert.deepEqual([...found].map(([id, { by }]) => [id, by.id]), [["first", "again"]]);
+});
+
+test("matching a failed program to its latest successful retry inspects arguments at most once per call", () => {
+	let reads = 0;
+	const args = code => ({ get code() { reads++; return code; } });
+	const messages = [
+		...operation("failed", "codemode", args("retry"), true),
+		...operation("success", "codemode", args("retry")),
+		...operation("other", "codemode", args("different")),
+		...operation("again", "codemode", args("retry")),
+	];
+	const found = supersededCalls(messages, process.cwd());
+	assert.deepEqual([...found].map(([id, { by }]) => [id, by.id]), [["failed", "again"]]);
+	assert.ok(reads <= 4, `read four programs ${reads} times`);
+});
 
 test("a reasoning-level change is no reason to rewrite old tool results where the cache survives it", () => {
 	// 12 November: the level changed in the middle of a run on Claude Haiku 5.5, eight earlier `echo` results were

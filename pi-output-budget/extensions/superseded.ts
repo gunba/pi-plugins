@@ -43,24 +43,35 @@ export function supersededCalls(messages: readonly Message[], cwd: string): Map<
 		}
 	}
 	const done = [...calls.values()].filter(call => results.has(call.id));
+	// A program's arguments can contain thousands of characters. Serialize them at most once, and only
+	// when an identical call could replace an earlier result.
+	const keys = new Map<Seen, string>();
+	const key = (call: Seen) => {
+		let value = keys.get(call);
+		if (value === undefined) { value = canonical(call.args); keys.set(call, value); }
+		return value;
+	};
 	const path = (call: Seen) => text(call.args.path) && resolve(cwd, text(call.args.path)!);
 	const command = (call: Seen) => text(call.args.command ?? call.args.cmd) && `${text(call.args.command ?? call.args.cmd)}\0${resolve(cwd, text(call.args.workdir ?? call.args.cwd) ?? ".")}`;
 	const replaces = (later: Seen, earlier: Seen): boolean => {
-		if (later.error) return false;
-		if (later.name === earlier.name && canonical(later.args) === canonical(earlier.args)
-			&& (earlier.error || SEARCHES.has(later.name) || READS.has(later.name))) return true;
+		if (later.name === earlier.name && (earlier.error || SEARCHES.has(later.name) || READS.has(later.name))
+			&& key(later) === key(earlier)) return true;
 		if (COMMANDS.has(later.name) && COMMANDS.has(earlier.name)) return !!command(later) && command(later) === command(earlier);
 		if (!READS.has(earlier.name) || !path(earlier) || path(earlier) !== path(later)) return false;
 		if (WRITES.has(later.name)) return true;
-		if (!READS.has(later.name) || (earlier.args.full && !later.args.full)) return false;
+		if (!READS.has(later.name) || earlier.args.page !== later.args.page || (earlier.args.full && !later.args.full)) return false;
 		// A whole-file read replaces any earlier range; otherwise only the same range.
 		return (later.args.offset === undefined && later.args.limit === undefined)
 			|| (later.args.offset === earlier.args.offset && later.args.limit === earlier.args.limit);
 	};
 	const found = new Map<string, { by: Seen; earlier: Seen }>();
-	for (let index = done.length - 1; index > 0; index--) {
+	// Successful codemode calls can replace failed attempts but can never be superseded themselves.
+	const candidates = done.filter(call => call.error || SEARCHES.has(call.name) || COMMANDS.has(call.name) || READS.has(call.name));
+	for (let index = done.length - 1; index > 0 && candidates.length; index--) {
 		const later = done[index]!;
-		for (const earlier of done.slice(0, index)) if (!found.has(earlier.id) && replaces(later, earlier)) found.set(earlier.id, { by: later, earlier });
+		if (candidates.at(-1) === later) candidates.pop();
+		if (later.error) continue;
+		for (const earlier of candidates) if (!found.has(earlier.id) && replaces(later, earlier)) found.set(earlier.id, { by: later, earlier });
 	}
 	return found;
 }
