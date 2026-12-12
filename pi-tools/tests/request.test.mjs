@@ -141,6 +141,16 @@ test("discovery loads deferred operations without changing the definition", asyn
   assert.ok(h.declarations.every(tools => tools[0].description === h.declarations[0][0].description));
 });
 
+test("a model-only tool outside the core set is declared to the model and not listed for programs", async t => {
+  // Persistent mode's sleep (pi-codex-wire/extensions/persistent-tools.ts) would hold a program worker for hours.
+  const h = await harness(t, pi => pi.registerTool({ name: "sleep_fixture", label: "Sleep", exposure: "model-only",
+    description: "Pause the turn", parameters: Type.Object({}),
+    async execute() { return { content: [{ type: "text", text: "slept" }], details: {} }; } }));
+  await h.run(`return 1;`);
+  assert.deepEqual(h.declarations[0].map(tool => tool.name), ["codemode", "sleep_fixture"]);
+  assert.doesNotMatch(h.declarations[0][0].description, /sleep_fixture/);
+});
+
 test("tool_search names the saved tools matching its query, which programs then call", async t => {
   const h = await harness(t);
   await mkdir(join(h.root, "tools"));

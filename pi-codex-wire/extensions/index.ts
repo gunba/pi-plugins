@@ -275,7 +275,8 @@ export default function codexWire(pi: ExtensionAPI): void {
       const history = itemHistory(context.messages, threadId);
       // Persistent mode belongs to the conversation's own turns; briefs and helpers keep their effort.
       const side = !!options?.headers && Object.keys(options.headers).some(key => key.toLowerCase() === SIDE_REQUEST_HEADER);
-      const sent = threadId === primaryThreadId && !side && persistent.active() ? persistentModel(model) : model;
+      const persistentTurn = threadId === primaryThreadId && persistent.active() && !!persistentTexts(model);
+      const sent = persistentTurn && !side ? persistentModel(model) : model;
       const call = (opts: Options) => simple ? provider!.streamSimple(sent, context, opts as SimpleStreamOptions)
         : provider!.stream(sent, context, opts);
       // Do not attach subscription credentials or Codex metadata to custom endpoints.
@@ -377,6 +378,18 @@ export default function codexWire(pi: ExtensionAPI): void {
           if (requestTier && source.service_tier === undefined) source.service_tier = requestTier;
           const shapedItems = replayCheckpoints(shapeModelBody(source, metadata, currentProtocol.threadId, { history }), context,
             String(url));
+          // A brief replays the conversation's last request, which may be at Persistent's effort; it needs no day of work.
+          if (side && effectiveReasoningEffort(shapedItems) === "disabled") {
+            // As Pi resolves a level (openai-codex-responses.js resolveReasoningEffort); a level the model lacks takes its default.
+            const level = pi.getThinkingLevel(), map = (model.thinkingLevelMap ?? {}) as Record<string, string | null | undefined>;
+            const mapped = level === "off" ? (map.off === undefined ? "none" : map.off) : map[level] === undefined ? level : map[level];
+            const effort = mapped ?? (typeof metadata.default_reasoning_level === "string" ? metadata.default_reasoning_level : "medium");
+            const input = shapedItems.input as JsonObject[];
+            // A configuration update leaves the replayed request's prefix, and so its cache, as it was.
+            if ((model.compat as { supportsMidConvoEffort?: boolean } | undefined)?.supportsMidConvoEffort || input.some(item => item.type === "configuration_update"))
+              input.push({ type: "configuration_update", reasoning: { effort } });
+            else shapedItems.reasoning = { ...object(shapedItems.reasoning ?? {}), effort };
+          }
           currentProtocol.setRequest({ model: String(shapedItems.model), effort: effectiveReasoningEffort(shapedItems),
             workspaces: side ? undefined : await workspacesFor(history.current) });
           fetchSignal.throwIfAborted();
@@ -482,7 +495,7 @@ export default function codexWire(pi: ExtensionAPI): void {
           if (session.compactContext !== operation.context) {
             session.transport.close(); session.protocol.beginTurn(operation.reason); session.compactContext = operation.context;
           }
-          const source = compactInput(model, operation.context, operation.thinking);
+          const source = compactInput(persistent.active() && persistentTexts(model) ? persistentModel(model) : model, operation.context, operation.thinking);
           prependCodexInstructions(source, metadata);
           const tier = currentFast() === "ultrafast" ? "ultrafast" : "priority";
           if (fastMode !== "off" && operation.ctx.modelRegistry.isUsingOAuth(selected) && fastAvailable(metadata, model.id, tier)) {

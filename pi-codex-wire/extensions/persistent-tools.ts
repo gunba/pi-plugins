@@ -1,6 +1,6 @@
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { utc } from "./persistent.ts";
+import { SLEEP_TOOL, UP_NEXT_STATUS, utc } from "./persistent.ts";
 
 /** codex-rs core/src/tools/handlers/sleep.rs MAX_SLEEP_DURATION_MS. */
 const MAX_SLEEP_MS = 12 * 60 * 60 * 1000;
@@ -9,19 +9,25 @@ const MAX_SLEEP_MS = 12 * 60 * 60 * 1000;
  * Persistent mode's tools (persistent.ts turns them on with the mode). They are an extension of their own because a
  * helper loads the extension file of each of its parent's tools: it must not load index.ts, which registers the
  * Codex provider the helper is bound to.
+ *
+ * The sleep is declared to the model rather than called from programs, as Codex declares it (DirectModelOnly): a
+ * program would hold one of the process's two program workers for hours, and pi-tools stops a program's call after
+ * five minutes. The clock's other tool is in the clock namespace, which Codex's instructions name (clock.curr_time).
  */
 export default function persistentTools(pi: ExtensionAPI): void {
 	const sleepers = new Set<() => void>();
 	pi.on("input", () => { for (const wake of sleepers) wake(); });
 	pi.registerTool({
-		name: "clock_sleep",
+		name: SLEEP_TOOL,
 		label: "Sleep",
+		exposure: "model-only",
 		defaultActive: false,
 		description: "Pause execution for a specified duration. The sleep ends early when new input arrives for the active turn. Returns the elapsed wall-clock time.",
 		promptSnippet: "Wait without ending the turn (Persistent mode)",
 		parameters: Type.Object({ duration_ms: Type.Number({ description: `How long to sleep in milliseconds. Must be between 1 and ${MAX_SLEEP_MS}.` }) }),
 		async execute(_id, params, signal, _update, ctx) {
 			if (!(params.duration_ms >= 1 && params.duration_ms <= MAX_SLEEP_MS)) throw new Error(`duration_ms must be between 1 and ${MAX_SLEEP_MS}`);
+			signal?.throwIfAborted();
 			const started = Date.now();
 			const interrupted = ctx.hasPendingMessages() || await new Promise<boolean>((done, fail) => {
 				let poll: NodeJS.Timeout | undefined;
@@ -39,8 +45,9 @@ export default function persistentTools(pi: ExtensionAPI): void {
 		},
 	});
 	pi.registerTool({
-		name: "clock_curr_time",
+		name: "clock__curr_time",
 		label: "Current time",
+		namespace: { name: "clock", description: "Tools for reading and waiting on time." },
 		defaultActive: false,
 		description: "Return the current time in UTC.",
 		promptSnippet: "The current time in UTC (Persistent mode)",
@@ -62,7 +69,7 @@ export default function persistentTools(pi: ExtensionAPI): void {
 		}),
 		async execute(_id, params, _signal, _update, ctx) {
 			const text = params.up_next.trim();
-			ctx.ui.setStatus("codex-up-next", text ? `Up next: ${text.slice(0, 200)}` : undefined);
+			ctx.ui.setStatus(UP_NEXT_STATUS, text ? `Up next: ${text.slice(0, 200)}` : undefined);
 			return { content: [{ type: "text" as const, text: text ? "Up next is shown." : "Up next is cleared." }], details: undefined };
 		},
 	});

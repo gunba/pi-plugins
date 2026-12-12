@@ -1,4 +1,5 @@
 import { buildSessionContext, convertToLlm, serializeConversation, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { withoutPersistent } from "../../pi-codex-wire/extensions/persistent.ts";
 import type { Usage } from "@earendil-works/pi-ai";
 import { cacheExpired } from "../../pi-context-window/prompt-cache.ts";
 import type { SentRequest } from "./summary.ts";
@@ -135,7 +136,7 @@ export async function writeBrief(ctx: ExtensionContext, sent: SentRequest | unde
 	} else {
 		const entries = ctx.sessionManager.getEntries() as never;
 		// Up to the reply, so an earlier turn is "your most recent turn" in the brief question.
-		const conversation = serializeConversation(convertToLlm(buildSessionContext(entries, reply?.id ?? ctx.sessionManager.getLeafId()).messages));
+		const conversation = serializeConversation(convertToLlm(withoutPersistent(buildSessionContext(entries, reply?.id ?? ctx.sessionManager.getLeafId()).messages)));
 		result = await ctx.modelRegistry.complete(model, { systemPrompt: BRIEF_SYSTEM,
 			messages: [{ role: "user", content: `<conversation>\n${conversation}\n</conversation>\n\n${BRIEF_PROMPT}`, timestamp: Date.now() }] },
 			{ signal: options.signal, headers });

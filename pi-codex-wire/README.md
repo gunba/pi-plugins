@@ -55,18 +55,27 @@ conversation can offer the mode before its first request. `extensions/persistent
 (`core/src/context/world_state/persistent_mode.rs`, `core/src/session/time_reminder.rs`,
 `core/src/tools/handlers/sleep.rs`):
 
-- Requests in the conversation's own turns send the effort `disabled`; briefs and helpers keep theirs.
+- Requests in the conversation's own turns, and Codex compaction, send the effort `disabled`; a brief that replays
+  such a request is set back to the conversation's thinking level, and helpers get neither the mode nor its tools.
 - Turning the mode on or off records a hidden message holding the catalog's `persistent_instructions` in
   `<persistent_mode>` (or the notice that they no longer apply). Each turn in the mode records the catalog's
   `persistent_turn_budget` instructions with a deadline `budget_seconds` after it starts; the first turn after the
-  mode ends records that the budget no longer applies. The context hook sends these as developer messages where
-  they were recorded, so every request sends the same history and the prompt cache holds.
+  mode ends records that the budget no longer applies; a budget lasts until the next of these, so messages queued
+  into a running turn keep it. A changed catalog text is sent with Codex's replacement notice. The
+  `context_with_system` hook sends these as developer messages where they were recorded, after Desk's own context
+  changes, so every request sends the same history and the prompt cache holds. Codex compaction sends them the same
+  way; summaries and briefs leave them out.
 - Within a turn with a budget, each model call is preceded by the time (`<current_time_reminder>`), and by a new
-  deadline once `refresh_interval_seconds` have passed since the last. After a compaction that dropped them, the
-  instructions and the running turn's budget come first again.
-- `clock_sleep` waits up to 12 hours without ending the turn and returns early when a message arrives;
-  `clock_curr_time` gives the time; `update_up_next` shows what the model will do after a sleep in the
-  conversation's status. They are active only while the mode is on.
+  deadline once `refresh_interval_seconds` have passed since the last; two calls in one second get one reminder.
+  After a compaction that dropped them, the instructions, and the budget of a turn that was still running, follow
+  the summary again. This opening is worked out from the saved conversation, so it is the same on every later
+  request and after a restart.
+- `clock_sleep` waits up to 12 hours without ending the turn and returns early when a message arrives. As in Codex
+  it is declared to the model only: from a program it would hold a program worker for hours and hit pi-tools'
+  five-minute limit on a program's calls. Programs get the time from `tools.clock.curr_time()`. `update_up_next`
+  shows what the model will do after a sleep in the conversation's status, cleared when the turn settles. The tools
+  are in `extensions/persistent-tools.ts`, apart from `index.ts`, because a helper loads the extension file of each
+  of its parent's tools and must not register the Codex provider again. They are active only while the mode is on.
 
 The mode uses much more of the plan's allowance. Changing it from Desk stops the running turn and continues it.
 

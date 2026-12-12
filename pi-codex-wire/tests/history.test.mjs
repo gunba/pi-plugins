@@ -59,6 +59,14 @@ test("items carry native Codex 0.164.0 IDs, field order and passthrough metadata
   assert.equal(annotateItems(input.slice(1, 3), { threadId: thread, lite: true, history, turn: second })[0].internal_chat_message_metadata_passthrough.turn_id, second.id);
 });
 
+test("a system message between a reply and the next prompt leaves them in separate turns", () => {
+  // Persistent mode's instructions, or a tool change, sit between a turn's reply and the next prompt.
+  const turns = [messages[0], messages[4], { role: "system", content: "<persistent_mode>…</persistent_mode>", timestamp: 1_792_843_510_000 }, messages[5]];
+  const history = itemHistory(turns, thread);
+  assert.notEqual(history.users[1].turn.id, history.users[0].turn.id);
+  assert.equal(history.users[1].turn.started, messages[5].timestamp);
+});
+
 test("UUIDv7 IDs put the time in the leading bits and are deterministic", () => {
   assert.equal(uuid7(0x01a16dccd56e, "seed"), uuid7(0x01a16dccd56e, "seed"));
   assert.notEqual(uuid7(0x01a16dccd56e, "seed"), uuid7(0x01a16dccd56e, "other"));

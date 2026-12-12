@@ -13,6 +13,7 @@ import { saveUserAgent } from "../extensions/settings.ts";
 import { requireCodexWire } from "../extensions/required.ts";
 import { effectiveReasoningEffort } from "../extensions/model-shape.ts";
 import persistentTools from "../extensions/persistent-tools.ts";
+import { SIDE_REQUEST_HEADER } from "../../pi-compaction-context/extensions/brief.ts";
 
 const model = { id: "gpt-6-astra", name: "Astra", api: "openai-codex-responses", provider: "openai-codex", baseUrl: "https://chatgpt.com/backend-api",
   reasoning: true, input: ["text"], cost: { input: 1, output: 1, cacheRead: 1, cacheWrite: 0 }, contextWindow: 200000, maxTokens: 1000 };
@@ -46,7 +47,8 @@ function harness(t, mode = "codex", savedDefault) {
   const notices = [];
   const ctx = { model, ui: { notify: text => notices.push(text), setStatus() {} }, modelRegistry: { getProvider: () => provider, getRegisteredNativeProvider: () => provider, isUsingOAuth: () => true }, sessionManager: { getSessionId: () => "pi-thread", getBranch: () => entries, buildSessionProjection: () => buildSessionProjection(entries) }, isIdle: () => true };
   const tools = new Map(); let active = [];
-  Object.assign(api, { registerTool: tool => tools.set(tool.name, tool), getActiveTools: () => active, setActiveTools: names => { active = names; } });
+  Object.assign(api, { registerTool: tool => tools.set(tool.name, tool), getActiveTools: () => active, setActiveTools: names => { active = names; },
+    getThinkingLevel: () => "high" });
   // SessionManager.appendCustomMessageEntry
   api.sendMessage = ({ customType, content, display, details }) => entries.push({ type: "custom_message", customType, content, display, details, timestamp: new Date().toISOString() });
   extension(api);
@@ -331,8 +333,8 @@ test("Persistent mode, where the catalog offers it, sends Codex's effort and its
   };
   // Pi's catalog lets GPT-6.3 Astra take system messages where they occur.
   const astra = { ...model, compat: { supportsMidConvoSystemMessages: true, supportsMidConvoEffort: true } };
-  const request = async messages => {
-    const response = await h.provider().streamSimple(astra, { messages }, { apiKey: jwt, fetch: fetcher, reasoning: "high" }).result();
+  const request = async (messages, options = {}) => {
+    const response = await h.provider().streamSimple(astra, { messages }, { apiKey: jwt, fetch: fetcher, reasoning: "high", ...options }).result();
     assert.equal(response.stopReason, "stop", response.errorMessage);
     return bodies.at(-1);
   };
@@ -340,17 +342,19 @@ test("Persistent mode, where the catalog offers it, sends Codex's effort and its
   assert.equal(effectiveReasoningEffort(await request([user])), "high");
   assert.deepEqual(JSON.parse(readFileSync(join(h.directory, "codex-wire", "persistent.json"), "utf8"))[model.id].budget.budget_seconds, 86400);
   await h.commands.get("persistent").handler("on", h.ctx);
-  assert.deepEqual(h.active(), ["clock_sleep", "clock_curr_time", "update_up_next"]);
+  assert.deepEqual(h.active(), ["clock_sleep", "clock__curr_time", "update_up_next"]);
+  // Codex declares its sleep to the model only; a program would hold a worker for hours.
+  assert.equal(h.tools.get("clock_sleep").exposure, "model-only");
   const turn = await h.events.get("before_agent_start")({ messageType: "user", prompt: user.content }, h.ctx);
   h.entries.push({ type: "custom_message", ...turn.message, timestamp: new Date().toISOString() });
   // Pi's context holds each custom_message entry as a custom message.
   const custom = h.entries.filter(entry => entry.type === "custom_message").map(({ customType, content, display, details, timestamp }) =>
     ({ role: "custom", customType, content, display, details, timestamp: Date.parse(timestamp) }));
-  const { messages } = await h.events.get("context")({ messages: [user, ...custom] }, h.ctx);
+  const { messages } = await h.events.get("context_with_system")({ messages: [{ role: "system", content: "Desk rules", timestamp: 0 }, user, ...custom] }, h.ctx);
   const earlier = { role: "assistant", content: [{ type: "text", text: "Started" }], api: model.api, provider: model.provider, model: model.id,
     providerThinkingLevel: "high", stopReason: "stop", timestamp: user.timestamp - 1000, usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
-  const body = await request([{ role: "system", content: "Desk rules", timestamp: 0 }, earlier, ...messages]);
+  const body = await request([messages[0], earlier, ...messages.slice(1)]);
   // Codex keeps the conversation's first effort in the request and acts on the latest configuration update.
   assert.equal(body.reasoning.effort, "high");
   assert.equal(effectiveReasoningEffort(body), "disabled");
@@ -361,6 +365,9 @@ test("Persistent mode, where the catalog offers it, sends Codex's effort and its
   const sleeping = h.tools.get("clock_sleep").execute("s", { duration_ms: 60_000 }, undefined, undefined, { ...h.ctx, hasPendingMessages: () => false });
   h.events.get("input")({ text: "Stop there", source: "rpc", streamingBehavior: "steer" }, h.ctx);
   assert.match((await sleeping).content[0].text, /^Wall time: \d+\.\d{4} seconds\nSleep interrupted by new input\.$/);
+  // A brief replays that request; it runs at the conversation's own effort.
+  const brief = await request([user], { headers: { [SIDE_REQUEST_HEADER]: "1" }, onPayload: () => structuredClone(body) });
+  assert.equal(effectiveReasoningEffort(brief), "high");
   await h.commands.get("persistent").handler("off", h.ctx);
   assert.deepEqual(h.active(), []);
   assert.equal(effectiveReasoningEffort(await request([user])), "high");

@@ -23,6 +23,7 @@ import { FollowupDelivery, type FollowupInput } from "./followup-delivery.ts";
 import outputBudget from "../../pi-output-budget/extensions/index.ts";
 import requestTracing from "../../pi-codex-wire/extensions/request-trace.ts";
 import nativeCompaction, { inheritCompactor, guardCheckpointContext } from "../../pi-codex-wire/extensions/native-compaction.ts";
+import { PERSISTENT_TOOLS } from "../../pi-codex-wire/extensions/persistent.ts";
 import { loadChildToolExtensions } from "./child-tool-extensions.ts";
 import type { Provider } from "@earendil-works/pi-ai";
 import type {
@@ -352,6 +353,8 @@ export class PiSdkDriverFactory implements ChildDriverFactory {
 		const parentTools = this.host.getToolInfo?.();
 		const parentOnly = new Set((parentTools ?? []).filter(tool => tool.sourceInfo?.source !== "builtin"
 			&& tool.sourceInfo?.path.startsWith("<inline:") && !customToolNames.includes(tool.name)).map(tool => tool.name));
+		// Persistent mode is the conversation's own, as in Codex (root_capabilities_restricted): helpers get none of its tools.
+		for (const name of PERSISTENT_TOOLS) parentOnly.add(name);
 		const toolInfo = parentTools?.filter(tool => !parentOnly.has(tool.name));
 		// Absence from getAllTools can mean an explicit SDK exclusion, not a
 		// child-only capability. Only the caller may declare intrinsic tools.

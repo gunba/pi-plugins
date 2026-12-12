@@ -436,7 +436,10 @@ export function createStructuredToolExtension(): ExtensionFactory {
         // Every operation a program can call, so agents know them all: the declared ones, those loaded on demand (callable
         // from programs without loading) and the browser's. MCP servers' tools are listed by server in the system prompt.
         const declared = new Set(loadout.declared.map(tool => tool.name));
-        const others = loadout.registered.filter(tool => !CORE.has(tool.name) && !UNLISTED.has(tool.name) && !tool.name.startsWith("mcp__")
+        // A model-only tool outside the core set is the model's to call, not a program's: Persistent mode's sleep, which
+        // would hold a program worker for hours (pi-codex-wire/extensions/persistent-tools.ts).
+        const direct = (name: string) => !CORE.has(name) && loadout.getExposure(name) === "model-only";
+        const others = loadout.registered.filter(tool => !CORE.has(tool.name) && !UNLISTED.has(tool.name) && !tool.name.startsWith("mcp__") && !direct(tool.name)
           && (declared.has(tool.name) || ["deferred", "codemode"].includes(loadout.getExposure(tool.name))));
         // Hidden tools' rules leave the system prompt with their declarations, so the program tool carries them; the
         // file operations' rules are already in their signatures above.
@@ -444,7 +447,7 @@ export function createStructuredToolExtension(): ExtensionFactory {
           .flatMap(tool => loadout.getPromptGuidelines(tool.name).map(rule => rule.trim())).filter(Boolean))];
         return {
           descriptions: { codemode: requestDescription(others.map(tool => `${signature(tool.name, tool.parameters)}: ${intro(tool.name, tool.description)}`)) + (rules.length ? `\nRules:\n${rules.map(rule => `- ${rule}`).join("\n")}` : "") },
-          hiddenDeclarations: loadout.declared.filter(tool => tool.name !== "codemode" && !external(tool.name)).map(tool => tool.name),
+          hiddenDeclarations: loadout.declared.filter(tool => tool.name !== "codemode" && !external(tool.name) && !direct(tool.name)).map(tool => tool.name),
         };
       },
       async execute(id, params, signal, update, ctx) {

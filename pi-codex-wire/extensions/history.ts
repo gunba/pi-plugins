@@ -54,7 +54,8 @@ export function itemHistory(messages: readonly unknown[], threadId: string): Ite
     } else if (message.role === "toolResult" && typeof message.toolCallId === "string" && history.current) {
       history.outputs.set(message.toolCallId.split("|")[0]!, { at, turn: history.current });
     }
-    if (message.role) previous = message.role;
+    // A system message between turns (a tool change, Persistent mode's instructions) doesn't continue the turn before it.
+    if (message.role && message.role !== "system") previous = message.role;
   }
   return history;
 }
