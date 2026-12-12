@@ -186,12 +186,14 @@ test("a program reaches a namespace that is still connecting, namespace members 
     await tools.connect_late({});
     return {byName: await byName, member: await member, listed: (await listed).includes("echo"),
       note: await tools.notes.find({text: "note"}), recalled: await tools.memory.recall({text: "recalled"}),
-      spelled: await tools.chromeDevtoolsProbe({text: "probe value"}), missing: await tools.notes_missing({})};`);
+      spelled: await tools.chromeDevtoolsProbe({text: "probe value"}), missing: await tools.notes_missing({}),
+      namespace: await tools.memory({})};`);
   assert.match(h.prompts[0], /^- mcp__late \(connecting: its tools are not listed yet; a call to one by name waits for it\): Late fixture$/m);
   const value = data(result);
   assert.match(value.missing.error, /notes_missing does not exist/);
-  assert.deepEqual({ ...value, missing: undefined }, { byName: "by name", member: "as member", listed: true, note: "note",
-    recalled: "recalled", spelled: "probe value", missing: undefined });
+  assert.equal(value.namespace.error, "tools.memory is a namespace, not a tool: call one of its tools, tools.memory.recall.");
+  assert.deepEqual({ ...value, missing: undefined, namespace: undefined }, { byName: "by name", member: "as member", listed: true, note: "note",
+    recalled: "recalled", spelled: "probe value", missing: undefined, namespace: undefined });
 });
 
 test("large returned data keeps the output excerpt and full artifact", async t => {

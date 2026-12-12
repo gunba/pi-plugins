@@ -160,11 +160,12 @@ const CODEMODE_SECTION = "codemode";
  *
  * A name that is no operation or saved tool goes to Pi's tools object, which resolves namespace members (tools.a.b for
  * a__b) and tools of servers still connecting, whose calls wait for them. Other spellings (tools.Bash) are resolved here
- * as Pi does, so that each reaches its operation as itself. grouped names the tools of namespaces their names don't
- * start with (memory: conversation_search), which Pi's object doesn't know as members. Chrome and MCP operations keep
- * their own data and rejections; context() wraps every other result with whether a handoff ended the program.
+ * as Pi does, so that each reaches its operation as itself. grouped maps the members of namespaces with tools whose
+ * names don't start with them (memory: conversation_search) to their tools, which Pi's object doesn't know. Chrome and
+ * MCP operations keep their own data and rejections; context() wraps every other result with whether a handoff ended
+ * the program.
  */
-function script(code: string, saved: readonly SavedTool[] = [], grouped: Readonly<Record<string, string[]>> = {}): string {
+function script(code: string, saved: readonly SavedTool[] = [], grouped: Readonly<Record<string, Record<string, string>>> = {}): string {
   const options = code.match(/^\s*\/\/ @options:[^\r\n]*(?:\r?\n|$)/)?.[0] ?? "";
   const body = code.slice(options.length);
   const savedTools = saved.length ? `const __saved = ${JSON.stringify(Object.fromEntries(saved.map(tool => [tool.name,
@@ -197,8 +198,11 @@ const __comparable = name => name.toLowerCase().replace(/[^a-z0-9]/g, "");
 const __names = ALL_TOOLS.map(tool => tool.name), __grouped = ${JSON.stringify(grouped)};
 const __operation = value => typeof value !== "function" ? value : new Proxy(() => {}, {
   get(_, property) {
-    if (typeof property !== "string" || property in Function.prototype && !Object.hasOwn(value, property)) return Reflect.get(value, property);
-    try { return __operation(value[property]); } catch (e) { return __missing(e); }
+    if (typeof property !== "string") return Reflect.get(value, property);
+    try {
+      const member = value[property];
+      return property in Function.prototype && member === Function.prototype[property] ? member : __operation(member);
+    } catch (e) { return __missing(e); }
   },
   apply(_, self, [args]) { return __call(value, args); },
 });
@@ -222,12 +226,18 @@ ${saved.length ? `    if (tool === undefined && Object.hasOwn(__saved, name)) re
     };
 ` : ""}    if (tool !== undefined) return args => __call(target[tool], args);
     const group = Object.keys(__grouped).find(key => __comparable(key) === __comparable(name));
-    if (group !== undefined) return new Proxy(Object.create(null), {get(_, member) {
-      if (typeof member !== "string" || member === "then" || member === "toJSON") return undefined;
-      const known = __grouped[group].find(tool => __comparable(tool) === __comparable(member));
-      return known !== undefined ? __tools[known]
-        : __missing(new Error(\`tools.\${name}.\${member} does not exist. Its tools: \${__grouped[group].join(", ")}.\`));
-    }});
+    if (group !== undefined) {
+      const members = Object.keys(__grouped[group]), listed = members.map(member => \`tools.\${name}.\${member}\`).join(", ");
+      return new Proxy(() => {}, {
+        get(_, member) {
+          if (typeof member !== "string" || member === "then" || member === "toJSON") return undefined;
+          const known = members.find(key => __comparable(key) === __comparable(member));
+          return known !== undefined ? __tools[__grouped[group][known]]
+            : __missing(new Error(\`tools.\${name}.\${member} does not exist. Its tools: \${listed}.\`));
+        },
+        apply() { return __missing(new Error(\`tools.\${name} is a namespace, not a tool: call one of its tools, \${listed}.\`))(); },
+      });
+    }
     if (__comparable(name.split("__")[0]) === "mcp") return tools[name];
     try { return __operation(tools[name]); } catch (e) { return __missing(e); }
   }});
@@ -359,12 +369,15 @@ export function createStructuredToolExtension(): ExtensionFactory {
      */
     const run = async (id: string, code: string, signal: AbortSignal | undefined, update: Parameters<typeof definition.execute>[3], ctx: ExtensionToolContext, watched = false) => {
       let terminate = false;
-      const saved = visibleSaved(ctx.cwd, ctx.sessionManager.getBranch(), new Set(ctx.tools.map(tool => tool.name))), running: { watch: string; command: string }[] = [];
+      const callable = new Set(ctx.tools.map(tool => tool.name));
+      const saved = visibleSaved(ctx.cwd, ctx.sessionManager.getBranch(), callable), running: { watch: string; command: string }[] = [];
       const terse: { name: string; description: string }[] = [];
-      const grouped: Record<string, string[]> = {};
-      for (const tool of pi.getAllTools()) {
-        const namespace = tool.namespace?.name;
-        if (namespace && !tool.name.startsWith(`${namespace}__`)) (grouped[namespace] ??= []).push(tool.name);
+      const grouped: Record<string, Record<string, string>> = {};
+      const namespaced = pi.getAllTools().filter(tool => tool.namespace && callable.has(tool.name));
+      for (const tool of namespaced) if (!tool.name.startsWith(`${tool.namespace!.name}__`)) grouped[tool.namespace!.name] = {};
+      for (const tool of namespaced) {
+        const prefix = `${tool.namespace!.name}__`, members = grouped[tool.namespace!.name];
+        if (members) members[tool.name.startsWith(prefix) ? tool.name.slice(prefix.length) : tool.name] = tool.name;
       }
       const result = await definition.execute(id, { code: script(code, saved, grouped) }, signal, update,
         context(ctx, () => { terminate = true; }, call => running.push(call), call => terse.push(call)));
