@@ -476,6 +476,7 @@ export class DeskHost {
 				&& (!managed.reconnectAt || Date.now() - managed.reconnectAt >= 60_000);
 			if (!reconnect) console.error(`Could not keep ${managed.view.title ?? key} open: ${message.error}`);
 			managed.view = { ...managed.view, state: reconnect ? "starting" : "failed", error: reconnect ? undefined : message.error,
+				controls: reconnect ? managed.view.controls : interruptedControls(managed.view.controls),
 				unresponsive: !reconnect && managed.worker?.failure instanceof WorkerUnresponsiveError || undefined,
 				reconnecting: reconnect ? true : undefined, interrupted: !reconnect, snapshot: undefined, ui: undefined, historyReady: false,
 				questions: keptQuestions(managed.view.questions, managed.view.ui, !!managed.initialized) };
@@ -488,6 +489,7 @@ export class DeskHost {
 			this.inputs?.interrupt(key, "The session worker stopped");
 			console.error(`Could not keep ${managed.view.title ?? key} open: ${message.error}`);
 			managed.view = { ...managed.view, state: "failed", error: message.error, interrupted: true, snapshot: undefined, ui: undefined, historyReady: false,
+				controls: interruptedControls(managed.view.controls),
 				unresponsive: managed.worker?.failure instanceof WorkerUnresponsiveError || undefined,
 				inputs: this.inputs?.pending(key), questions: keptQuestions(managed.view.questions, managed.view.ui, !!managed.initialized) };
 			const worker = managed.worker;
@@ -719,7 +721,7 @@ export class DeskHost {
 			this.createSession(managed.view.cwd, managed.view.file, managed, false, instance);
 		} catch (error) {
 			managed.view = { ...managed.view, state: "failed", reconnecting: undefined, interrupted: true,
-				error: error instanceof Error ? error.message : String(error) };
+				controls: interruptedControls(managed.view.controls), error: error instanceof Error ? error.message : String(error) };
 			this.events.emit({ type: "session", session: managed.view }); this.persistEvent(true);
 		}
 	}
@@ -1052,6 +1054,7 @@ export class DeskHost {
 			// A lost connection has already failed it, and said so (workerEvent).
 			if (managed.view.state !== "failed") console.error(`Could not open ${managed.view.title ?? key}: ${message}`);
 			managed.view = { ...managed.view, state: "failed", reconnecting: undefined, historyReady: false, error: message,
+				controls: interruptedControls(managed.view.controls),
 				unresponsive: error instanceof WorkerUnresponsiveError || managed.view.unresponsive, inputs: this.inputs!.pending(key) };
 			this.events.emit({ type: "session", session: managed.view });
 			this.persistEvent(true);
