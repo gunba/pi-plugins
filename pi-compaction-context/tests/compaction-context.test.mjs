@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import extension, { CONTINUE, HISTORY_NOTE, substantialTurn } from '../extensions/compaction-context.ts';
 import { OMITTED_RESULT, extractSummary } from '../extensions/summary.ts';
+import { NOT_CACHED, writeBrief } from '../extensions/brief.ts';
 import { PLAN_READ } from '../../pi-plan/extensions/plan.ts';
 import { WATCH_ENTRY } from '../../pi-watch/index.ts';
 import { compactionFailure } from '../../pi-context-window/compaction-state.ts';
@@ -107,6 +108,45 @@ test('compaction is a Claude Code summary of the whole conversation, written fro
  // The summary says where the history is, so no separate note follows it.
  hooks.session_compact({ reason: 'threshold', fromExtension: true, compactionEntry: { details: compaction.details } }, ctx);
  assert.deepEqual(sent, []);
+});
+
+test('a brief after branch navigation never appends the selected reply to a different branch', async () => {
+ const branch = chain([message('u', { role: 'user', content: 'Review the budget' }), message('a', reply('Budget approved'))]);
+ const { ctx } = context(branch);
+ ctx.sessionManager.getEntries = () => branch;
+ const requests = [];
+ ctx.modelRegistry.complete = async (_model, context, options) => {
+  requests.push(options.onPayload ? options.onPayload() : context);
+  return reply('Brief');
+ };
+ const sent = { model: 'anthropic/claude-opus-5-5', api: 'anthropic-messages', leaf: 'other',
+  payload: JSON.stringify({ messages: [{ role: 'user', content: 'Review the contract' }] }) };
+ const brief = await writeBrief(ctx, sent, () => {}, { reply: 'a' });
+ assert.equal(brief.source, 'transcript');
+ assert.match(requests[0].messages[0].content, /Review the budget/);
+ assert.doesNotMatch(requests[0].messages[0].content, /Review the contract/);
+ await assert.rejects(writeBrief(ctx, sent, () => {}, { cacheOnly: true }), { message: NOT_CACHED });
+ assert.equal(requests.length, 1);
+ const current = { ...sent, leaf: 'u', payload: JSON.stringify({ messages: [{ role: 'user', content: 'Review the budget' }] }) };
+ assert.equal((await writeBrief(ctx, current, () => {}, { cacheOnly: true })).source, 'cache');
+ assert.equal(requests[1].messages[1].content[0].text, 'Budget approved');
+
+ // A sibling shares the request's leaf, but the latest reply answers a later question.
+ const sibling = chain([branch[0], message('a1', reply('Over budget')), message('u2', { role: 'user', content: 'By how much?' }),
+  message('a2', reply('Ten dollars'))]);
+ ctx.sessionManager.getBranch = () => sibling;
+ ctx.sessionManager.getEntries = () => [...branch, ...sibling.slice(1)];
+ assert.equal((await writeBrief(ctx, current, () => {}, { reply: 'a2' })).source, 'transcript');
+ assert.match(requests[2].messages[0].content, /Over budget[\s\S]*By how much\?[\s\S]*Ten dollars/);
+ await assert.rejects(writeBrief(ctx, current, () => {}, { cacheOnly: true }), { message: NOT_CACHED });
+ assert.equal(requests.length, 3);
+
+ for (const type of ['custom_message', 'compaction', 'branch_summary']) {
+  ctx.sessionManager.getBranch = () => chain([branch[0], { type, id: 'extra' }]);
+  await assert.rejects(writeBrief(ctx, current, () => {}, { cacheOnly: true }), { message: NOT_CACHED });
+ }
+ ctx.sessionManager.getBranch = () => chain([branch[0], { type: 'custom', id: 'metadata' }, branch[1]]);
+ assert.equal((await writeBrief(ctx, current, () => {}, { cacheOnly: true })).source, 'cache');
 });
 
 test('skills come back only when read since the previous compaction, counting the messages it kept', async t => {
