@@ -447,7 +447,9 @@ export function createStructuredToolExtension(): ExtensionFactory {
           .flatMap(tool => loadout.getPromptGuidelines(tool.name).map(rule => rule.trim())).filter(Boolean))];
         return {
           descriptions: { codemode: requestDescription(others.map(tool => `${signature(tool.name, tool.parameters)}: ${intro(tool.name, tool.description)}`)) + (rules.length ? `\nRules:\n${rules.map(rule => `- ${rule}`).join("\n")}` : "") },
-          hiddenDeclarations: loadout.declared.filter(tool => tool.name !== "codemode" && !external(tool.name) && !direct(tool.name)).map(tool => tool.name),
+          // Pi hides these in every system message of the conversation, earlier ones included, so a tool turned off must
+          // stay listed: dropping it would show its earlier declarations and change the request's cached prefix.
+          hiddenDeclarations: loadout.registered.filter(tool => tool.name !== "codemode" && !external(tool.name) && !direct(tool.name)).map(tool => tool.name),
         };
       },
       async execute(id, params, signal, update, ctx) {

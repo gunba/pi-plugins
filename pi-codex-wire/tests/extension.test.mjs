@@ -37,7 +37,7 @@ function harness(t, mode = "codex", savedDefault) {
     events.set(name, (...args) => {
       const result = previous?.(...args);
       // Pi hands each context handler the messages the one before it returned.
-      const input = value => name === "context" && value?.messages ? [{ ...args[0], messages: value.messages }, ...args.slice(1)] : args;
+      const input = value => (name === "context" || name === "context_with_system") && value?.messages ? [{ ...args[0], messages: value.messages }, ...args.slice(1)] : args;
       const next = value => value?.cancel ? value : fn(...input(value)) ?? value;
       return result?.then ? result.then(next) : next(result);
     });

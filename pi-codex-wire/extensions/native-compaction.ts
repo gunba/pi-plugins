@@ -120,7 +120,10 @@ export default function nativeCompaction(pi: ExtensionAPI, suppliedSettings?: Se
 		guardSelected(ctx);
 	});
 	pi.on("model_select", (_event, ctx) => { guardSelected(ctx); });
-	pi.on("context", (event, ctx) => ({ messages: projectCheckpoints(event.messages, ctx.sessionManager.getBranch()) }));
+	// In context_with_system: a context handler that changes messages makes Pi fold every system message into the first,
+	// which would rewrite the opening on each later tool or prompt change. The summary is replaced in place, and Pi
+	// already opens a compacted window with the system message the compaction recorded.
+	pi.on("context_with_system", (event, ctx) => ({ messages: projectCheckpoints(event.messages as AgentMessage[], ctx.sessionManager.getBranch()) as typeof event.messages }));
 	pi.on("session_shutdown", (_event, ctx) => {
 		hiddenTools.delete(ctx.sessionManager.getSessionId());
 		if (registeredSession) sources.delete(registeredSession);

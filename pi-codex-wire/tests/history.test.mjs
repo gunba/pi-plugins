@@ -67,6 +67,15 @@ test("a system message between a reply and the next prompt leaves them in separa
   assert.equal(history.users[1].turn.started, messages[5].timestamp);
 });
 
+test("the same developer notice twice in a turn gets two IDs, the first unchanged", () => {
+  const notice = { role: "developer", content: [{ type: "input_text", text: "This is an incremental tools update." }] };
+  const history = itemHistory(messages.slice(0, 3), thread);
+  const once = annotateItems([input[0], notice], { threadId: thread, lite: true, history });
+  const twice = annotateItems([input[0], notice, notice], { threadId: thread, lite: true, history });
+  assert.equal(twice[1].id, once[1].id);
+  assert.notEqual(twice[2].id, twice[1].id);
+});
+
 test("UUIDv7 IDs put the time in the leading bits and are deterministic", () => {
   assert.equal(uuid7(0x01a16dccd56e, "seed"), uuid7(0x01a16dccd56e, "seed"));
   assert.notEqual(uuid7(0x01a16dccd56e, "seed"), uuid7(0x01a16dccd56e, "other"));

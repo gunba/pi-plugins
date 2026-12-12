@@ -72,6 +72,15 @@ test("compaction sends a recording to a model that listens, as its turns did, an
 		[{ type: "text", text: "[A recording was left out: this model can't listen to audio.]" }]);
 });
 
+test("compaction sends each message with the time the conversation's requests showed", () => {
+	// Without the stamps, Codex compaction's request differed from the conversation's from its first message.
+	const at = Date.UTC(2026, 11, 12, 4, 0);
+	const messages = [{ role: "user", timestamp: at - 60_000, content: "Before the clock" }, { role: "user", timestamp: at, content: [{ type: "text", text: "Hello" }] }];
+	const branch = [{ type: "custom", customType: "pi-clock", data: { from: at, zone: "Australia/Perth" } }, ...messages.map(message => ({ type: "message", message }))];
+	assert.deepEqual(sentMessages(messages, branch, { provider: "openai-codex", id: "gpt-6.3-astra" }).map(message => message.content),
+		["Before the clock", [{ type: "text", text: "[Sat 12 Dec 2026, 12:00 AWST]" }, { type: "text", text: "Hello" }]]);
+});
+
 test("a rejected recording is found past an aborted reply and past replies from models that never heard it", () => {
 	const recording = { type: "image", data: "SUQz", mimeType: "audio/mpeg" };
 	const astra = { provider: "openai-codex", model: "gpt-6.3-astra" }, claude = { provider: "anthropic", model: "claude-opus-5-5" };

@@ -39,12 +39,13 @@ async function harness(t, extra = () => {}) {
       await rm(root, { recursive: true, force: true });
     }
   });
-  const declarations = [], prompts = [], events = [];
+  const declarations = [], prompts = [], events = [], contexts = [];
   let code, serial = 0, issued = false;
   const runtime = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null,
     modelsStorePath: join(root, "models.json"), allowModelNetwork: false, refreshOnCreate: false });
   const stream = (_model, context) => {
     declarations.push(getCurrentTools(context.messages));
+    contexts.push(context.messages);
     prompts.push(getCurrentSystemPrompt(context.messages));
     const result = issued
       ? { stopReason: "stop", content: [{ type: "text", text: "done" }] }
@@ -68,7 +69,7 @@ async function harness(t, extra = () => {}) {
   describeSessionTools(session); describeAgentTools(session.agent.state);
   await session.bindExtensions({ mode: "rpc" });
   session.subscribe(event => events.push(event));
-  return { root, session, declarations, prompts, events, async run(source) {
+  return { root, session, declarations, prompts, events, contexts, async run(source) {
     code = source; issued = false;
     await session.prompt("Run the request.");
     const result = session.messages.filter(message => message.role === "toolResult").at(-1);
@@ -149,6 +150,20 @@ test("a model-only tool outside the core set is declared to the model and not li
   await h.run(`return 1;`);
   assert.deepEqual(h.declarations[0].map(tool => tool.name), ["codemode", "sleep_fixture"]);
   assert.doesNotMatch(h.declarations[0][0].description, /sleep_fixture/);
+});
+
+test("turning a tool off that programs call leaves the model's earlier tool declarations as they were sent", async t => {
+  // Pi hides the listed declarations in every system message of the conversation, earlier ones included: a tool left
+  // out of the list when it was turned off appeared in the earlier declarations and broke the cached prefix.
+  const h = await harness(t, pi => pi.registerTool({ name: "lookup_fixture", label: "Lookup", description: "Look up a fixture",
+    parameters: Type.Object({}), async execute() { return { content: [{ type: "text", text: "found" }], details: {} }; } }));
+  await h.run(`return 1;`);
+  h.session.setActiveToolsByName(h.session.getActiveToolNames().filter(name => name !== "lookup_fixture"));
+  await h.run(`return 2;`);
+  const named = h.contexts.at(-1).filter(message => message.role === "system")
+    .flatMap(message => [...(message.toolsAdded ?? []), ...(message.toolsRemoved ?? [])]).map(tool => tool.name);
+  assert.ok(named.includes("codemode"));
+  assert.ok(!named.includes("lookup_fixture"), named.join(", "));
 });
 
 test("tool_search names the saved tools matching its query, which programs then call", async t => {

@@ -37,12 +37,21 @@ export function stamped<T extends Message>(message: T, clock: Clock): T {
 	return message;
 }
 
-type Entry = { type: string; customType?: string; data?: { from?: unknown; zone?: unknown } };
+type Entry = { type: string; customType?: string; data?: unknown };
 const recorded = (entries: readonly Entry[]): Clock | undefined => {
-	const data = entries.find(item => item.type === "custom" && item.customType === ENTRY)?.data;
+	const data = entries.find(item => item.type === "custom" && item.customType === ENTRY)?.data as { from?: unknown; zone?: unknown } | undefined;
 	if (typeof data?.from !== "number") return undefined;
 	return { from: data.from, zone: typeof data.zone === "string" ? data.zone : Intl.DateTimeFormat().resolvedOptions().timeZone };
 };
+
+/**
+ * The messages with the times the conversation's requests show, for code that rebuilds a request outside Pi's request
+ * hooks (Codex compaction, pi-output-budget/extensions/sent-messages.ts). Unchanged without the branch's record.
+ */
+export function stampedMessages<T extends Message>(messages: T[], branch: readonly Entry[]): T[] {
+	const clock = recorded(branch);
+	return clock ? messages.map(message => stamped(message, clock)) : messages;
+}
 
 /**
  * The model sees when each message from Jordan, a watch or another agent was sent, so it can tell how much time has
@@ -54,6 +63,10 @@ const recorded = (entries: readonly Entry[]): Clock | undefined => {
  *
  * The record is kept on the branch being continued: after a move to another branch it is recorded again there, so a
  * fork, which copies only its own branch, still has it.
+ *
+ * The stamps are added in context_with_system. A context handler that changes messages makes Pi fold every system
+ * message into the first (restoreSystemMessages), so each tool or prompt change would rewrite the request's opening,
+ * and Codex compaction, which keeps them where they were recorded, would send a different one.
  */
 export default function clock(pi: ExtensionAPI): void {
 	let clock: Clock = { from: Number.POSITIVE_INFINITY, zone: "UTC" };
@@ -65,5 +78,5 @@ export default function clock(pi: ExtensionAPI): void {
 	};
 	pi.on("session_start", (_event, ctx) => load(ctx));
 	pi.on("session_tree", (_event, ctx) => load(ctx));
-	pi.on("context", event => ({ messages: event.messages.map(message => stamped(message as Message, clock)) as typeof event.messages }));
+	pi.on("context_with_system", event => ({ messages: event.messages.map(message => stamped(message as Message, clock)) as typeof event.messages }));
 }

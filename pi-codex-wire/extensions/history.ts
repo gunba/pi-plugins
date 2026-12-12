@@ -78,6 +78,8 @@ const seconds = (ms: number) => Math.round(ms) / 1000;
 export function annotateItems(input: readonly unknown[], options: { threadId: string; lite: boolean; history: ItemHistory; turn?: Turn }): ObjectValue[] {
   const { threadId, lite, history } = options;
   let users = 0, turn = options.turn;
+  // The same notice twice in a turn (two tool changes alike) needs two IDs; the first keeps the ID it always had.
+  const repeats = new Map<string, number>();
   return input.map(value => {
     const item = record(value);
     const type = item.type ?? (typeof item.role === "string" ? "message" : undefined);
@@ -103,8 +105,10 @@ export function annotateItems(input: readonly unknown[], options: { threadId: st
       // Pi's own mid-conversation system and developer messages (instruction updates, tool notices).
       const at = turn?.started ?? 0;
       const content = Array.isArray(item.content) ? item.content : [{ type: "input_text", text: String(item.content ?? "") }];
+      const seed = `${threadId}:${String(item.role)}:${JSON.stringify(content)}`, seen = repeats.get(`${at}:${seed}`) ?? 0;
+      repeats.set(`${at}:${seed}`, seen + 1);
       return ordered(item, ["type", "id", "role", "content", "internal_chat_message_metadata_passthrough"], {
-        type: "message", id: typeof item.id === "string" ? item.id : `msg_${uuid7(at, `${threadId}:${String(item.role)}:${JSON.stringify(content)}`)}`, content,
+        type: "message", id: typeof item.id === "string" ? item.id : `msg_${uuid7(at, seen ? `${seed}:${seen}` : seed)}`, content,
         ...pass({ create_time: seconds(at), content_item_kinds: content.map(() => "generic"),
           ...(lite ? { content_item_metadata: content.map(() => ({ provenance: { type: "harness", hook: false } })) } : {}) }),
       });
