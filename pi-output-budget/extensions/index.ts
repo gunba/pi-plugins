@@ -148,7 +148,11 @@ export default function outputBudget(pi: ExtensionAPI): void {
       // Pi kept 50 KB of the output; the model gets an excerpt of the saved whole instead. Images stay as they are.
       let text: string | undefined;
       try { text = await excerptFile(store.path(artifact), tailFirst(event.toolName) ? "tail" : "head"); } catch { text = undefined; }
-      const content = text === undefined ? undefined : [{ type: "text" as const, text }, ...event.content.filter(block => block.type !== "text")];
+      // A program's output is its first text block; the notes pi-tools adds after it (failed operations, search checks)
+      // aren't in the spill file, so they stay.
+      const first = event.content.findIndex(block => block.type === "text");
+      const kept = event.content.filter((block, index) => event.toolName === "codemode" ? index !== first : block.type !== "text");
+      const content = text === undefined ? undefined : [{ type: "text" as const, text }, ...kept];
       return { ...(content ? { content } : {}), details: { ...details, full_output_artifact: artifact } };
     }
     if (nested || !event.content.every(block => block.type === "text")) return;

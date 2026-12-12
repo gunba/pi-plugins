@@ -6,6 +6,7 @@ import { isLocalUrl, readDirect } from "./direct.ts";
 import { renderSearchResult } from "./render.ts";
 import { parallelKey, saveParallelKey } from "./settings.ts";
 import { recordServiceUsage } from "../../pi-service-usage/index.ts";
+import searchBias from "./search-bias.ts";
 export { parallelKey } from "./settings.ts";
 
 /**
@@ -33,10 +34,11 @@ export const FETCH_PARAMETERS = Type.Object({
 type SearchParams = Static<typeof SEARCH_PARAMETERS>;
 type FetchParams = Static<typeof FETCH_PARAMETERS>;
 
-type Page = { url: string; title?: string; publish_date?: string; excerpts?: string[]; full_content?: string; direct?: boolean };
+type Page = { url: string; title?: string; publish_date?: string; excerpts?: string[]; full_content?: string | null; direct?: boolean };
 type Failure = { url?: string; error?: string; message?: string; error_type?: string; http_status_code?: number | null };
 type Payload = { results?: Page[]; errors?: Failure[]; warnings?: unknown[]; session_id?: string };
-export type WebDetails = { results?: { url: string; title?: string }[]; errors?: number };
+/** excerpted: pages a page read returned as excerpts its goal picked, not whole. */
+export type WebDetails = { results?: { url: string; title?: string }[]; errors?: number; excerpted?: number };
 
 /** One JSON-RPC message from a response, which the server sends as JSON or as a server-sent event stream. */
 function message(body: string, type: string, id: number): { result?: unknown; error?: { message?: string } } | undefined {
@@ -178,12 +180,14 @@ function searchText({ pages, failures }: Found): AgentToolResult<WebDetails> {
 }
 
 function fetchText({ pages, failures }: Found): AgentToolResult<WebDetails> {
+	const excerpted = pages.filter(page => page.full_content == null && page.excerpts?.length).length;
 	const sections = pages.map(page => [`## ${page.title?.trim() || page.url}`, page.direct ? `${page.url} · read from this computer` : page.url,
 		clip(page.full_content ?? page.excerpts?.join("\n…\n") ?? "", PAGE_CHARS) || "(no text)"].join("\n"));
 	const text = [...sections, ...failures.length ? [failures.map(({ url, reason }) => `Could not read ${url}: ${reason}`).join("\n")] : []].join("\n\n") || "Nothing was read.";
 	return { content: [{ type: "text", text }], structuredContent: JSON.parse(JSON.stringify({ pages, failures })),
 		details: { results: pages.map(page => ({ url: page.url, ...(page.title ? { title: page.title } : {}) })),
-		...(failures.length ? { errors: failures.length } : {}) } };
+		...(failures.length ? { errors: failures.length } : {}),
+		...(excerpted ? { excerpted } : {}) } };
 }
 
 /**
@@ -253,6 +257,7 @@ export default function webSearchExtension(pi: ExtensionAPI): void {
 	// Another conversation may have saved or removed the key; agent_end keeps this one's page current.
 	pi.on("session_start", () => publishSettings(pi));
 	pi.on("agent_end", () => publishSettings(pi));
+	searchBias(pi);
 	pi.registerTool({
 		name: "web_search",
 		label: "Web search",

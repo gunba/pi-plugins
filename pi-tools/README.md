@@ -31,6 +31,9 @@ results. Check errors before dependent effects. A request that ends normally aft
 operations failed lists them after its output (name and error, at most five), so an
 unchecked failure is not reported as success. Operations whose description is
 missing or one word are listed the same way, since Jordan follows a turn by them.
+A note an operation's result carries for the agent in `details.notice`, such as the
+web search plugin's search-bias check, is listed after the output with the
+operation's name and description, since a program returns only its data.
 Script syntax/runtime errors still
 fail the request; completed effects are never rolled back. Pending operations are
 cancelled when the script ends. A terminal operation such as `agent_move` emits its

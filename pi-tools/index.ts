@@ -343,10 +343,12 @@ async function limited(name: string, options: ExecuteToolOptions | undefined, ca
  * All nested operations still pass through Pi's validation, guards, approvals and Desk events. `background` hears of
  * each bash call still running when its wait ended, which returned only the output so far. `heard` gets each recording
  * an operation returns (read of an audio file): a program can show images but not audio, so the recording goes with the
- * program's result.
+ * program's result. `noticed` gets each note an operation's result carries in details.notice for the agent (such as
+ * pi-web-search's search-bias check), which a program would otherwise not show.
  */
 function context(ctx: ExtensionToolContext, terminate: () => void, background: (call: { watch: string; command: string }) => void,
-  terse: (call: { name: string; description: string }) => void, heard: (recording: ImageContent) => void): ExtensionToolContext {
+  terse: (call: { name: string; description: string }) => void, heard: (recording: ImageContent) => void,
+  noticed: (call: { name: string; description: string; notice: string }) => void): ExtensionToolContext {
   return Object.create(ctx, {
     // Pi reads the tools again once a namespace that was connecting has them.
     tools: { get: () => ctx.tools.map(scriptTool) },
@@ -358,6 +360,8 @@ function context(ctx: ExtensionToolContext, terminate: () => void, background: (
       const outcome = UNLIMITED.has(name) ? await call(args[2]) : await limited(name, args[2], call);
       if (outcome.result.terminate) terminate();
       for (const part of outcome.result.content) if (isAudio(part)) heard(part);
+      const notice = (outcome.result.details as { notice?: unknown } | undefined)?.notice;
+      if (typeof notice === "string" && notice) noticed({ name, description, notice });
       if (external(args[0])) return outcome;
       const result = outcome.result;
       const text = result.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n");
@@ -382,7 +386,7 @@ export function createStructuredToolExtension(): ExtensionFactory {
       let terminate = false;
       const callable = new Set(ctx.tools.map(tool => tool.name));
       const saved = visibleSaved(ctx.cwd, ctx.sessionManager.getBranch(), callable), running: { watch: string; command: string }[] = [];
-      const terse: { name: string; description: string }[] = [];
+      const terse: { name: string; description: string }[] = [], notices: { name: string; description: string; notice: string }[] = [];
       const grouped: Record<string, Record<string, string>> = {}, heard = new Map<string, ImageContent>();
       const namespaced = pi.getAllTools().filter(tool => tool.namespace && callable.has(tool.name));
       for (const tool of namespaced) if (!tool.name.startsWith(`${tool.namespace!.name}__`)) grouped[tool.namespace!.name] = {};
@@ -392,7 +396,8 @@ export function createStructuredToolExtension(): ExtensionFactory {
       }
       const result = await definition.execute(id, { code: script(code, saved, grouped) }, signal, update,
         context(ctx, () => { terminate = true; }, call => running.push(call), call => terse.push(call),
-          recording => heard.set(createHash("sha256").update(recording.mimeType).update("\0").update(recording.data).digest("hex"), recording)));
+          recording => heard.set(createHash("sha256").update(recording.mimeType).update("\0").update(recording.data).digest("hex"), recording),
+          call => notices.push(call)));
       // Keep native failure diagnostics, image attachments, spill paths and nested-call metadata.
       const content = result.content.slice(1);
       const value = content.length === 1 && content[0]?.type === "text" ? content[0].text : undefined;
@@ -412,7 +417,12 @@ export function createStructuredToolExtension(): ExtensionFactory {
       // ("v", "w"), each call copying the last, until the descriptions said nothing.
       const vague = watched || !terse.length ? [] : [{ type: "text" as const, text: `${terse.length} operation${terse.length === 1 ? "" : "s"} had no description or a one-word one: ${terse.slice(0, 5)
         .map(call => `${call.name} ${call.description ? JSON.stringify(call.description.slice(0, 40)) : "(none)"}`).join(", ")}${terse.length > 5 ? ", …" : ""}. Jordan follows your work by these: give each operation a short sentence on what it does.` }];
-      return { ...result, content: [...content, ...note, ...still, ...vague, ...heard.values()], structuredContent: data, ...(terminate ? { terminate: true } : {}) };
+      // A watch compares a program's output between runs, which a judgement's note would make differ.
+      const byNotice = new Map<string, typeof notices>();
+      for (const call of watched ? [] : notices) byNotice.set(call.notice, [...byNotice.get(call.notice) ?? [], call]);
+      const noted = [...byNotice].map(([notice, calls]) => ({ type: "text" as const, text: `${calls.slice(0, 5).map(call => `${call.name}${call.description
+        ? ` ("${call.description.slice(0, 80)}")` : ""}`).join(", ")}${calls.length > 5 ? `, and ${calls.length - 5} more` : ""}: ${notice}` }));
+      return { ...result, content: [...content, ...note, ...still, ...vague, ...noted, ...heard.values()], structuredContent: data, ...(terminate ? { terminate: true } : {}) };
     };
     // pi-watch's program watches run programs between turns, with the context of the agent's latest call.
     let runs = 0;

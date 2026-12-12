@@ -133,9 +133,11 @@ test("Pi's own tools: a spilled output becomes an excerpt of the saved whole; im
   assert.equal(await f.store.get(result.details.full_output_artifact), lines(5000));
   // Other tools' outputs start with what matters; images are kept after the excerpt.
   const image = { type: "image", data: "", mimeType: "image/png" };
-  const script = await f.budget({ toolName: "codemode", content: [{ type: "text", text: "cut" }, image], details: { fullOutputPath: file } }, f.ctx);
+  // A program's notes after its output (pi-tools) aren't in the spill file and are kept.
+  const notes = { type: "text", text: "1 operation failed: bash: exit 1" };
+  const script = await f.budget({ toolName: "codemode", content: [{ type: "text", text: "cut" }, image, notes], details: { fullOutputPath: file } }, f.ctx);
   assert.match(script.content[0].text, /^\[Output: 5,000 lines, .*Below: its first 40 lines\..*\]\nline 1\n/);
-  assert.deepEqual(script.content[1], image);
+  assert.deepEqual(script.content.slice(1), [image, notes]);
   // A spill path from another tool's payload, or a missing spill file, is not followed.
   assert.equal(await f.budget({ toolName: "web_search", content: [{ type: "text", text: "small" }], details: { fullOutputPath: file } }, f.ctx), undefined);
   assert.equal(await f.budget({ toolName: "bash", content, details: { fullOutputPath: join(f.cwd, "missing.log") } }, f.ctx), undefined);

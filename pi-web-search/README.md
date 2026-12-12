@@ -25,3 +25,19 @@ searches, whatever the number of queries, and $1 per 1,000 pages read) at higher
 reports is recorded in service usage. Removing the key returns the computer to the free service.
 
 Output is cut once, at 16,000 characters, by `pi-output-budget`, which keeps the rest retrievable.
+
+## Search-bias check
+
+Agents often put the answer they expect into a search, such as `ATO car limit 2025-26 $69,674` to find the car limit
+or `addon jpg texture works` to learn whether it does, and the pages that come back agree with it whether or not it
+is right. While each `web_search` runs, and each `web_fetch` whose goal picks excerpts (not `full`), Jev (`typesafe/jev-latest`, or another
+signed-in classifier) judges it from two things only: the description the agent gave the call and the search text
+(goal and queries). It never sees the conversation. When the search seems to build in its answer, a short note goes
+before the results asking the agent to check the point with a search that leaves the expected answer out; the call
+and its results are otherwise unchanged. A program's call gets the note after the program's output
+(`pi-tools`). Without a classifier, a description or a judgement within two seconds of the search ending, there is
+no note, nor for a call that failed or returned no results or excerpts.
+
+The questions and cutoff (`extensions/search-bias.ts`) were tuned on 400 searches and page reads from Jordan's
+conversations, 47 of them judged biased: they flag 19 of those 47 and 3 of the other 353. Each judgement costs about
+$0.00003.
