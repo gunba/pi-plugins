@@ -12,7 +12,7 @@ const at = hours => start + hours * HOUR;
 const sent = messages => messages.map(message => message.role === "system" ? message.content : `${message.role}@${(message.timestamp - start) / HOUR}h`);
 const time = hours => `<current_time_reminder>It is ${utc(at(hours))}.</current_time_reminder>`;
 
-test("a turn in Persistent mode sends its instructions and deadline once, the time before each model call, and a new deadline after 12 hours", () => {
+test("a turn in Persistent mode sends its instructions and deadline once before its prompt, the time before each model call, and a new deadline after 12 hours", () => {
 	const messages = [
 		{ role: "system", content: "Desk rules", timestamp: 0 },
 		mark({ mode: true, source: "Keep going.", instructions: mode }, at(-0.1)),
@@ -26,18 +26,24 @@ test("a turn in Persistent mode sends its instructions and deadline once, the ti
 		// A message queued for after the turn joins it, with the same budget.
 		{ role: "user", content: "Also the docs", timestamp: at(15.5) },
 		{ role: "assistant", stopReason: "stop", content: [], timestamp: at(16) },
-		mark({ cleared: true }, at(20)),
 		{ role: "user", content: "Thanks", timestamp: at(20) },
+		mark({ cleared: true }, at(20)),
 		{ role: "assistant", stopReason: "stop", content: [], timestamp: at(20.1) },
 	];
 	assert.deepEqual(sent(persistentContext(messages, true)), [
-		"Desk rules", mode, "user@0h", budget.text, time(0), "assistant@0.5h", "toolResult@13h", time(13),
+		"Desk rules", mode, budget.text, "user@0h", time(0), "assistant@0.5h", "toolResult@13h", time(13),
 		"<developer_instructions>The task deadline is 2026-12-13 17:00:00 UTC. This replaces the previous task deadline.</developer_instructions>",
 		"assistant@13.5h", `toolResult@${13.5 + 200 / HOUR}h`, time(13.5 + 200 / HOUR), "assistant@15h", "user@15.5h", time(15.5), "assistant@16h",
 		"The previous reasoning budget and deadline no longer apply.", "user@20h", "assistant@20.1h",
 	]);
 	assert.deepEqual(sent(persistentContext(messages, false)), sent(withoutPersistent(messages)), "a model without the mode gets none of it");
 	assert.equal(persistentContext(withoutPersistent(messages), true), undefined);
+});
+
+test("a mode turned on before the first prompt follows the system message Pi records with that prompt", () => {
+	const messages = [mark({ mode: true, source: "Keep going.", instructions: mode }, at(-0.1)), { role: "system", content: "Desk rules", timestamp: at(0) },
+		{ role: "user", content: "Go", timestamp: at(0) }, mark({ budget }, at(0))];
+	assert.deepEqual(sent(persistentContext(messages, true)), ["Desk rules", mode, budget.text, "user@0h", time(0)]);
 });
 
 test("two model calls in the same second get one time reminder", () => {
@@ -75,6 +81,14 @@ test("after a compaction that dropped them, the instructions and the running bud
 		entry("x", "message", { message: { role: "assistant", stopReason: "error" } }), entry("e", "context_edit", { targetId: "x", replacement: null }),
 		entry("c", "compaction", { firstKeptEntryId: "c" })];
 	assert.deepEqual(persistentHead(overflowed), { instructions: mode, budget });
+	// A later turn compacting in its middle doesn't revive a finished turn's budget, whether that turn recorded its own
+	// marker or ran without the mode after an earlier compaction dropped the budget.
+	const next = [...branch.slice(0, 3), entry("a", "message", { message: { role: "assistant", stopReason: "stop" } }), entry("u2", "message"),
+		entry("off", "custom_message", { customType: PERSISTENT_MESSAGE, details: { cleared: true } }), entry("r2", "message"),
+		entry("c", "compaction", { firstKeptEntryId: "u2" })];
+	assert.deepEqual(persistentHead(next), { instructions: mode });
+	assert.deepEqual(persistentHead([...ended, entry("u2", "message"), entry("r2", "message"), entry("c2", "compaction", { firstKeptEntryId: "u2" })]),
+		{ instructions: mode });
 	// The budget's own marker is kept in the window, so it isn't the head's.
 	assert.deepEqual(persistentHead([...branch.slice(0, 3), entry("c", "compaction", { firstKeptEntryId: "b" })]), { instructions: mode });
 	// Desk 0.5.474 saved the message it sent, not the catalog's text.

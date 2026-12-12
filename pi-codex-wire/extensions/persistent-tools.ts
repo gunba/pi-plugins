@@ -15,8 +15,6 @@ const MAX_SLEEP_MS = 12 * 60 * 60 * 1000;
  * five minutes. The clock's other tool is in the clock namespace, which Codex's instructions name (clock.curr_time).
  */
 export default function persistentTools(pi: ExtensionAPI): void {
-	const sleepers = new Set<() => void>();
-	pi.on("input", () => { for (const wake of sleepers) wake(); });
 	pi.registerTool({
 		name: SLEEP_TOOL,
 		label: "Sleep",
@@ -29,15 +27,13 @@ export default function persistentTools(pi: ExtensionAPI): void {
 			if (!(params.duration_ms >= 1 && params.duration_ms <= MAX_SLEEP_MS)) throw new Error(`duration_ms must be between 1 and ${MAX_SLEEP_MS}`);
 			signal?.throwIfAborted();
 			const started = Date.now();
+			// The sleep ends when a message is queued for the turn: Jordan's, another agent's or a watch's. Pi's input event
+			// isn't enough: it fires before Pi refuses or handles the input, and other agents' messages don't raise it.
 			const interrupted = ctx.hasPendingMessages() || await new Promise<boolean>((done, fail) => {
-				let poll: NodeJS.Timeout | undefined;
-				const finish = (value: boolean) => { clearTimeout(timer); clearInterval(poll); sleepers.delete(wake); signal?.removeEventListener("abort", abort); done(value); };
-				const wake = () => finish(true);
-				const abort = () => { clearTimeout(timer); clearInterval(poll); sleepers.delete(wake); fail(signal!.reason ?? new Error("Sleep cancelled.")); };
+				const finish = (value: boolean) => { clearTimeout(timer); clearInterval(poll); signal?.removeEventListener("abort", abort); done(value); };
+				const abort = () => { clearTimeout(timer); clearInterval(poll); fail(signal!.reason ?? new Error("Sleep cancelled.")); };
 				const timer = setTimeout(() => finish(false), params.duration_ms);
-				// Messages from other agents and watches arrive without an input event.
-				poll = setInterval(() => { if (ctx.hasPendingMessages()) finish(true); }, 1000);
-				sleepers.add(wake);
+				const poll = setInterval(() => { if (ctx.hasPendingMessages()) finish(true); }, 250);
 				if (signal?.aborted) abort(); else signal?.addEventListener("abort", abort, { once: true });
 			});
 			const text = `Wall time: ${((Date.now() - started) / 1000).toFixed(4)} seconds\n${interrupted ? "Sleep interrupted by new input." : "Sleep completed."}`;

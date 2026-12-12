@@ -131,17 +131,28 @@ export function persistentHead(branch: readonly Entry[]): Head {
 	for (let index = 0; index < cut; index++) {
 		const mark = entryMarker(branch[index]!);
 		if (mark?.mode !== undefined) mode = mark;
-		if (mark?.budget || mark?.cleared) budget = index;
+		if (mark?.budget || mark?.cleared) budget = mark.budget ? index : undefined;
 	}
 	const source = mode?.mode ? sourceOf(mode) : undefined;
-	const carried = budget === undefined ? undefined : entryMarker(branch[budget]!)!.budget;
-	// Codex carries the budget into a new window only when it compacts in the middle of a turn: the last message the
-	// model saw after the budget began isn't a final reply. Pi drops a reply that overflowed the window (context_edit)
-	// before compacting and continuing the turn.
+	return { ...(source ? { instructions: modeMessage(source) } : {}), ...(budget !== undefined && carries(branch, budget, compacted) ? { budget: entryMarker(branch[budget]!)!.budget } : {}) };
+}
+/**
+ * Whether the budget recorded at index start still applies after the compaction at index compacted. Codex carries a
+ * budget into a new window only when it compacts in the middle of the budget's turn, so it applies while no later
+ * marker replaced it and, at each compaction since it began, the last message the model saw wasn't a final reply (a
+ * turn that had ended then, or a new turn without the mode, isn't continued by later ones). Pi drops a reply that
+ * overflowed the window (context_edit) before compacting and continuing the turn.
+ */
+function carries(branch: readonly Entry[], start: number, compacted: number): boolean {
 	const omitted = new Set(branch.slice(0, compacted).filter(entry => entry.type === "context_edit" && entry.replacement === null).map(entry => entry.targetId));
-	const last = carried && branch.slice(budget! + 1, compacted).filter(entry => entry.type === "message" && !omitted.has(entry.id)).at(-1)?.message;
-	const ended = last?.role === "assistant" && last.stopReason !== "toolUse";
-	return { ...(source ? { instructions: modeMessage(source) } : {}), ...(carried && !ended ? { budget: carried } : {}) };
+	let last: Entry["message"];
+	for (const entry of branch.slice(start + 1, compacted + 1)) {
+		const mark = entryMarker(entry);
+		if (mark?.budget || mark?.cleared) return false;
+		if (entry.type === "message" && !omitted.has(entry.id)) last = entry.message;
+		if (entry.type === "compaction" && last?.role === "assistant" && last.stopReason !== "toolUse") return false;
+	}
+	return true;
 }
 /**
  * Where the latest compaction's window begins (its first kept entry; the whole branch without one) and the compaction
@@ -173,13 +184,24 @@ export function withoutPersistent<T extends Message>(messages: T[]): T[] {
 /**
  * The conversation as Codex sends it in Persistent mode: each PERSISTENT_MESSAGE becomes the developer messages it
  * recorded, and while a budget applies (until the next marker), each model call is preceded by the time, at most once
- * a second, then by a new deadline once refresh_interval_seconds has passed since the last. head (persistentHead)
- * follows the system prompt and any compaction summary. A model that doesn't offer the mode gets none of it.
+ * a second, then by a new deadline once refresh_interval_seconds has passed since the last. Markers a turn records
+ * after its prompt (before_agent_start) go before the prompt, where Codex records its world state; the time
+ * reminder follows it. head (persistentHead) follows the system prompt and any compaction summary. A model that doesn't offer the mode gets none of it.
  * Undefined when nothing changes.
  */
-export function persistentContext<T extends Message>(messages: T[], offered: boolean, head: Head = {}): (T | System)[] | undefined {
-	if (!offered) return messages.some(message => marker(message)) ? withoutPersistent(messages) : undefined;
-	if (!messages.some(message => marker(message)) && !head.instructions && !head.budget) return;
+export function persistentContext<T extends Message>(saved: T[], offered: boolean, head: Head = {}): (T | System)[] | undefined {
+	if (!offered) return saved.some(message => marker(message)) ? withoutPersistent(saved) : undefined;
+	if (!saved.some(message => marker(message)) && !head.instructions && !head.budget) return;
+	// Turned on before the first prompt, the mode's marker is saved before the system message Pi records with that
+	// prompt. Desk's requests fold the system messages to the front before this runs (Pi's restoreSystemMessages after
+	// the context hook changes messages); Codex compaction, which reads the saved conversation, gets the same order.
+	let messages = saved, markers = 0;
+	while (messages[markers] && marker(messages[markers]!)) markers++;
+	if (markers && messages[markers]?.role === "system") {
+		let systems = markers;
+		while (messages[systems]?.role === "system") systems++;
+		messages = [...messages.slice(markers, systems), ...messages.slice(0, markers), ...messages.slice(systems)];
+	}
 	const out: (T | System)[] = [];
 	let budget: Budget | undefined, last: number | undefined, reminded: number | undefined;
 	const call = () => {
@@ -208,9 +230,13 @@ export function persistentContext<T extends Message>(messages: T[], offered: boo
 		if (index === start) opening();
 		const mark = marker(message);
 		if (mark) {
-			if (mark.instructions) out.push(system(mark.instructions, message.timestamp ?? 0));
-			if (mark.budget) { out.push(system(mark.budget.text, mark.budget.start)); budget = mark.budget; reminded = undefined; }
-			if (mark.cleared) { out.push(system(BUDGET_CLEARED, message.timestamp ?? 0)); budget = undefined; }
+			const before = messages[index - 1], prompt = index > start && out.at(-1) === before
+				&& (before!.role === "user" || (before!.role === "custom" && !marker(before!))) && !Object.hasOwn(before!, CHECKPOINT);
+			const sent: System[] = [];
+			if (mark.instructions) sent.push(system(mark.instructions, message.timestamp ?? 0));
+			if (mark.budget) { sent.push(system(mark.budget.text, mark.budget.start)); budget = mark.budget; reminded = undefined; }
+			if (mark.cleared) { sent.push(system(BUDGET_CLEARED, message.timestamp ?? 0)); budget = undefined; }
+			out.splice(prompt ? out.length - 1 : out.length, 0, ...sent);
 			return;
 		}
 		if (message.role === "assistant") call();

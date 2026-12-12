@@ -362,9 +362,16 @@ test("Persistent mode, where the catalog offers it, sends Codex's effort and its
   assert.ok(developer.includes("<persistent_mode>\n## Overview\n\nKeep going.\n</persistent_mode>"), developer.join(" | "));
   assert.ok(developer.some(text => /^<developer_instructions>Use the day\.<\/developer_instructions>\n\nThe task deadline is \d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC\.$/.test(text)));
   assert.ok(developer.some(text => /^<current_time_reminder>It is .+ UTC\.<\/current_time_reminder>$/.test(text)));
-  const sleeping = h.tools.get("clock_sleep").execute("s", { duration_ms: 60_000 }, undefined, undefined, { ...h.ctx, hasPendingMessages: () => false });
-  h.events.get("input")({ text: "Stop there", source: "rpc", streamingBehavior: "steer" }, h.ctx);
-  assert.match((await sleeping).content[0].text, /^Wall time: \d+\.\d{4} seconds\nSleep interrupted by new input\.$/);
+  // Pi raises the input event before it refuses a message sent without a queue choice; in 0.5.475 that ended the
+  // sleep and the message never arrived. The sleep ends once a message is queued.
+  let queued = false;
+  const sleeping = h.tools.get("clock_sleep").execute("s", { duration_ms: 3_000 }, undefined, undefined, { ...h.ctx, hasPendingMessages: () => queued });
+  h.events.get("input")?.({ text: "Stop there", source: "rpc" }, h.ctx);
+  await new Promise(resolve => setTimeout(resolve, 600));
+  queued = true;
+  const slept = (await sleeping).content[0].text;
+  assert.match(slept, /^Wall time: \d+\.\d{4} seconds\nSleep interrupted by new input\.$/);
+  assert.ok(Number(slept.split(" ")[2]) >= 0.6);
   // A brief replays that request; it runs at the conversation's own effort.
   const brief = await request([user], { headers: { [SIDE_REQUEST_HEADER]: "1" }, onPayload: () => structuredClone(body) });
   assert.equal(effectiveReasoningEffort(brief), "high");
