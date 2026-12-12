@@ -119,7 +119,8 @@ export default function limitWaits(pi: ExtensionAPI): void {
 		if (message === undefined || event.aborted || !model) return;
 		const source = currentUsageSource(model, model.provider === "anthropic" && ctx.modelRegistry.isUsingOAuth(model));
 		const saved = source ? savedUsageWindows(source).map(window => ({ label: window.label, used: window.usedPercent === undefined ? undefined : window.usedPercent / 100, resetAt: window.resetAtMs })) : [];
-		const wait = limitWait(message, [...own, ...saved.filter(window => !own.some(item => item.label === window.label))], model);
+		const windows = source === "claude" ? [...own, ...saved.filter(window => !own.some(item => item.label === window.label))] : saved;
+		const wait = limitWait(message, windows, model);
 		// A message sent while the conversation waits meets the limit too; the watch already waiting wakes it.
 		if (!wait || active(ctx)) return;
 		if (waits >= MAX_WAITS) {

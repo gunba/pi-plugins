@@ -38,7 +38,7 @@ function harness(t, mode = "codex", savedDefault) {
     });
   };
   const bus = createEventBus();
-  const api = { events: { ...bus, emit(name, data) { published.push({ name, data }); bus.emit(name, data); } }, appendEntry: (customType, data) => entries.push({ type: "custom", customType, data }), registerFlag() {}, getFlag: name => flags.get(name), on, registerCommand: (name, command) => commands.set(name, command), registerProvider: next => { provider = next; } };
+  const api = { sendMessage() {}, events: { ...bus, emit(name, data) { published.push({ name, data }); bus.emit(name, data); } }, appendEntry: (customType, data) => entries.push({ type: "custom", customType, data }), registerFlag() {}, getFlag: name => flags.get(name), on, registerCommand: (name, command) => commands.set(name, command), registerProvider: next => { provider = next; } };
   const notices = [];
   const ctx = { model, ui: { notify: text => notices.push(text), setStatus() {} }, modelRegistry: { getProvider: () => provider, getRegisteredNativeProvider: () => provider, isUsingOAuth: () => true }, sessionManager: { getSessionId: () => "pi-thread", getBranch: () => entries, buildSessionProjection: () => buildSessionProjection(entries) }, isIdle: () => true };
   extension(api);
@@ -67,6 +67,27 @@ test("Codex controls and wire status disappear on a Claude model", async t => {
   await originalEmit({}, h.ctx);
   assert.equal(statuses.at(-1), undefined);
   assert.equal(views.at(-1), undefined);
+});
+
+test("a Codex refusal after switching from Claude waits for the Codex reset", async t => {
+  const now = Date.UTC(2026, 11, 1);
+  t.mock.method(Date, "now", () => now);
+  const h = harness(t);
+  h.ctx.ui.theme = { fg: (_color, text) => text };
+  h.bus.on("pi-watch/start", request => { request.result = Promise.resolve({ id: "w1", text: "Watching" }); });
+  h.bus.emit("pi-codex-wire:allowance", { "x-codex-primary-used-percent": "100", "x-codex-primary-reset-after-seconds": "600" });
+  h.ctx.model = { provider: "anthropic", id: "claude-fixture", api: "anthropic-messages", baseUrl: "https://api.anthropic.com" };
+  await h.events.get("model_select")({}, h.ctx);
+  await h.events.get("after_provider_response")({ status: 200, headers: {
+    "anthropic-ratelimit-unified-5h-utilization": "0.95",
+    "anthropic-ratelimit-unified-5h-reset": String(now / 1000 + 14400),
+  } }, h.ctx);
+  h.ctx.model = model;
+  await h.events.get("model_select")({}, h.ctx);
+  await h.events.get("agent_end")({ messages: [{ role: "assistant", stopReason: "error", errorMessage: "429 Too Many Requests" }] }, h.ctx);
+  await h.events.get("agent_settled")({ aborted: false }, h.ctx);
+  const watch = h.published.find(event => event.name === "pi-watch/start");
+  assert.equal(watch.data.params.until, "2026-12-01T00:11:00.000Z");
 });
 
 test("inherited child allowance cannot replace the parent's account limits", async t => {
