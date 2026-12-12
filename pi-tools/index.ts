@@ -157,8 +157,14 @@ const CODEMODE_SECTION = "codemode";
  * tools.tool_search loads only deferred operations, so its result also names, as saved, the saved tools that match at
  * least half of its query's words: agents look a tool up by name with it and took an empty loaded list to mean that a
  * saved tool they had been told to call was missing.
+ *
+ * A name that is no operation or saved tool goes to Pi's tools object, which resolves namespace members (tools.a.b for
+ * a__b) and tools of servers still connecting, whose calls wait for them. Other spellings (tools.Bash) are resolved here
+ * as Pi does, so that each reaches its operation as itself. grouped names the tools of namespaces their names don't
+ * start with (memory: conversation_search), which Pi's object doesn't know as members. Chrome and MCP operations keep
+ * their own data and rejections; context() wraps every other result with whether a handoff ended the program.
  */
-function script(code: string, saved: readonly SavedTool[] = []): string {
+function script(code: string, saved: readonly SavedTool[] = [], grouped: Readonly<Record<string, string[]>> = {}): string {
   const options = code.match(/^\s*\/\/ @options:[^\r\n]*(?:\r?\n|$)/)?.[0] ?? "";
   const body = code.slice(options.length);
   const savedTools = saved.length ? `const __saved = ${JSON.stringify(Object.fromEntries(saved.map(tool => [tool.name,
@@ -181,17 +187,27 @@ const __describe = async name => Object.hasOwn(__saved, name) ? __saved[name].de
   return `${options}\n${savedTools}const __call = async (operation, args) => {
   let outcome;
   try { outcome = await operation(args); } catch (e) { return {error: String(e.message ?? e)}; }
-  if (outcome[1]) { text(outcome[0]); exit(); }
-  return outcome[0];
+  const envelope = outcome?.__piTools;
+  if (!envelope) return outcome;
+  if (envelope[1]) { text(envelope[0]); exit(); }
+  return envelope[0];
 };
 const __missing = e => async () => ({error: String(e.message ?? e)});
+const __comparable = name => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+const __names = ALL_TOOLS.map(tool => tool.name), __grouped = ${JSON.stringify(grouped)};
 const __operation = value => typeof value !== "function" ? value : new Proxy(() => {}, {
-  get(_, property) { try { return __operation(value[property]); } catch (e) { return __missing(e); } },
+  get(_, property) {
+    if (typeof property !== "string" || property in Function.prototype && !Object.hasOwn(value, property)) return Reflect.get(value, property);
+    try { return __operation(value[property]); } catch (e) { return __missing(e); }
+  },
   apply(_, self, [args]) { return __call(value, args); },
 });
-const __tools = new Proxy({...tools}, {get(target, name) {
-    if (/^(chrome_devtools_|mcp(__|$))/i.test(String(name))) return tools[name];
-${saved.length ? `    if (typeof name === "string" && !(name in target) && Object.hasOwn(__saved, name)) return async args => {
+const __tools = new Proxy(Object.assign(Object.create(null), tools), {get(target, name) {
+    if (typeof name !== "string") return tools[name];
+    const same = name in target ? [name] : ${saved.length ? "Object.hasOwn(__saved, name) ? [] : " : ""}__names.filter(known => __comparable(known) === __comparable(name));
+    const tool = same.length === 1 ? same[0] : undefined;
+    if (tool?.startsWith("chrome_devtools_") || tool?.startsWith("mcp__")) return target[tool];
+${saved.length ? `    if (tool === undefined && Object.hasOwn(__saved, name)) return async args => {
       const tool = __saved[name];
       let program;
       try { program = new (async () => {}).constructor("args", "tools", "folder", tool.source); }
@@ -199,13 +215,21 @@ ${saved.length ? `    if (typeof name === "string" && !(name in target) && Objec
       try { return await program(args ?? {}, __tools, tool.folder); }
       catch (e) { return {error: \`Saved tool \${name} (\${tool.file}) failed: \${e.message ?? e}\`}; }
     };
-    if (name === "tool_search" && name in target) return async args => {
-      const found = await __call(target[name], args);
+    if (tool === "tool_search") return async args => {
+      const found = await __call(target[tool], args);
       const saved = found && !found.error ? __matching(args?.query ?? "", 0.5).slice(0, args?.limit ?? 5) : [];
       return saved.length ? {...found, saved} : found;
     };
-` : ""}    if (typeof name === "string" && !(name in target)) { try { return __operation(tools[name]); } catch (e) { return __missing(e); } }
-    return args => __call(target[name], args);
+` : ""}    if (tool !== undefined) return args => __call(target[tool], args);
+    const group = Object.keys(__grouped).find(key => __comparable(key) === __comparable(name));
+    if (group !== undefined) return new Proxy(Object.create(null), {get(_, member) {
+      if (typeof member !== "string" || member === "then" || member === "toJSON") return undefined;
+      const known = __grouped[group].find(tool => __comparable(tool) === __comparable(member));
+      return known !== undefined ? __tools[known]
+        : __missing(new Error(\`tools.\${name}.\${member} does not exist. Its tools: \${__grouped[group].join(", ")}.\`));
+    }});
+    if (__comparable(name.split("__")[0]) === "mcp") return tools[name];
+    try { return __operation(tools[name]); } catch (e) { return __missing(e); }
   }});
 return await ${run};`;
 }
@@ -321,7 +345,7 @@ function context(ctx: ExtensionToolContext, terminate: () => void, background: (
       const running = name === "bash" && value && typeof value === "object" ? (value as { running?: unknown }).running : undefined;
       if (typeof running === "string") background({ watch: running, command: String((params as { command?: unknown } | undefined)?.command ?? "") });
       // The script unwraps this private envelope; a handoff must end it before another side effect.
-      return { ...outcome, result: { ...result, structuredContent: [value, result.terminate === true] } };
+      return { ...outcome, result: { ...result, structuredContent: { __piTools: [value, result.terminate === true] } } };
     } },
   });
 }
@@ -337,7 +361,12 @@ export function createStructuredToolExtension(): ExtensionFactory {
       let terminate = false;
       const saved = visibleSaved(ctx.cwd, ctx.sessionManager.getBranch(), new Set(ctx.tools.map(tool => tool.name))), running: { watch: string; command: string }[] = [];
       const terse: { name: string; description: string }[] = [];
-      const result = await definition.execute(id, { code: script(code, saved) }, signal, update,
+      const grouped: Record<string, string[]> = {};
+      for (const tool of pi.getAllTools()) {
+        const namespace = tool.namespace?.name;
+        if (namespace && !tool.name.startsWith(`${namespace}__`)) (grouped[namespace] ??= []).push(tool.name);
+      }
+      const result = await definition.execute(id, { code: script(code, saved, grouped) }, signal, update,
         context(ctx, () => { terminate = true; }, call => running.push(call), call => terse.push(call)));
       // Keep native failure diagnostics, image attachments, spill paths and nested-call metadata.
       const content = result.content.slice(1);

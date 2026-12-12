@@ -164,8 +164,9 @@ test("MCP and Chrome keep native data and rejection semantics", async t => {
   assert.deepEqual(data(result), ["external value", { error: "external error" }]);
 });
 
-test("a program reaches a namespace that is still connecting, and calls namespace members", async t => {
+test("a program reaches a namespace that is still connecting, namespace members and other spellings", async t => {
   const late = { name: "mcp__late", description: "Late fixture" }, notes = { name: "notes", description: "Notes fixture" };
+  const memory = { name: "memory", description: "Memory fixture" };
   let arrive;
   const h = await harness(t, pi => {
     const echo = { label: "echo", exposure: "codemode", description: "Echo", parameters: Type.Object({ text: Type.String() }),
@@ -174,6 +175,8 @@ test("a program reaches a namespace that is still connecting, and calls namespac
       arrive = () => { pi.registerTool({ ...echo, name: "mcp__late__echo", namespace: late }); resolve(); };
     }));
     pi.registerTool({ ...echo, name: "notes__find", namespace: notes });
+    pi.registerTool({ ...echo, name: "recall", namespace: memory });
+    pi.registerTool({ ...echo, name: "chrome_devtools_probe" });
     pi.registerTool({ ...echo, name: "connect_late", description: "Connect the late fixture", parameters: Type.Object({}),
       async execute() { arrive(); return { content: [{ type: "text", text: "connected" }], details: {} }; } });
   });
@@ -182,11 +185,13 @@ test("a program reaches a namespace that is still connecting, and calls namespac
     const listed = api("mcp__late");
     await tools.connect_late({});
     return {byName: await byName, member: await member, listed: (await listed).includes("echo"),
-      note: await tools.notes.find({text: "note"}), missing: await tools.notes_missing({})};`);
+      note: await tools.notes.find({text: "note"}), recalled: await tools.memory.recall({text: "recalled"}),
+      spelled: await tools.chromeDevtoolsProbe({text: "probe value"}), missing: await tools.notes_missing({})};`);
   assert.match(h.prompts[0], /^- mcp__late \(connecting: its tools are not listed yet; a call to one by name waits for it\): Late fixture$/m);
   const value = data(result);
   assert.match(value.missing.error, /notes_missing does not exist/);
-  assert.deepEqual({ ...value, missing: undefined }, { byName: "by name", member: "as member", listed: true, note: "note", missing: undefined });
+  assert.deepEqual({ ...value, missing: undefined }, { byName: "by name", member: "as member", listed: true, note: "note",
+    recalled: "recalled", spelled: "probe value", missing: undefined });
 });
 
 test("large returned data keeps the output excerpt and full artifact", async t => {
