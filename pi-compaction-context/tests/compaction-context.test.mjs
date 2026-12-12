@@ -130,6 +130,23 @@ test('a brief after branch navigation never appends the selected reply to a diff
  const current = { ...sent, leaf: 'u', payload: JSON.stringify({ messages: [{ role: 'user', content: 'Review the budget' }] }) };
  assert.equal((await writeBrief(ctx, current, () => {}, { cacheOnly: true })).source, 'cache');
  assert.equal(requests[1].messages[1].content[0].text, 'Budget approved');
+
+ // A sibling shares the request's leaf, but the latest reply answers a later question.
+ const sibling = chain([branch[0], message('a1', reply('Over budget')), message('u2', { role: 'user', content: 'By how much?' }),
+  message('a2', reply('Ten dollars'))]);
+ ctx.sessionManager.getBranch = () => sibling;
+ ctx.sessionManager.getEntries = () => [...branch, ...sibling.slice(1)];
+ assert.equal((await writeBrief(ctx, current, () => {}, { reply: 'a2' })).source, 'transcript');
+ assert.match(requests[2].messages[0].content, /Over budget[\s\S]*By how much\?[\s\S]*Ten dollars/);
+ await assert.rejects(writeBrief(ctx, current, () => {}, { cacheOnly: true }), { message: NOT_CACHED });
+ assert.equal(requests.length, 3);
+
+ for (const type of ['custom_message', 'compaction', 'branch_summary']) {
+  ctx.sessionManager.getBranch = () => chain([branch[0], { type, id: 'extra' }]);
+  await assert.rejects(writeBrief(ctx, current, () => {}, { cacheOnly: true }), { message: NOT_CACHED });
+ }
+ ctx.sessionManager.getBranch = () => chain([branch[0], { type: 'custom', id: 'metadata' }, branch[1]]);
+ assert.equal((await writeBrief(ctx, current, () => {}, { cacheOnly: true })).source, 'cache');
 });
 
 test('skills come back only when read since the previous compaction, counting the messages it kept', async t => {

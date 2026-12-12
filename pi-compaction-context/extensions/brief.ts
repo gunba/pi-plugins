@@ -115,12 +115,13 @@ export async function writeBrief(ctx: ExtensionContext, sent: SentRequest | unde
 	const { reply, kept } = target(branch, options.reply);
 	if (kept && !options.refresh) return { ...kept, reused: true };
 	const replyText = reply ? text(reply.message!.content) : "";
-	const ids = branch.map(entry => entry.id), modelKey = `${model.provider}/${model.id}`;
-	// Navigation keeps the session ID and its last request, even if that request was on another branch.
-	const leaf = sent?.leaf ? ids.indexOf(sent.leaf) : -1;
-	const latestReply = target(branch).reply;
-	const replayable = sent && sent.model === modelKey && !cacheExpired(model, branch as never) && reply?.id === latestReply?.id
-		&& leaf >= 0 && (!reply || ids.indexOf(reply.id) > leaf);
+	const modelKey = `${model.provider}/${model.id}`;
+	// A sibling branch can share the request's leaf. Replay may skip metadata, but not intervening model context.
+	const leaf = sent?.leaf ? branch.findIndex(entry => entry.id === sent.leaf) : -1;
+	const end = reply ? branch.indexOf(reply) : branch.length;
+	const replayable = sent && sent.model === modelKey && !cacheExpired(model, branch as never) && reply === target(branch).reply
+		&& leaf >= 0 && leaf < end && !branch.slice(leaf + 1, end).some(entry =>
+			["message", "custom_message", "compaction", "branch_summary"].includes(entry.type));
 	const payload = replayable ? withReplyAndQuestion(JSON.parse(sent!.payload), sent!.api, replyText, BRIEF_PROMPT) : undefined;
 	if (options.cacheOnly && !payload) throw Error(NOT_CACHED);
 	// A side request: a provider with per-conversation connection state (codex-wire) sends it separately, leaving
