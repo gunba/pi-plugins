@@ -3,7 +3,9 @@ import test from "node:test";
 import { openingMessage, sessionTitle } from "../src/shared/session-title.ts";
 import { providerIdentity } from "../src/host/provider-identity.ts";
 import { LiveNotices, deskStatus, dismissDeskStatus, reportDeskError, subscribeDeskStatus } from "../src/client/desk-status.ts";
-import { clearSubmission, createSubmission, readSubmission, submissionDecision, submitWithReceipt } from "../src/client/input-submission.ts";
+import { dictatedKey, draftKey } from "../src/client/composer-keys.ts";
+import { withDictationNote } from "../src/shared/dictation-note.ts";
+import { clearSubmission, createSubmission, readSubmission, submissionDraft, submissionDecision, submissionFingerprint, submitWithReceipt } from "../src/client/input-submission.ts";
 import { activityLabel, rowStatus, sessionActivity, sidebarGroup } from "../src/client/activity.ts";
 
 test("startup sends preserve normal steering and explicitly queued delivery", () => {
@@ -46,6 +48,23 @@ test("a sidebar row shows a question with the question dot, whatever else the co
 	assert.deepEqual([working.dot, working.label], ["waiting", "Working"]);
 	assert.deepEqual([rowStatus({ state: "ready", snapshot: { activity: "idle" } }, true).dot, rowStatus({ state: "ready", snapshot: { activity: "idle" } }, true).label],
 		["finished", "Finished"]);
+});
+
+test("reconnecting recognises an accepted dictated draft without putting the note in the editor", async () => {
+	const text = "Review the changes";
+	const values = new Map([[draftKey("session"), text], [dictatedKey("session"), "1"]]);
+	const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+	const fingerprint = await submissionFingerprint({ kind: "prompt", text: withDictationNote(text) });
+	const receipt = createSubmission({ activation: "worker", state: "ready" }, fingerprint, "steer");
+	const draft = submissionDraft(storage, "session");
+	assert.equal(draft.text, text);
+	const recovered = await submissionFingerprint({ kind: "prompt", text: draft.modelText });
+	assert.equal(submissionDecision(receipt, "worker", recovered, { id: receipt.id, state: "accepted" }), "confirmed");
+	values.delete(dictatedKey("session"));
+	assert.equal(submissionDraft(storage, "session").modelText, text);
+	const direct = submissionDraft(storage, "session", "Review the changes now", true);
+	assert.equal(direct.modelText, withDictationNote("Review the changes now"));
+	assert.deepEqual(submissionDraft(storage, "session"), direct);
 });
 
 test("lost input acknowledgements are reconciled before a resend warning", async () => {
