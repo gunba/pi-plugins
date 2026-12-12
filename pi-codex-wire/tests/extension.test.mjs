@@ -12,6 +12,7 @@ import { codexIdentity } from "../extensions/identity.ts";
 import { saveUserAgent } from "../extensions/settings.ts";
 import { requireCodexWire } from "../extensions/required.ts";
 import { effectiveReasoningEffort } from "../extensions/model-shape.ts";
+import persistentTools from "../extensions/persistent-tools.ts";
 
 const model = { id: "gpt-6-astra", name: "Astra", api: "openai-codex-responses", provider: "openai-codex", baseUrl: "https://chatgpt.com/backend-api",
   reasoning: true, input: ["text"], cost: { input: 1, output: 1, cacheRead: 1, cacheWrite: 0 }, contextWindow: 200000, maxTokens: 1000 };
@@ -46,11 +47,14 @@ function harness(t, mode = "codex", savedDefault) {
   const ctx = { model, ui: { notify: text => notices.push(text), setStatus() {} }, modelRegistry: { getProvider: () => provider, getRegisteredNativeProvider: () => provider, isUsingOAuth: () => true }, sessionManager: { getSessionId: () => "pi-thread", getBranch: () => entries, buildSessionProjection: () => buildSessionProjection(entries) }, isIdle: () => true };
   const tools = new Map(); let active = [];
   Object.assign(api, { registerTool: tool => tools.set(tool.name, tool), getActiveTools: () => active, setActiveTools: names => { active = names; } });
-  api.sendMessage = (message, options) => entries.push({ type: "message", message: { role: "custom", timestamp: Date.now(), ...message }, options });
+  // SessionManager.appendCustomMessageEntry
+  api.sendMessage = ({ customType, content, display, details }) => entries.push({ type: "custom_message", customType, content, display, details, timestamp: new Date().toISOString() });
   extension(api);
+  const wireTools = [...tools.keys()];
+  persistentTools(api);
   events.get("session_start")({}, ctx);
   t.after(() => events.get("session_shutdown")({}, ctx));
-  return { directory, events, commands, ctx, original, flags, notices, published, bus, provider: () => provider, tools, entries, active: () => active };
+  return { directory, events, commands, ctx, original, flags, notices, published, bus, provider: () => provider, tools, entries, active: () => active, wireTools };
 }
 
 function decode(init) {
@@ -313,6 +317,9 @@ test("prewarm is off by default and command changes persist independently of man
 
 test("Persistent mode, where the catalog offers it, sends Codex's effort and its instructions and adds the clock", async t => {
   const h = harness(t), bodies = [];
+  // A helper loads the extension file of each of its parent's tools; loading index.ts would replace the Codex provider
+  // it is bound to, and every helper failed to start in Desk 0.5.473.
+  assert.deepEqual(h.wireTools, []);
   const levels = ["low", "high", "max", "ultra", "persistent"].map(effort => ({ effort, description: effort }));
   const fetcher = async (url, init) => {
     if (String(url).includes("/models?")) return Response.json({ models: [{ slug: model.id, supported_reasoning_levels: levels, default_reasoning_level: "high",
@@ -335,8 +342,11 @@ test("Persistent mode, where the catalog offers it, sends Codex's effort and its
   await h.commands.get("persistent").handler("on", h.ctx);
   assert.deepEqual(h.active(), ["clock_sleep", "clock_curr_time", "update_up_next"]);
   const turn = await h.events.get("before_agent_start")({ messageType: "user", prompt: user.content }, h.ctx);
-  h.entries.push({ type: "message", message: { role: "custom", timestamp: Date.now(), ...turn.message } });
-  const { messages } = await h.events.get("context")({ messages: [user, ...h.entries.flatMap(entry => entry.type === "message" ? [entry.message] : [])] }, h.ctx);
+  h.entries.push({ type: "custom_message", ...turn.message, timestamp: new Date().toISOString() });
+  // Pi's context holds each custom_message entry as a custom message.
+  const custom = h.entries.filter(entry => entry.type === "custom_message").map(({ customType, content, display, details, timestamp }) =>
+    ({ role: "custom", customType, content, display, details, timestamp: Date.parse(timestamp) }));
+  const { messages } = await h.events.get("context")({ messages: [user, ...custom] }, h.ctx);
   const earlier = { role: "assistant", content: [{ type: "text", text: "Started" }], api: model.api, provider: model.provider, model: model.id,
     providerThinkingLevel: "high", stopReason: "stop", timestamp: user.timestamp - 1000, usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };

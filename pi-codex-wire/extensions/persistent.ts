@@ -1,7 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { Type } from "typebox";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 /**
@@ -17,8 +16,7 @@ export const PERSISTENT_MESSAGE = "codex-persistent";
 const REPLACEMENT_NOTICE = "These persistent-mode instructions replace all previously provided persistent-mode instructions.";
 const REMOVAL_NOTICE = "The previously provided persistent-mode instructions no longer apply.";
 const BUDGET_CLEARED = "The previous reasoning budget and deadline no longer apply.";
-/** codex-rs core/src/tools/handlers/sleep.rs MAX_SLEEP_DURATION_MS. */
-const MAX_SLEEP_MS = 12 * 60 * 60 * 1000;
+/** The tools persistent-tools.ts registers, active only while the mode is on. */
 export const PERSISTENT_TOOLS = ["clock_sleep", "clock_curr_time", "update_up_next"];
 
 /** The catalog's persistent_turn_budget (codex-rs protocol/src/openai_models.rs PersistentTurnBudget). */
@@ -87,13 +85,20 @@ export function persistentModel<T extends { thinkingLevelMap?: object }>(model: 
 	return { ...model, thinkingLevelMap: Object.fromEntries(["off", "minimal", "low", "medium", "high", "xhigh", "max"].map(level => [level, "disabled"])) };
 }
 
-/** Whether the branch's latest mode switch turned Persistent on. */
-export function persistentOn(branch: readonly { type: string; message?: Message }[]): boolean {
+/** Pi saves a custom message as a custom_message entry (SessionManager.appendCustomMessageEntry). */
+type Entry = { type: string; customType?: string; details?: unknown };
+const entryMarker = (entry: Entry): Marker | undefined =>
+	entry.type === "custom_message" && entry.customType === PERSISTENT_MESSAGE ? (entry.details ?? {}) as Marker : undefined;
+/** The latest marker on the branch that passes test. */
+function latest(branch: readonly Entry[], test: (mark: Marker) => boolean): Marker | undefined {
 	for (let index = branch.length - 1; index >= 0; index--) {
-		const mode = branch[index]!.type === "message" ? marker(branch[index]!.message!)?.mode : undefined;
-		if (mode !== undefined) return mode;
+		const mark = entryMarker(branch[index]!);
+		if (mark && test(mark)) return mark;
 	}
-	return false;
+}
+/** Whether the branch's latest mode switch turned Persistent on. */
+export function persistentOn(branch: readonly Entry[]): boolean {
+	return latest(branch, mark => mark.mode !== undefined)?.mode ?? false;
 }
 
 /**
@@ -157,40 +162,27 @@ function modeText(on: boolean, instructions: string, replacing: boolean): string
 }
 
 /**
- * The /persistent command, the hidden messages a turn in the mode records, the context hook that sends them and the
- * time, and the clock and Up Next tools. changed() is called when the mode or its availability changes.
+ * The /persistent command, the hidden messages a turn in the mode records, and the context hook that sends them and the
+ * time; it turns persistent-tools.ts's tools on and off with the mode. changed() is called when the mode or its
+ * availability changes.
  */
 export default function persistentMode(pi: ExtensionAPI, changed: (ctx: ExtensionContext) => void): { active: () => boolean } {
-	let on = false, offered: Texts | undefined, budget: Marker["budget"] | undefined, upNext = false;
-	const sleepers = new Set<() => void>();
+	let on = false, offered: Texts | undefined, budget: Marker["budget"] | undefined;
 	const refresh = (ctx: ExtensionContext) => {
-		on = persistentOn(ctx.sessionManager.getBranch() as never);
+		on = persistentOn(ctx.sessionManager.getBranch() as Entry[]);
 		offered = persistentTexts(ctx.model);
 		const tools = pi.getActiveTools(), want = on && !!offered;
 		const next = want ? [...new Set([...tools, ...PERSISTENT_TOOLS])] : tools.filter(name => !PERSISTENT_TOOLS.includes(name));
 		if (next.length !== tools.length) pi.setActiveTools(next);
-		if (!want && upNext) { ctx.ui.setStatus("codex-up-next", undefined); upNext = false; }
+		if (!want) ctx.ui.setStatus("codex-up-next", undefined);
 		changed(ctx);
 	};
-	const lastMarker = (ctx: ExtensionContext) => {
-		const branch = ctx.sessionManager.getBranch() as { type: string; message?: Message }[];
-		for (let index = branch.length - 1; index >= 0; index--) {
-			const mark = branch[index]!.type === "message" ? marker(branch[index]!.message!) : undefined;
-			if (mark && (mark.budget || mark.cleared)) return mark;
-		}
-	};
-	const latestMode = (ctx: ExtensionContext) => {
-		const branch = ctx.sessionManager.getBranch() as { type: string; message?: Message }[];
-		for (let index = branch.length - 1; index >= 0; index--) {
-			const mark = branch[index]!.type === "message" ? marker(branch[index]!.message!) : undefined;
-			if (mark?.instructions) return mark;
-		}
-	};
+	const lastMarker = (ctx: ExtensionContext) => latest(ctx.sessionManager.getBranch() as Entry[], mark => !!mark.budget || !!mark.cleared);
+	const latestMode = (ctx: ExtensionContext) => latest(ctx.sessionManager.getBranch() as Entry[], mark => !!mark.instructions);
 
 	pi.on("session_start", (_event, ctx) => { budget = undefined; refresh(ctx); });
 	pi.on("session_tree", (_event, ctx) => { budget = undefined; refresh(ctx); });
 	pi.on("model_select", (_event, ctx) => refresh(ctx));
-	pi.on("input", () => { for (const wake of sleepers) wake(); });
 	pi.on("before_agent_start", (_event, ctx) => {
 		offered = persistentTexts(ctx.model);
 		if (!offered) { budget = undefined; return; }
@@ -234,59 +226,5 @@ export default function persistentMode(pi: ExtensionAPI, changed: (ctx: Extensio
 		},
 	});
 
-	pi.registerTool({
-		name: "clock_sleep",
-		label: "Sleep",
-		defaultActive: false,
-		description: "Pause execution for a specified duration. The sleep ends early when new input arrives for the active turn. Returns the elapsed wall-clock time.",
-		promptSnippet: "Wait without ending the turn (Persistent mode)",
-		parameters: Type.Object({ duration_ms: Type.Number({ description: `How long to sleep in milliseconds. Must be between 1 and ${MAX_SLEEP_MS}.` }) }),
-		async execute(_id, params, signal, _update, ctx) {
-			if (!(params.duration_ms >= 1 && params.duration_ms <= MAX_SLEEP_MS)) throw new Error(`duration_ms must be between 1 and ${MAX_SLEEP_MS}`);
-			const started = Date.now();
-			const interrupted = ctx.hasPendingMessages() || await new Promise<boolean>((done, fail) => {
-				let poll: NodeJS.Timeout | undefined;
-				const finish = (value: boolean) => { clearTimeout(timer); clearInterval(poll); sleepers.delete(wake); signal?.removeEventListener("abort", abort); done(value); };
-				const wake = () => finish(true);
-				const abort = () => { clearTimeout(timer); clearInterval(poll); sleepers.delete(wake); fail(signal!.reason ?? new Error("Sleep cancelled.")); };
-				const timer = setTimeout(() => finish(false), params.duration_ms);
-				// Messages from other agents and watches arrive without an input event.
-				poll = setInterval(() => { if (ctx.hasPendingMessages()) finish(true); }, 1000);
-				sleepers.add(wake);
-				if (signal?.aborted) abort(); else signal?.addEventListener("abort", abort, { once: true });
-			});
-			const text = `Wall time: ${((Date.now() - started) / 1000).toFixed(4)} seconds\n${interrupted ? "Sleep interrupted by new input." : "Sleep completed."}`;
-			return { content: [{ type: "text" as const, text }], details: undefined };
-		},
-	});
-	pi.registerTool({
-		name: "clock_curr_time",
-		label: "Current time",
-		defaultActive: false,
-		description: "Return the current time in UTC.",
-		promptSnippet: "The current time in UTC (Persistent mode)",
-		parameters: Type.Object({}),
-		async execute() {
-			const now = utc(Date.now());
-			return { content: [{ type: "text" as const, text: `It is ${now}.` }], details: undefined, structuredContent: { current_time: now } };
-		},
-	});
-	pi.registerTool({
-		name: "update_up_next",
-		label: "Up next",
-		defaultActive: false,
-		description: "Show Jordan what you will do next while you wait: a concise casual first-person description, set immediately before sleeping. An empty up_next clears it when active work resumes.",
-		promptSnippet: "Say what you'll do after a sleep (Persistent mode)",
-		parameters: Type.Object({
-			up_next: Type.String({ description: "What you will do after waking, in the first person; empty clears it." }),
-			history_summary: Type.Optional(Type.String({ description: "What has been done so far, only when meaningful progress occurred." })),
-		}),
-		async execute(_id, params, _signal, _update, ctx) {
-			const text = params.up_next.trim();
-			ctx.ui.setStatus("codex-up-next", text ? `Up next: ${text.slice(0, 200)}` : undefined);
-			upNext = !!text;
-			return { content: [{ type: "text" as const, text: text ? "Up next is shown." : "Up next is cleared." }], details: undefined };
-		},
-	});
 	return { active: () => on && !!offered };
 }
