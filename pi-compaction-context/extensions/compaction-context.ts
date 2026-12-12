@@ -1,4 +1,4 @@
-import { buildSessionProjection, estimateTokens, type ExtensionAPI, type ExtensionContext, type SessionBeforeCompactEvent } from "@earendil-works/pi-coding-agent";
+import { buildSessionProjection, estimateTokens, type AgentEndEvent, type ExtensionAPI, type ExtensionContext, type SessionBeforeCompactEvent } from "@earendil-works/pi-coding-agent";
 import { isContextOverflow, type Api, type Model } from "@earendil-works/pi-ai";
 import { cacheBlocker, keptEntry, summarizeConversation, summarizeFromCache, summaryRequest, tooLong, type SentRequest } from "./summary.ts";
 import { fileCalls, restore } from "./restore.ts";
@@ -88,20 +88,24 @@ export async function compactConversation(pi: ExtensionAPI, ctx: ExtensionContex
 const AUTO_BRIEF_CALLS = 8;
 
 /** A turn that ended with an answer after real work: it edited or wrote files, or made several tool calls. */
-export function substantialTurn(messages: readonly unknown[]): boolean {
+export function substantialTurn(messages: Readonly<AgentEndEvent["messages"]>): boolean {
   let calls = 0, edits = false;
-  let last: { stopReason?: string; content?: unknown } | undefined;
-  for (const message of messages as { role?: string; stopReason?: string; content?: unknown }[]) {
-    if (message?.role !== "assistant") continue;
+  let last;
+  for (const message of messages) {
+    if (message.role === "toolResult" && message.toolName === "codemode" && message.nestedCalls?.calls.length) {
+      const nested = message.nestedCalls.calls;
+      calls += nested.length - 1; // The assistant's codemode call already counted once.
+      if (nested.some(call => call.status === "ok" && (call.name === "edit" || call.name === "write"))) edits = true;
+    }
+    if (message.role !== "assistant") continue;
     last = message;
-    for (const block of Array.isArray(message.content) ? message.content as { type?: string; name?: string }[] : []) {
-      if (block?.type !== "toolCall") continue;
+    for (const block of message.content) {
+      if (block.type !== "toolCall") continue;
       calls++;
       if (block.name === "edit" || block.name === "write") edits = true;
     }
   }
-  const answered = last?.stopReason === "stop" && Array.isArray(last.content)
-    && (last.content as { type?: string; text?: string }[]).some(block => block?.type === "text" && !!block.text?.trim());
+  const answered = last?.stopReason === "stop" && last.content.some(block => block.type === "text" && !!block.text.trim());
   return answered && (edits || calls >= AUTO_BRIEF_CALLS);
 }
 

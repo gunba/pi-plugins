@@ -4,7 +4,7 @@ import test from 'node:test';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import extension, { CONTINUE, HISTORY_NOTE } from '../extensions/compaction-context.ts';
+import extension, { CONTINUE, HISTORY_NOTE, substantialTurn } from '../extensions/compaction-context.ts';
 import { OMITTED_RESULT, extractSummary } from '../extensions/summary.ts';
 import { PLAN_READ } from '../../pi-plan/extensions/plan.ts';
 import { WATCH_ENTRY } from '../../pi-watch/index.ts';
@@ -260,6 +260,20 @@ test('a reply that is not a complete summary cancels the compaction and holds it
   assert.match(compactionFailure('s1', started), why);
  }
  assert.equal(extractSummary('<analysis>a</analysis>\nNo tags, still a summary'), 'No tags, still a summary');
+});
+
+test('automatic briefs count the operations a codemode program ran, not the wrapper as well', () => {
+ const turn = (names, status = 'ok') => [
+  { role: 'assistant', content: [call('t', 'codemode', { code: '…' })], stopReason: 'toolUse' },
+  { ...result('t', 'done'), nestedCalls: { calls: names.map((name, i) => ({ id: 't/' + i, name, status })), complete: true } },
+  reply('Finished'),
+ ];
+ assert.equal(substantialTurn(turn(['write'])), true);
+ assert.equal(substantialTurn(turn(['read', 'edit'])), true);
+ assert.equal(substantialTurn(turn(['edit'], 'error')), false);
+ assert.equal(substantialTurn(turn(Array(7).fill('read'))), false);
+ assert.equal(substantialTurn(turn(Array(8).fill('read'))), true);
+ assert.equal(substantialTurn(turn(['write']).slice(0, -1)), false);
 });
 
 test('after a Codex checkpoint the conversation is told its earlier history is searchable, once, when it can search', () => {
