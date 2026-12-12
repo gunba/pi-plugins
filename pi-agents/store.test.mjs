@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { FOR_WATCH, PartyStore, LEASE_MS } from "./store.ts";
 import { PartyOperations } from "./operations.ts";
 import { agentId } from "./network.ts";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 function fixture(t) {
 	const directory = mkdtempSync(join(tmpdir(), "pi-party-test-"));
@@ -57,6 +57,55 @@ test("a watch's program acts for its conversation, closed or open, and only for 
 	assert.equal(store.member(agentId(computer, helper)).computer, computer);
 	assert.throws(() => store.send(agentId(computer, helper), FOR_WATCH, lead, "Phase two", false), /not an agent on this computer/);
 });
+function transfer(t, text) {
+	const { a: from } = fixture(t), { a: to, directory } = fixture(t);
+	const desktop = randomUUID(), laptop = randomUUID(), sender = randomUUID(), recipient = randomUUID();
+	from.register(sender, "a", "Writer");
+	to.register(recipient, "b", "Reader");
+	from.cacheDirectory(laptop, to.networkDirectory());
+	to.cacheDirectory(desktop, from.networkDirectory());
+	from.setComputerOperations(laptop, ["files", "message-parts"]);
+	const bytes = Buffer.from(text);
+	const file = { name: "notes.txt", size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"), data: bytes.toString("base64") };
+	from.send(sender, "a", agentId(laptop, recipient), "Read this", true, [file]);
+	const [wire] = from.outgoing(laptop);
+	return { to, directory, desktop, recipient, file, wire };
+}
+
+test("a message with only an empty file needs no parts to reach the inbox", t => {
+	const { to, desktop, recipient, file, wire } = transfer(t, "");
+	assert.deepEqual(to.acceptRemoteMessage(desktop, wire), { id: wire.id, accepted: true });
+	assert.deepEqual(to.pending(recipient, "b").map(message => message.id), [wire.id]);
+	assert.deepEqual(to.messageFiles(wire.id), [file]);
+});
+
+test("a repeated header leaves incomplete files waiting for their next part", t => {
+	const { to, desktop, recipient, file, wire } = transfer(t, "ready");
+	assert.equal(to.acceptRemoteMessage(desktop, wire), undefined);
+	const part = { message: wire.id, name: file.name };
+	assert.equal(to.addFilePart(desktop, { ...part, offset: 0, data: Buffer.from("re").toString("base64") }), undefined);
+	assert.equal(to.acceptRemoteMessage(desktop, wire), undefined);
+	assert.deepEqual(to.pending(recipient, "b"), []);
+	assert.deepEqual(to.nextFilePart(desktop), { ...part, offset: 2 });
+	assert.deepEqual(to.addFilePart(desktop, { ...part, offset: 2, data: Buffer.from("ady").toString("base64") }), { id: wire.id, accepted: true });
+	assert.deepEqual(to.messageFiles(wire.id), [file]);
+});
+
+test("a repeated header finishes a transfer interrupted after saving its last part", t => {
+	const { to, directory, desktop, recipient, file, wire } = transfer(t, "ready");
+	assert.equal(to.acceptRemoteMessage(desktop, wire), undefined);
+	assert.deepEqual(to.nextFilePart(desktop), { message: wire.id, name: file.name, offset: 0 });
+	// The receiver stopped between committing the part and admitting the message.
+	const db = new DatabaseSync(join(directory, "party.sqlite"));
+	try { db.prepare("INSERT INTO incoming_parts VALUES (?,?,?,?)").run(wire.id, file.name, 0, Buffer.from(file.data, "base64")); }
+	finally { db.close(); }
+	assert.equal(to.nextFilePart(desktop), undefined);
+	assert.deepEqual(to.acceptRemoteMessage(desktop, wire), { id: wire.id, accepted: true });
+	assert.deepEqual(to.acceptRemoteMessage(desktop, wire), { id: wire.id, accepted: true });
+	assert.deepEqual(to.pending(recipient, "b").map(message => message.id), [wire.id]);
+	assert.deepEqual(to.messageFiles(wire.id), [file]);
+});
+
 test("registered agents exchange direct messages", t => {
 	const { a, b } = fixture(t);
 	a.register("first", "owner-a", "Studio topics");
