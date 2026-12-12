@@ -63,7 +63,7 @@ test("real noExtensions SDK children inherit mandatory Wire, identity and isolat
     },
   };
   wire({
-    registerFlag() {}, getFlag: name => flags.get(name), registerCommand() {},
+    registerFlag() {}, getFlag: name => flags.get(name), registerCommand() {}, registerTool() {}, getActiveTools: () => [], setActiveTools() {},
     events: createEventBus(), on: (name, handler) => {
       const previous = events.get(name);
       events.set(name, (...args) => {

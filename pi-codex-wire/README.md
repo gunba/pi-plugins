@@ -45,6 +45,31 @@ and model; it is not implied by Fast access. Pi's local cost estimates are not
 the final subscription-credit charge. No request is sent just by toggling the
 preference.
 
+## Persistent mode
+
+Codex's Persistent mode (the ∞ button in the Codex app) has a model keep working on one request for up to a day,
+checking and improving its work. Desk offers it, as a Persistent toggle beside Speed and as
+`/persistent on|off|status`, for each conversation on a model whose live catalog lists the `persistent`
+reasoning level (GPT-6.3 Astra). The catalog's texts are saved in `~/.pi/agent/codex-wire/persistent.json`, so a
+conversation can offer the mode before its first request. `extensions/persistent.ts` does what Codex 0.177 does
+(`core/src/context/world_state/persistent_mode.rs`, `core/src/session/time_reminder.rs`,
+`core/src/tools/handlers/sleep.rs`):
+
+- Requests in the conversation's own turns send the effort `disabled`; briefs and helpers keep theirs.
+- Turning the mode on or off records a hidden message holding the catalog's `persistent_instructions` in
+  `<persistent_mode>` (or the notice that they no longer apply). Each turn in the mode records the catalog's
+  `persistent_turn_budget` instructions with a deadline `budget_seconds` after it starts; the first turn after the
+  mode ends records that the budget no longer applies. The context hook sends these as developer messages where
+  they were recorded, so every request sends the same history and the prompt cache holds.
+- Within a turn with a budget, each model call is preceded by the time (`<current_time_reminder>`), and by a new
+  deadline once `refresh_interval_seconds` have passed since the last. After a compaction that dropped them, the
+  instructions and the running turn's budget come first again.
+- `clock_sleep` waits up to 12 hours without ending the turn and returns early when a message arrives;
+  `clock_curr_time` gives the time; `update_up_next` shows what the model will do after a sleep in the
+  conversation's status. They are active only while the mode is on.
+
+The mode uses much more of the plan's allowance. Changing it from Desk stops the running turn and continues it.
+
 ## CLI and Desktop identities
 
 CLI identity is the initial client selection. `/codex-wire client desktop` selects and saves Desktop identity; `/codex-wire client cli` switches back. `--codex-wire-client cli|desktop` overrides the saved client at startup. Both choices keep Wire enabled and use the same pinned protocol and Codex version header. On Windows and Linux, neither client needs a saved User-Agent profile.

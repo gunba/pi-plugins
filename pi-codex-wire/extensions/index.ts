@@ -33,6 +33,7 @@ import { compactBody, requestCompact } from "./compact.ts";
 import { codexRequestAuth, compactInput } from "./compact-input.ts";
 import { renewRejectedToken, settleRenewals } from "./auth-renewal.ts";
 import { getPresentation, type UiDetails } from "../../pi-ui/index.ts";
+import persistentMode, { persistentModel, persistentStore, persistentTexts } from "./persistent.ts";
 
 type Options = StreamOptions | SimpleStreamOptions;
 // Providers belong to the host runtime, which may differ from our serializer SDK.
@@ -82,6 +83,8 @@ export default function codexWire(pi: ExtensionAPI): void {
   let lastFastCheck = "not checked";
   // The saved choice is shared by every conversation on this computer; reread it rather than keeping a startup copy.
   const currentFast = (): FastMode => { try { fastMode = savedFast(directory); } catch { /* Keep the last valid choice. */ } return fastMode; };
+  persistentStore(directory);
+  const persistent = persistentMode(pi, ctx => showWireStatus(ctx));
 
   function showWireStatus(ctx: ExtensionContext): void {
     const remote = ctx.mode === "rpc" ? getPresentation(pi) : undefined;
@@ -100,18 +103,23 @@ export default function codexWire(pi: ExtensionAPI): void {
         { kind: "select", label: "Client identity", value: client, options: [{ value: "cli", label: "CLI" }, { value: "desktop", label: "Desktop" }],
           action: { id: "identity", label: "Change client identity", interrupt: "resume" } },
         { kind: "toggle", label: "Prewarm", value: prewarm, action: { id: "prewarm", label: "Change prewarming", interrupt: "resume" } },
+        ...persistentTexts(ctx.model) ? [{ kind: "toggle" as const, label: "Persistent", value: persistent.active(),
+          action: { id: "persistent", label: "Change Persistent mode", interrupt: "resume" as const },
+          help: "In this conversation, keep working on each request for up to a day, checking and improving the work (Codex's Persistent mode). Uses much more of the plan's allowance." }] : [],
       ] : [] };
     remote.publish("codex-wire", { kind: "details", surface: "settings", title: "Codex", data,
       badges: ctx.model?.api === "openai-codex-responses" ? [{
         label: "Speed", value: fastMode === "off" ? "Standard" : fastMode === "on" ? "Fast" : "Ultrafast", compact: true, control: "fast",
         description: "Applies to every conversation on this computer. Codex reports the tier as default even when Fast is applied.",
-      }] : [],
+      }, ...persistentTexts(ctx.model) ? [{ label: "Persistent", value: persistent.active() ? "On" : "Off", compact: true, control: "persistent",
+        description: "This conversation only. Each request may run for up to a day; send a message to redirect it, or stop it." }] : []] : [],
       actions: remote.runCommand ? [{ id: "reconnect", label: "Reconnect transport", interrupt: "resume" }] : [] }, {
       fast: value => { if (value === "off" || value === "on" || value === "ultrafast") return remote.runCommand?.("fast", value); },
       identity: value => {
         if (value === "desktop" || value === "cli") return remote.runCommand?.("codex-wire", `client ${value}`);
       },
       prewarm: value => { if (typeof value === "boolean") return remote.runCommand?.("codex-wire", `prewarm ${value ? "on" : "off"}`); },
+      persistent: value => { if (typeof value === "boolean") return remote.runCommand?.("persistent", value ? "on" : "off"); },
       reconnect: () => remote.runCommand?.("codex-wire", "reconnect"),
     });
   }
@@ -265,8 +273,11 @@ export default function codexWire(pi: ExtensionAPI): void {
       guardCheckpointContext(context, model.provider, threadId);
       // Turns, times and IDs for the request's items, from Pi's messages (history.ts).
       const history = itemHistory(context.messages, threadId);
-      const call = (opts: Options) => simple ? provider!.streamSimple(model, context, opts as SimpleStreamOptions)
-        : provider!.stream(model, context, opts);
+      // Persistent mode belongs to the conversation's own turns; briefs and helpers keep their effort.
+      const side = !!options?.headers && Object.keys(options.headers).some(key => key.toLowerCase() === SIDE_REQUEST_HEADER);
+      const sent = threadId === primaryThreadId && !side && persistent.active() ? persistentModel(model) : model;
+      const call = (opts: Options) => simple ? provider!.streamSimple(sent, context, opts as SimpleStreamOptions)
+        : provider!.stream(sent, context, opts);
       // Do not attach subscription credentials or Codex metadata to custom endpoints.
       const endpoint = new URL(model.baseUrl);
       if (endpoint.protocol !== "https:" || endpoint.hostname !== "chatgpt.com") {
@@ -283,7 +294,6 @@ export default function codexWire(pi: ExtensionAPI): void {
       const currentTransport = session?.transport;
       const isPrimary = threadId === primaryThreadId;
       // A request beside the conversation (a brief) leaves its turn, connection and continuation alone.
-      const side = !!options?.headers && Object.keys(options.headers).some(key => key.toLowerCase() === SIDE_REQUEST_HEADER);
       if (isPrimary && !side && !currentLifetime.signal.aborted) lastRequest = "in progress";
       const controller = new AbortController();
       pending.set(controller, threadId);

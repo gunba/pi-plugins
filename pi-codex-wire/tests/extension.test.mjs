@@ -11,6 +11,7 @@ import { identity } from "./fixtures.mjs";
 import { codexIdentity } from "../extensions/identity.ts";
 import { saveUserAgent } from "../extensions/settings.ts";
 import { requireCodexWire } from "../extensions/required.ts";
+import { effectiveReasoningEffort } from "../extensions/model-shape.ts";
 
 const model = { id: "gpt-6-astra", name: "Astra", api: "openai-codex-responses", provider: "openai-codex", baseUrl: "https://chatgpt.com/backend-api",
   reasoning: true, input: ["text"], cost: { input: 1, output: 1, cacheRead: 1, cacheWrite: 0 }, contextWindow: 200000, maxTokens: 1000 };
@@ -33,7 +34,9 @@ function harness(t, mode = "codex", savedDefault) {
     const previous = events.get(name);
     events.set(name, (...args) => {
       const result = previous?.(...args);
-      const next = value => value?.cancel ? value : fn(...args) ?? value;
+      // Pi hands each context handler the messages the one before it returned.
+      const input = value => name === "context" && value?.messages ? [{ ...args[0], messages: value.messages }, ...args.slice(1)] : args;
+      const next = value => value?.cancel ? value : fn(...input(value)) ?? value;
       return result?.then ? result.then(next) : next(result);
     });
   };
@@ -41,10 +44,13 @@ function harness(t, mode = "codex", savedDefault) {
   const api = { sendMessage() {}, events: { ...bus, emit(name, data) { published.push({ name, data }); bus.emit(name, data); } }, appendEntry: (customType, data) => entries.push({ type: "custom", customType, data }), registerFlag() {}, getFlag: name => flags.get(name), on, registerCommand: (name, command) => commands.set(name, command), registerProvider: next => { provider = next; } };
   const notices = [];
   const ctx = { model, ui: { notify: text => notices.push(text), setStatus() {} }, modelRegistry: { getProvider: () => provider, getRegisteredNativeProvider: () => provider, isUsingOAuth: () => true }, sessionManager: { getSessionId: () => "pi-thread", getBranch: () => entries, buildSessionProjection: () => buildSessionProjection(entries) }, isIdle: () => true };
+  const tools = new Map(); let active = [];
+  Object.assign(api, { registerTool: tool => tools.set(tool.name, tool), getActiveTools: () => active, setActiveTools: names => { active = names; } });
+  api.sendMessage = (message, options) => entries.push({ type: "message", message: { role: "custom", timestamp: Date.now(), ...message }, options });
   extension(api);
   events.get("session_start")({}, ctx);
   t.after(() => events.get("session_shutdown")({}, ctx));
-  return { directory, events, commands, ctx, original, flags, notices, published, bus, provider: () => provider };
+  return { directory, events, commands, ctx, original, flags, notices, published, bus, provider: () => provider, tools, entries, active: () => active };
 }
 
 function decode(init) {
@@ -303,6 +309,53 @@ test("prewarm is off by default and command changes persist independently of man
   await h.commands.get("codex-wire").handler("prewarm off", h.ctx);
   requireCodexWire("pi-thread");
   assert.equal(readFileSync(join(h.directory, "codex-wire", "prewarm"), "utf8").trim(), "off");
+});
+
+test("Persistent mode, where the catalog offers it, sends Codex's effort and its instructions and adds the clock", async t => {
+  const h = harness(t), bodies = [];
+  const levels = ["low", "high", "max", "ultra", "persistent"].map(effort => ({ effort, description: effort }));
+  const fetcher = async (url, init) => {
+    if (String(url).includes("/models?")) return Response.json({ models: [{ slug: model.id, supported_reasoning_levels: levels, default_reasoning_level: "high",
+      model_messages: { persistent_instructions: "## Overview\n\nKeep going.", persistent_turn_budget: { instructions: "Use the day.",
+        deadline_template: "The task deadline is {{ deadline }}.", budget_seconds: 86400, refresh_interval_seconds: 43200 } } }] });
+    bodies.push(decode(init));
+    return new Response('data: {"type":"response.completed","response":{"id":"test","status":"completed","output":[]}}\n\n',
+      { headers: { "content-type": "text/event-stream" } });
+  };
+  // Pi's catalog lets GPT-6.3 Astra take system messages where they occur.
+  const astra = { ...model, compat: { supportsMidConvoSystemMessages: true, supportsMidConvoEffort: true } };
+  const request = async messages => {
+    const response = await h.provider().streamSimple(astra, { messages }, { apiKey: jwt, fetch: fetcher, reasoning: "high" }).result();
+    assert.equal(response.stopReason, "stop", response.errorMessage);
+    return bodies.at(-1);
+  };
+  const user = { role: "user", content: "Port the engine", timestamp: Date.now() };
+  assert.equal(effectiveReasoningEffort(await request([user])), "high");
+  assert.deepEqual(JSON.parse(readFileSync(join(h.directory, "codex-wire", "persistent.json"), "utf8"))[model.id].budget.budget_seconds, 86400);
+  await h.commands.get("persistent").handler("on", h.ctx);
+  assert.deepEqual(h.active(), ["clock_sleep", "clock_curr_time", "update_up_next"]);
+  const turn = await h.events.get("before_agent_start")({ messageType: "user", prompt: user.content }, h.ctx);
+  h.entries.push({ type: "message", message: { role: "custom", timestamp: Date.now(), ...turn.message } });
+  const { messages } = await h.events.get("context")({ messages: [user, ...h.entries.flatMap(entry => entry.type === "message" ? [entry.message] : [])] }, h.ctx);
+  const earlier = { role: "assistant", content: [{ type: "text", text: "Started" }], api: model.api, provider: model.provider, model: model.id,
+    providerThinkingLevel: "high", stopReason: "stop", timestamp: user.timestamp - 1000, usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+  const body = await request([{ role: "system", content: "Desk rules", timestamp: 0 }, earlier, ...messages]);
+  // Codex keeps the conversation's first effort in the request and acts on the latest configuration update.
+  assert.equal(body.reasoning.effort, "high");
+  assert.equal(effectiveReasoningEffort(body), "disabled");
+  const developer = body.input.filter(item => item.role === "developer").map(item => item.content[0].text);
+  assert.ok(developer.includes("<persistent_mode>\n## Overview\n\nKeep going.\n</persistent_mode>"), developer.join(" | "));
+  assert.ok(developer.some(text => /^<developer_instructions>Use the day\.<\/developer_instructions>\n\nThe task deadline is \d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC\.$/.test(text)));
+  assert.ok(developer.some(text => /^<current_time_reminder>It is .+ UTC\.<\/current_time_reminder>$/.test(text)));
+  const sleeping = h.tools.get("clock_sleep").execute("s", { duration_ms: 60_000 }, undefined, undefined, { ...h.ctx, hasPendingMessages: () => false });
+  h.events.get("input")({ text: "Stop there", source: "rpc", streamingBehavior: "steer" }, h.ctx);
+  assert.match((await sleeping).content[0].text, /^Wall time: \d+\.\d{4} seconds\nSleep interrupted by new input\.$/);
+  await h.commands.get("persistent").handler("off", h.ctx);
+  assert.deepEqual(h.active(), []);
+  assert.equal(effectiveReasoningEffort(await request([user])), "high");
+  assert.deepEqual((await h.events.get("before_agent_start")({ messageType: "user", prompt: "Next" }, h.ctx)).message.content,
+    "The previous reasoning budget and deadline no longer apply.");
 });
 
 test("Speed selection preserves Fast and explicitly selects the advertised Ultrafast tier", async t => {

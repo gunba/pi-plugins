@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import type { Identity } from "./identity.ts";
 import { recordCodexCapacity } from "../../pi-context-window/config.ts";
 import { recordAudioInput } from "./audio.ts";
+import { recordPersistent } from "./persistent.ts";
 import { nativeCodexIntro } from "./prompt.ts";
 
 const fields = ["slug", "use_responses_lite", "supports_reasoning_summaries", "supports_reasoning_summary_parameter",
@@ -79,6 +80,7 @@ export class Catalog {
         // Context settings cap each model's budget at the most Codex accepts.
         recordCodexCapacity(model.slug, model.max_context_window);
         recordAudioInput(model.slug, model.input_modalities);
+        recordPersistent(model.slug, model.supported_reasoning_levels, model.model_messages);
         return { ...Object.fromEntries(fields.filter(key => key in model).map(key => [key, model[key]])),
           codex_intro: nativeCodexIntro(model) };
       });
