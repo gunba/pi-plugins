@@ -178,14 +178,19 @@ const __describe = async name => Object.hasOwn(__saved, name) ? __saved[name].de
 ` : "";
   const run = saved.length ? `(async (tools, ALL_TOOLS, searchTools, describeTool) => {\n${body}\n})(__tools, [...ALL_TOOLS, ...__entries], __search, __describe)`
     : `(async (tools) => {\n${body}\n})(__tools)`;
-  return `${options}\n${savedTools}const __call = async (target, name, args) => {
+  return `${options}\n${savedTools}const __call = async (operation, args) => {
   let outcome;
-  try { outcome = await target[name](args); } catch (e) { return {error: String(e.message ?? e)}; }
+  try { outcome = await operation(args); } catch (e) { return {error: String(e.message ?? e)}; }
   if (outcome[1]) { text(outcome[0]); exit(); }
   return outcome[0];
 };
+const __missing = e => async () => ({error: String(e.message ?? e)});
+const __operation = value => typeof value !== "function" ? value : new Proxy(() => {}, {
+  get(_, property) { try { return __operation(value[property]); } catch (e) { return __missing(e); } },
+  apply(_, self, [args]) { return __call(value, args); },
+});
 const __tools = new Proxy({...tools}, {get(target, name) {
-    if (String(name).startsWith("chrome_devtools_") || String(name).startsWith("mcp__")) return target[name];
+    if (/^(chrome_devtools_|mcp(__|$))/i.test(String(name))) return tools[name];
 ${saved.length ? `    if (typeof name === "string" && !(name in target) && Object.hasOwn(__saved, name)) return async args => {
       const tool = __saved[name];
       let program;
@@ -195,12 +200,12 @@ ${saved.length ? `    if (typeof name === "string" && !(name in target) && Objec
       catch (e) { return {error: \`Saved tool \${name} (\${tool.file}) failed: \${e.message ?? e}\`}; }
     };
     if (name === "tool_search" && name in target) return async args => {
-      const found = await __call(target, name, args);
+      const found = await __call(target[name], args);
       const saved = found && !found.error ? __matching(args?.query ?? "", 0.5).slice(0, args?.limit ?? 5) : [];
       return saved.length ? {...found, saved} : found;
     };
-` : ""}    if (typeof name === "string" && !(name in target)) return async () => ({error: \`No operation \${name}. Find one with searchTools(query).\`});
-    return args => __call(target, name, args);
+` : ""}    if (typeof name === "string" && !(name in target)) { try { return __operation(tools[name]); } catch (e) { return __missing(e); } }
+    return args => __call(target[name], args);
   }});
 return await ${run};`;
 }
@@ -299,7 +304,8 @@ async function limited(name: string, options: ExecuteToolOptions | undefined, ca
 function context(ctx: ExtensionToolContext, terminate: () => void, background: (call: { watch: string; command: string }) => void,
   terse: (call: { name: string; description: string }) => void): ExtensionToolContext {
   return Object.create(ctx, {
-    tools: { value: ctx.tools.map(scriptTool) },
+    // Pi reads the tools again once a namespace that was connecting has them.
+    tools: { get: () => ctx.tools.map(scriptTool) },
     executeTool: { value: async (...args: Parameters<ExtensionToolContext["executeTool"]>) => {
       const [name, params] = args;
       const said = (params as { description?: unknown } | undefined)?.description, description = typeof said === "string" ? said.trim() : "";
