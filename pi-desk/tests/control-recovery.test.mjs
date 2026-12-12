@@ -126,6 +126,33 @@ test("a conversation whose process leaves a read unanswered shows its saved mess
 	} finally { t.mock.restoreAll(); await host.close(); rmSync(root, { recursive: true, force: true }); }
 });
 
+for (const [type, kind] of [["detached", "close"], ["fatal", "compact"]]) {
+	test(`a worker lost during ${kind} interrupts the control without waiting for Resume`, async () => {
+		const root = mkdtempSync(join(tmpdir(), "desk-control-loss-"));
+		const host = new DeskHost({ cwd: root, agentDir: root, dataDir: root, port: 0 });
+		try {
+			await host.start();
+			const key = randomUUID(), id = randomUUID();
+			const worker = { instance: randomUUID(), close: async () => {} };
+			const managed = { worker, initialized: true, view: { key, state: "ready", cwd: root, created: 1 } };
+			host.sessions.set(key, managed);
+			host.workerEvent(key, { type: "control", control: { id, kind, state: "running", generation: "", started: 1 } });
+			let failure;
+			if (kind === "close") void host.waitForControl(key, id).catch(error => { failure = error; });
+			host.workerEvent(key, { type, error: "Worker stopped" });
+			assert.equal(managed.view.state, "failed");
+			const [control] = managed.view.controls;
+			assert.equal(control.id, id);
+			assert.equal(control.state, "interrupted");
+			assert.match(control.error, /not replayed/);
+			if (kind === "close") {
+				await Promise.resolve();
+				assert.equal(failure?.message, control.error);
+			}
+		} finally { await host.close(); rmSync(root, { recursive: true, force: true }); }
+	});
+}
+
 test("host recovery preserves an unfinished control as uncertain without replaying it", () => {
 	const root = mkdtempSync(join(tmpdir(), "desk-control-catalog-"));
 	try {

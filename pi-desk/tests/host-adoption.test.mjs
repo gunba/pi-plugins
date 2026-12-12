@@ -72,6 +72,29 @@ test("host adoption preserves activation and recovers sent input without replay 
 	assert.deepEqual(managed.view.inputs, []);
 });
 
+test("a replacement worker is not blocked by controls that died with the previous process", { timeout: 20000 }, async t => {
+	const root = mkdtempSync(join(tmpdir(), "desk-control-resume-")), data = join(root, "desk"), key = randomUUID();
+	const host = new DeskHost({ cwd: root, agentDir: root, dataDir: data, port: 0 });
+	await host.start();
+	const worker = new SessionWorker({ cwd: root, agentDir: root }, () => {}, { directory: data, key, module });
+	t.after(async () => {
+		await host.close();
+		await waitFixtureExit(worker.pid);
+		await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
+	});
+	await worker.start();
+	await worker.detach();
+	const done = { id: randomUUID(), kind: "reload", generation: "old", started: 1, state: "completed" };
+	const lost = { id: randomUUID(), kind: "compact", generation: "old", started: 2, state: "running" };
+	const previous = { view: { key, cwd: root, created: 1, state: "failed", controls: [done, lost] } };
+	host.sessions.set(key, previous);
+	host.createSession(root, undefined, previous);
+	const { view } = await host.waitForSession(key);
+	assert.deepEqual(view.controls[0], done);
+	assert.equal(view.controls[1].id, lost.id);
+	assert.equal(view.controls[1].state, "interrupted");
+});
+
 test("adoption-only attachment never cold-starts a missing actor", async () => {
 	const root = mkdtempSync(join(tmpdir(), "desk-adopt-only-"));
 	try {
