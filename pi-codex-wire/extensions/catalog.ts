@@ -2,11 +2,12 @@ import { object, type JsonObject } from "./diagnostics.ts";
 import { createHash } from "node:crypto";
 import type { Identity } from "./identity.ts";
 import { recordCodexCapacity } from "../../pi-context-window/config.ts";
+import { recordAudioInput } from "./audio.ts";
 import { nativeCodexIntro } from "./prompt.ts";
 
 const fields = ["slug", "use_responses_lite", "supports_reasoning_summaries", "supports_reasoning_summary_parameter",
   "default_reasoning_summary", "default_reasoning_level", "supported_reasoning_levels", "support_verbosity", "default_verbosity",
-  "multi_agent_reasoning_effort", "supports_image_detail_original", "service_tiers", "default_service_tier"];
+  "multi_agent_reasoning_effort", "supports_image_detail_original", "service_tiers", "default_service_tier", "input_modalities"];
 
 /** Codex 0.159.1 models-manager/src/{manager,model_info}.rs.
  * Metadata lookup is not an entitlement check and never changes the model ID.
@@ -77,6 +78,7 @@ export class Catalog {
         if (typeof model.slug !== "string" || !model.slug) throw new Error("Invalid Codex model catalog; no inference was sent");
         // Context settings cap each model's budget at the most Codex accepts.
         recordCodexCapacity(model.slug, model.max_context_window);
+        recordAudioInput(model.slug, model.input_modalities);
         return { ...Object.fromEntries(fields.filter(key => key in model).map(key => [key, model[key]])),
           codex_intro: nativeCodexIntro(model) };
       });

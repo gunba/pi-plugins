@@ -181,6 +181,30 @@ test('native image detail normalizes messages and tool results without changing 
   }
 });
 
+test('recordings go to models that listen as input_audio, and as a note to others, in messages and tool results', () => {
+  const recording = { type: 'input_image', image_url: 'data:audio/mpeg;base64,SUQz', detail: 'auto' };
+  const image = { type: 'input_image', image_url: 'data:image/png;base64,eA==', detail: 'auto' };
+  const input = freeze(body({ input: [
+    { role: 'user', content: [{ type: 'input_text', text: 'listen' }, recording] },
+    { type: 'function_call_output', call_id: 'f', output: [recording, image] },
+  ] }));
+  const parts = result => result.input.filter(item => item.role === 'user' || item.call_id).map(item => item.content ?? item.output);
+  for (const lite of [false, true]) {
+    const audio = { type: 'input_audio', audio_url: 'data:audio/mpeg;base64,SUQz' };
+    const listening = parts(shapeModelBody(input, metadata({ use_responses_lite: lite, input_modalities: ['text', 'image', 'audio'] })));
+    assert.deepEqual(listening[0], [{ type: 'input_text', text: 'listen' }, audio]);
+    assert.deepEqual(listening[1][0], audio);
+    assert.equal(listening[1][1].type, 'input_image');
+    const note = { type: 'input_text', text: "[A recording was left out: this model can't listen to audio.]" };
+    const deaf = parts(shapeModelBody(input, metadata({ use_responses_lite: lite, input_modalities: ['text', 'image'] })));
+    assert.deepEqual([deaf[0][1], deaf[1][0]], [note, note]);
+  }
+  // Without the catalog's input formats, the models known to listen still get audio.
+  const known = shapeModelBody(freeze({ ...body({ input: [{ role: 'user', content: [recording] }] }), model: 'gpt-6.3-astra' }), metadata({ slug: 'gpt-6.3-astra' }));
+  assert.equal(known.input.find(item => item.role === 'user').content[0].type, 'input_audio');
+  assert.equal(input.input[0].content[1].type, 'input_image', 'stored history is unchanged');
+});
+
 test('lite moves tools and instructions to input and retains native reasoning/include', () => {
   const input = freeze(body({
     input: [

@@ -14,6 +14,11 @@ anything else. Sending 50 KB of a long output cost about 12,000 tokens, kept in 
   needs; only the program's own result is excerpted.
 - **`read`** pages through a file as Pi's read does: 2,000 lines or 50 KB at a time, then an offset to continue. PDF
   and Office files are read as text, or a page as an image with `page` (pi-show's "Reading documents").
+- **Audio files** (WAV, MP3, M4A, WebM, Ogg) are attached to `read`'s result for a model that listens to audio (Codex
+  models whose catalog lists audio input, such as GPT-6.3 Astra), up to 20 MB and, where ffprobe is installed, 20
+  minutes; inside a program, the recording goes with the program's result. Other models get an error that names one
+  that can. Requests to a model that can't listen leave earlier recordings out, as do requests after a provider
+  rejected one (Codex answers "We couldn't read the audio input." or "The audio input is too long.").
 - **Images** from `read` are shrunk to at most 1.5 MB each, within Pi's own limit of 2,000 pixels a side, because every
   request resends every image in the conversation. The file on disk is untouched.
 - **Missing paths** in a failed `read`, `grep`, `ls`, `find`, `edit` or `write` get a hint naming files with that name

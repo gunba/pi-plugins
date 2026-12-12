@@ -2,8 +2,10 @@ import {
   createCodemodeExtension, createToolSearchExtension,
   type ExecuteToolOptions, type ExtensionAPI, type ExtensionFactory, type ExtensionToolContext, type ToolDefinition, type ToolInfo,
 } from "@earendil-works/pi-coding-agent";
+import type { ImageContent } from "@earendil-works/pi-ai";
 import { Type, type TSchema } from "typebox";
 import { RUN_PROGRAM, visibleSaved, type ProgramRun, type SavedTool } from "./saved.ts";
+import { isAudio } from "../pi-codex-wire/extensions/audio.ts";
 
 const ERROR = Type.Object({ error: Type.String() });
 const OBJECT = Type.Record(Type.String(), Type.Unknown());
@@ -43,7 +45,7 @@ export const requestDescription = (others: readonly string[]) => `Run a JavaScri
 - Paths are relative to the working folder. Write valid JavaScript: every object field needs key:value. In template literals, escape \` and \${, or use quoted strings.
 - Before repeating a change over many files, make it once and check it.
 Core operations:
-read({path,offset?,limit?,page?}) -> the whole text (PDF and Office too), the lines asked (from 1), or an image; page: a PDF/Office page image.
+read({path,offset?,limit?,page?}) -> the whole text (PDF and Office too), the lines asked (from 1), or an image; page: a PDF/Office page image; audio: you hear it.
 bash({command,wait?,warn?,progress?}) -> {output,exit_code,truncated,full_output_path?,wall_time_seconds,running?}. After wait s (max 60) it runs on, waking you when done; never add timeout. progress: a command printing progress; warn: s between wakes.
 edit({path,edits:[{oldText,newText}]}) -> text. Each oldText must occur once in the original file; edits must not overlap.
 write({path,content}) -> text. Creates folders; replaces the file: for new files and full rewrites.
@@ -333,10 +335,12 @@ async function limited(name: string, options: ExecuteToolOptions | undefined, ca
 
 /**
  * All nested operations still pass through Pi's validation, guards, approvals and Desk events. `background` hears of
- * each bash call still running when its wait ended, which returned only the output so far.
+ * each bash call still running when its wait ended, which returned only the output so far. `heard` gets each recording
+ * an operation returns (read of an audio file): a program can show images but not audio, so the recording goes with the
+ * program's result.
  */
 function context(ctx: ExtensionToolContext, terminate: () => void, background: (call: { watch: string; command: string }) => void,
-  terse: (call: { name: string; description: string }) => void): ExtensionToolContext {
+  terse: (call: { name: string; description: string }) => void, heard: (recording: ImageContent) => void): ExtensionToolContext {
   return Object.create(ctx, {
     // Pi reads the tools again once a namespace that was connecting has them.
     tools: { get: () => ctx.tools.map(scriptTool) },
@@ -347,6 +351,7 @@ function context(ctx: ExtensionToolContext, terminate: () => void, background: (
       const call = (options?: ExecuteToolOptions) => name === "read" ? readWhole(ctx, params, options) : ctx.executeTool(name, params, options);
       const outcome = UNLIMITED.has(name) ? await call(args[2]) : await limited(name, args[2], call);
       if (outcome.result.terminate) terminate();
+      for (const part of outcome.result.content) if (isAudio(part)) heard(part);
       if (external(args[0])) return outcome;
       const result = outcome.result;
       const text = result.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n");
@@ -372,7 +377,7 @@ export function createStructuredToolExtension(): ExtensionFactory {
       const callable = new Set(ctx.tools.map(tool => tool.name));
       const saved = visibleSaved(ctx.cwd, ctx.sessionManager.getBranch(), callable), running: { watch: string; command: string }[] = [];
       const terse: { name: string; description: string }[] = [];
-      const grouped: Record<string, Record<string, string>> = {};
+      const grouped: Record<string, Record<string, string>> = {}, heard = new Set<ImageContent>();
       const namespaced = pi.getAllTools().filter(tool => tool.namespace && callable.has(tool.name));
       for (const tool of namespaced) if (!tool.name.startsWith(`${tool.namespace!.name}__`)) grouped[tool.namespace!.name] = {};
       for (const tool of namespaced) {
@@ -380,7 +385,7 @@ export function createStructuredToolExtension(): ExtensionFactory {
         if (members) members[tool.name.startsWith(prefix) ? tool.name.slice(prefix.length) : tool.name] = tool.name;
       }
       const result = await definition.execute(id, { code: script(code, saved, grouped) }, signal, update,
-        context(ctx, () => { terminate = true; }, call => running.push(call), call => terse.push(call)));
+        context(ctx, () => { terminate = true; }, call => running.push(call), call => terse.push(call), recording => heard.add(recording)));
       // Keep native failure diagnostics, image attachments, spill paths and nested-call metadata.
       const content = result.content.slice(1);
       const value = content.length === 1 && content[0]?.type === "text" ? content[0].text : undefined;
@@ -400,7 +405,7 @@ export function createStructuredToolExtension(): ExtensionFactory {
       // ("v", "w"), each call copying the last, until the descriptions said nothing.
       const vague = watched || !terse.length ? [] : [{ type: "text" as const, text: `${terse.length} operation${terse.length === 1 ? "" : "s"} had no description or a one-word one: ${terse.slice(0, 5)
         .map(call => `${call.name} ${call.description ? JSON.stringify(call.description.slice(0, 40)) : "(none)"}`).join(", ")}${terse.length > 5 ? ", …" : ""}. Jordan follows your work by these: give each operation a short sentence on what it does.` }];
-      return { ...result, content: [...content, ...note, ...still, ...vague], structuredContent: data, ...(terminate ? { terminate: true } : {}) };
+      return { ...result, content: [...content, ...note, ...still, ...vague, ...heard], structuredContent: data, ...(terminate ? { terminate: true } : {}) };
     };
     // pi-watch's program watches run programs between turns, with the context of the agent's latest call.
     let runs = 0;

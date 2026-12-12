@@ -3,6 +3,7 @@ import test from "node:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
 import extension, { readTool } from "../extensions/index.ts";
 import { ArtifactStore } from "../extensions/artifacts.ts";
 
@@ -30,6 +31,42 @@ test("read is Pi's read, with page for documents: 2000 lines, then an offset to 
   assert.deepEqual(Object.keys(read.parameters.properties).sort(), ["limit", "offset", "page", "path"]);
   const past = await read.execute("id", { path: "long.txt", offset: 3000 }, undefined, undefined, f.ctx);
   assert.equal(past.content[0].text, "[The file has 2500 lines; offset 3000 is past the end. Nothing more to read.]");
+});
+
+/** A mono WAV file of silence, 16-bit at 8 kHz unless given another rate and sample size. */
+function wav(seconds, rate = 8000, bytesPerSample = 2) {
+  const bytes = rate * bytesPerSample * seconds, head = Buffer.alloc(44);
+  head.write("RIFF", 0, "latin1"); head.writeUInt32LE(36 + bytes, 4); head.write("WAVEfmt ", 8, "latin1");
+  head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22); head.writeUInt32LE(rate, 24);
+  head.writeUInt32LE(rate * bytesPerSample, 28); head.writeUInt16LE(bytesPerSample, 32); head.writeUInt16LE(8 * bytesPerSample, 34);
+  head.write("data", 36, "latin1"); head.writeUInt32LE(bytes, 40);
+  return Buffer.concat([head, Buffer.alloc(bytes, bytesPerSample === 1 ? 0x80 : 0)]);
+}
+const astra = { provider: "openai-codex", id: "gpt-6.3-astra", name: "GPT-6.3 Astra" };
+const ffprobe = spawnSync("ffprobe", ["-version"]).error === undefined;
+
+test("read attaches a recording for a model that listens, and refuses one it can't send", async t => {
+  const f = await fixture(t);
+  const read = f.tools.get("read"), ctx = model => ({ ...f.ctx, model });
+  await writeFile(join(f.cwd, "note.wav"), wav(2));
+  const result = await read.execute("id", { path: "note.wav" }, undefined, undefined, ctx(astra));
+  assert.match(result.content[0].text, ffprobe ? /^Recording note\.wav \(0 min 2 s, 0\.0 MB\) is attached/ : /^Recording note\.wav \(0\.0 MB\) is attached/);
+  assert.deepEqual({ ...result.content[1], data: Buffer.from(result.content[1].data, "base64").equals(wav(2)) },
+    { type: "image", mimeType: "audio/wav", data: true });
+  assert.equal(result.structuredContent, result.content[0].text);
+  await assert.rejects(read.execute("id", { path: "note.wav" }, undefined, undefined, ctx({ provider: "anthropic", id: "claude-opus-5-5", name: "Claude Opus 5.5" })),
+    /Claude Opus 5\.5 can't listen to audio\. GPT-6\.3 Astra can/);
+  await writeFile(join(f.cwd, "fake.mp3"), "not audio at all");
+  await assert.rejects(read.execute("id", { path: "fake.mp3" }, undefined, undefined, ctx(astra)), /fake\.mp3 is not WAV, MP3, M4A, WebM or Ogg audio/);
+  await writeFile(join(f.cwd, "big.wav"), Buffer.concat([wav(0), Buffer.alloc(21 * 1024 * 1024)]));
+  await assert.rejects(read.execute("id", { path: "big.wav" }, undefined, undefined, ctx(astra)), /big\.wav is 21\.0 MB, over the 20 MB limit/);
+});
+
+test("read refuses a recording longer than 20 minutes", { skip: !ffprobe && "measuring a recording's length needs ffprobe" }, async t => {
+  const f = await fixture(t);
+  await writeFile(join(f.cwd, "long.wav"), wav(21 * 60, 1000, 1));
+  await assert.rejects(f.tools.get("read").execute("id", { path: "long.wav" }, undefined, undefined, { ...f.ctx, model: astra }),
+    /long\.wav is 21 min 0 s long; a model listens to at most 20 minutes/);
 });
 
 test("cancelled reads stop", async t => {

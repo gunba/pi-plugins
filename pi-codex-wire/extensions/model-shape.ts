@@ -10,6 +10,7 @@
 import { createHash } from "node:crypto";
 import { uuidv7 } from "@earendil-works/pi-ai";
 import { annotateItems, uuid7, type ItemHistory, type Turn } from "./history.ts";
+import { AUDIO_LEFT_OUT, hearsAudio } from "./audio.ts";
 
 type ObjectValue = Record<string, unknown>;
 
@@ -103,11 +104,18 @@ function toolCatalog(values: unknown[], lite: boolean): ObjectValue[] {
   return output;
 }
 
-function normalizeImages(content: unknown, lite: boolean, originalSupported: boolean): void {
+function normalizeImages(content: unknown, lite: boolean, originalSupported: boolean, listens: boolean): void {
   if (!Array.isArray(content)) return;
   for (const value of content) {
     const item = object(value, "content item");
     if (item.type !== "input_image") continue;
+    // A recording travels through Pi as an image of type audio/* (audio.ts).
+    if (typeof item.image_url === "string" && /^data:audio\//i.test(item.image_url)) {
+      const url = item.image_url;
+      for (const key of Object.keys(item)) delete item[key];
+      Object.assign(item, listens ? { type: "input_audio", audio_url: url } : { type: "input_text", text: AUDIO_LEFT_OUT });
+      continue;
+    }
     if (lite) delete item.detail;
     else if (item.detail === "original" && !originalSupported) item.detail = "high";
   }
@@ -164,12 +172,14 @@ export function shapeModelBody(body: ObjectValue, metadata: ObjectValue, threadI
   const result = structuredClone(body);
   const lite = booleanField(metadata.use_responses_lite, false, "use_responses_lite");
   const originalSupported = booleanField(metadata.supports_image_detail_original, false, "supports_image_detail_original");
+  const listens = Array.isArray(metadata.input_modalities) ? metadata.input_modalities.includes("audio")
+    : hearsAudio({ provider: "openai-codex", id: metadata.slug });
   for (const value of array(result.input ?? [], "input")) {
     const item = object(value, "input item");
     if (item.type === "message" || (item.type === undefined && typeof item.role === "string")) {
-      normalizeImages(item.content, lite, originalSupported);
+      normalizeImages(item.content, lite, originalSupported, listens);
     } else if (item.type === "function_call_output" || item.type === "custom_tool_call_output") {
-      normalizeImages(item.output, lite, originalSupported);
+      normalizeImages(item.output, lite, originalSupported, listens);
     }
     const prefix = item.type === "custom_tool_call" ? "ctc_" : item.type === "function_call" ? "fc_" : undefined;
     // Pi can replay a stored function call as a grammar/custom call. Item IDs

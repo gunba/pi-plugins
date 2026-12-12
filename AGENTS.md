@@ -55,6 +55,20 @@ broken: stop and tell Jordan what failed in one plain sentence.
 6. Tell Jordan the version, which computers run it, and which open
    conversations still need a restart to pick up plugin changes. Done.
 
+# Following Pi
+
+`.github/workflows/pi-update.yml` pins each new release of Pi and of the Claude
+sign-in extension and publishes Desk when the checks pass. GitHub runs its hourly
+schedule only a few times a day, so the Pi Desk Developer conversation on Jordan's
+desktop runs `~/.local/share/pi-desk-dev/tools/pi-follow.sh` every 15 minutes in a
+watch; it starts the workflow once for each new release and wakes the conversation
+when the versions change. Passing tests do not show that Desk supports a release.
+For each one, read Pi's CHANGELOG entry and check every change that touches
+codemode, the extension API, tools, providers or models against the plugins; add
+new models to `pi-context-window/config.ts` and support their features; have a
+Gemini Neon helper review the update; release the fixes and confirm them in a new
+conversation; then tell Jordan.
+
 Running conversations keep the code they started with. Plugin fixes (command
 guard, tools, providers) reach a conversation only after it restarts: idle ones
 have **Settings & tools → Conversation → Restart on Desk <version>** (or

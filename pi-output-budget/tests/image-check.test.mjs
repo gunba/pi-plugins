@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { crc32, deflateSync } from "node:zlib";
-import { imageDamage, imageRejections, withoutUnreadableImages } from "../extensions/image-check.ts";
+import { audioRejections, imageDamage, imageRejections, withoutUnreadableImages } from "../extensions/image-check.ts";
 
 function png(width = 32, height = 32) {
 	const chunk = (type, body) => { const head = Buffer.alloc(8); head.writeUInt32BE(body.length); head.write(type, 4, "latin1");
@@ -40,4 +40,24 @@ test("requests leave out damaged images and those in a turn the provider rejecte
 	assert.match(result[2].content[0].text, /could not be read and was left out: PNG chunk IDAT/);
 	assert.match(result[4].content[0].text, /provider could not process it/);
 	assert.equal(withoutUnreadableImages(messages.slice(0, 2), []), undefined, "nothing to change returns undefined");
+});
+
+test("recordings reach only models that listen, and are left out after a rejection that names audio", () => {
+	const recording = { type: "image", data: "UklGRg==", mimeType: "audio/wav" };
+	const picture = { type: "image", data: png().toString("base64"), mimeType: "image/png" };
+	const messages = [
+		{ role: "toolResult", timestamp: 1, content: [{ type: "text", text: "Recording a.wav" }, recording] },
+		{ role: "assistant", timestamp: 2, stopReason: "stop", content: [] },
+		{ role: "toolResult", timestamp: 3, content: [recording, picture] },
+		{ role: "assistant", timestamp: 4, stopReason: "error", errorMessage: "400 Invalid audio: could not decode input_audio", content: [] },
+	];
+	const branch = messages.map(message => ({ type: "message", message }));
+	assert.deepEqual([audioRejections(branch), imageRejections(branch)], [[4], []]);
+	assert.equal(withoutUnreadableImages(messages, [], true, []), undefined, "a model that listens gets every recording");
+	const deaf = withoutUnreadableImages(messages, [], false, []);
+	assert.deepEqual([deaf[0].content[1], deaf[2].content[0]], Array(2).fill({ type: "text", text: "[A recording was left out: this model can't listen to audio.]" }));
+	assert.equal(deaf[2].content[1], picture, "images stay");
+	const rejected = withoutUnreadableImages(messages, [], true, audioRejections(branch));
+	assert.equal(rejected[0], messages[0], "a recording the provider took earlier stays");
+	assert.deepEqual(rejected[2].content, [{ type: "text", text: "[A recording was left out: the model's provider could not process it.]" }, picture]);
 });

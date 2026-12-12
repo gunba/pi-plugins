@@ -196,6 +196,18 @@ test("a program reaches a namespace that is still connecting, namespace members 
     recalled: "recalled", spelled: "probe value", missing: undefined, namespace: undefined });
 });
 
+test("a recording an operation returns in a program goes with the program's result, once", async t => {
+  const recording = { type: "image", data: "UklGRg==", mimeType: "audio/wav" };
+  const h = await harness(t, pi => pi.registerTool({ name: "listen_fixture", label: "listen", exposure: "codemode", description: "Recording fixture",
+    parameters: Type.Object({}), async execute() {
+      return { content: [{ type: "text", text: "Recording a.wav is attached" }, recording], details: {}, structuredContent: "Recording a.wav is attached" };
+    } }));
+  const result = await h.run(`const first = await tools.listen_fixture({}); await tools.listen_fixture({}); return first;`);
+  assert.equal(result.isError, false, JSON.stringify(result.content));
+  assert.equal(result.content[0].text, "Recording a.wav is attached");
+  assert.deepEqual(result.content.filter(part => part.type === "image"), [recording]);
+});
+
 test("large returned data keeps the output excerpt and full artifact", async t => {
   const h = await harness(t);
   const result = await h.run(`return Array.from({length: 4000}, (_, i) => ({line: i, text: "x".repeat(30)}));`);

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { crc32 } from "node:zlib";
+import { AUDIO_LEFT_OUT, isAudio } from "../../pi-codex-wire/extensions/audio.ts";
 
 /**
  * Why an image file cannot be read, or undefined when its structure is sound: PNG chunk CRCs and IEND, JPEG start
@@ -34,6 +35,7 @@ export const DAMAGED_IMAGE_NOTE = (reason: string) => `[An attached image could 
 type Content = { type: string; data?: string; mimeType?: string; text?: string };
 type Message = { role: string; content?: unknown; timestamp?: number; stopReason?: string; errorMessage?: string };
 const REJECTED = /could not process image|invalid[_ ]image|image (?:is )?(?:invalid|corrupt|unsupported|could not be (?:processed|decoded))|unsupported image/i;
+const REJECTED_AUDIO = /\baudio\b/i;
 const checked = new Map<string, string | undefined>();
 // The same image is the same object in every request of a conversation: looked up without hashing it again.
 const verdicts = new WeakMap<Content, string | undefined>();
@@ -55,21 +57,32 @@ function damageByContent(image: Content): string | undefined {
 }
 /**
  * Images left out of the provider request, never the session: damaged ones, and those sent in a turn the provider
- * rejected for an image, so one bad file cannot make every later request in the conversation fail.
+ * rejected for an image, so one bad file cannot make every later request in the conversation fail. Recordings, which
+ * travel as images of type audio/*, are left out of requests to a model that can't listen (listens false) and after a
+ * rejection that names audio, but are not checked for damage: read accepts only the formats Codex sends.
  */
-export function withoutUnreadableImages<T extends Message>(messages: T[], rejectedAt: number[]): T[] | undefined {
+export function withoutUnreadableImages<T extends Message>(messages: T[], rejectedAt: number[], listens = false,
+	audioRejectedAt: number[] = []): T[] | undefined {
 	// The turn a rejection answered: after the last request that succeeded before it.
-	const windows = rejectedAt.map(at => {
+	const turns = (times: number[]) => times.map(at => {
 		const before = messages.filter(message => message.role === "assistant" && message.stopReason !== "error" && (message.timestamp ?? 0) < at);
 		return [Math.max(0, ...before.map(message => message.timestamp ?? 0)), at] as const;
 	});
+	const windows = turns(rejectedAt), audioWindows = turns(audioRejectedAt);
+	const within = (message: Message, spans: (readonly [number, number])[]) =>
+		spans.some(([from, to]) => (message.timestamp ?? 0) > from && (message.timestamp ?? 0) <= to);
 	let changed = false;
 	const next = messages.map(message => {
 		if (!Array.isArray(message.content) || !message.content.some((part: Content) => part?.type === "image")) return message;
-		const rejected = windows.some(([from, to]) => (message.timestamp ?? 0) > from && (message.timestamp ?? 0) <= to);
+		const rejected = within(message, windows), rejectedAudio = within(message, audioWindows);
 		let replaced = false;
 		const content = (message.content as Content[]).map(part => {
 			if (part?.type !== "image") return part;
+			if (isAudio(part)) {
+				if (listens && !rejectedAudio) return part;
+				replaced = changed = true;
+				return { type: "text", text: listens ? "[A recording was left out: the model's provider could not process it.]" : AUDIO_LEFT_OUT };
+			}
 			const reason = rejected ? "the model's provider could not process it" : damageOf(part);
 			if (!reason) return part;
 			replaced = changed = true;
@@ -78,6 +91,11 @@ export function withoutUnreadableImages<T extends Message>(messages: T[], reject
 		return replaced ? { ...message, content } : message;
 	});
 	return changed ? next : undefined;
+}
+/** Timestamps of requests a provider rejected naming audio, from the session branch. */
+export function audioRejections(branch: readonly { type: string; message?: Message }[]): number[] {
+	return branch.flatMap(entry => entry.type === "message" && entry.message?.role === "assistant" && entry.message.stopReason === "error"
+		&& REJECTED_AUDIO.test(entry.message.errorMessage ?? "") ? [entry.message.timestamp ?? 0] : []);
 }
 /** Timestamps of requests a provider rejected because of an image, from the session branch. */
 export function imageRejections(branch: readonly { type: string; message?: Message }[]): number[] {
