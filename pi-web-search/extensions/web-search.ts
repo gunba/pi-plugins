@@ -6,7 +6,6 @@ import { isLocalUrl, readDirect } from "./direct.ts";
 import { renderSearchResult } from "./render.ts";
 import { parallelKey, saveParallelKey } from "./settings.ts";
 import { recordServiceUsage } from "../../pi-service-usage/index.ts";
-import { knownNumbers, learnedText, smuggledFigures, smugglingError } from "./smuggling.ts";
 export { parallelKey } from "./settings.ts";
 
 /**
@@ -23,8 +22,8 @@ const RESULT_CHARS = 1_200, RESULTS = 8;
 const PAGE_CHARS = 12_000;
 
 export const SEARCH_PARAMETERS = Type.Object({
-	goal: Type.String({ minLength: 1, description: "What to find, as a sentence: the evidence, not the answer you expect." }),
-	queries: Type.Array(Type.String({ minLength: 1 }), { minItems: 1, description: "2–3 keyword searches of 3–6 words, without a figure or conclusion you expect." }),
+	goal: Type.String({ minLength: 1, description: "What to find, as a sentence." }),
+	queries: Type.Array(Type.String({ minLength: 1 }), { minItems: 1, description: "2–3 keyword searches of 3–6 words." }),
 }, { additionalProperties: false });
 export const FETCH_PARAMETERS = Type.Object({
 	urls: Type.Array(Type.String({ minLength: 1 }), { minItems: 1 }),
@@ -204,26 +203,7 @@ function distinct(pages: Page[]) {
 	return [...kept.values()];
 }
 
-/**
- * Per conversation: the numbers programs' calls returned in the current run (the conversation saves only a program's
- * own result), and the amounts a search was refused for, with the step (the model's replies so far) that asked. An
- * amount searched again in a later step, after the model has read why, runs: some can't be checked this way (a price in
- * an image, a named threshold such as a tax-free amount, a converted currency).
- */
-const programNumbers = new Map<string, Set<number>>();
-const refused = new Map<string, Map<number, number>>();
-
 export async function search(params: SearchParams, signal: AbortSignal | undefined, ctx: ExtensionContext, key = parallelKey(), mcp = client(key)): Promise<AgentToolResult<WebDetails>> {
-	const session = ctx.sessionManager.getSessionId(), branch = ctx.sessionManager.getBranch() as { type: string; message?: { role?: string } }[];
-	const known = knownNumbers(`${learnedText(branch as never)}\n${ctx.getSystemPrompt?.() ?? ""}`, new Set(programNumbers.get(session)));
-	const step = branch.filter(entry => entry.type === "message" && entry.message?.role === "assistant").length;
-	const told = refused.get(session) ?? new Map<number, number>();
-	const smuggled = smuggledFigures(params, known).filter(item => item.values.some(value => !(step > (told.get(value) ?? Infinity))));
-	if (smuggled.length) {
-		for (const item of smuggled) for (const value of item.values) if (!told.has(value)) told.set(value, step);
-		refused.set(session, told);
-		throw smugglingError(smuggled.map(item => item.figure));
-	}
 	const payload = remember(ctx, parse(await mcp.call("web_search", { objective: params.goal, search_queries: params.queries, ...callerArgs(ctx, key) }, timed(signal))));
 	return searchText({ pages: distinct(payload.results ?? []).slice(0, RESULTS), failures: failures(payload) });
 }
@@ -272,23 +252,13 @@ function publishSettings(pi: ExtensionAPI): void {
 export default function webSearchExtension(pi: ExtensionAPI): void {
 	// Another conversation may have saved or removed the key; agent_end keeps this one's page current.
 	pi.on("session_start", () => publishSettings(pi));
-	pi.on("agent_end", (_event, ctx) => { programNumbers.delete(ctx.sessionManager.getSessionId()); publishSettings(pi); });
-	pi.on("session_shutdown", (_event, ctx) => { programNumbers.delete(ctx.sessionManager.getSessionId()); refused.delete(ctx.sessionManager.getSessionId()); });
-	pi.on("tool_result", (event, ctx) => {
-		// A refused search names the figure it refused; that is no source for it.
-		if (!event.parentToolCallId || (event.toolName === "web_search" && event.isError)) return;
-		const session = ctx.sessionManager.getSessionId(), numbers = programNumbers.get(session) ?? new Set<number>();
-		knownNumbers(event.content.map(part => part.type === "text" ? part.text : "").join("\n"), numbers);
-		if (event.structuredContent !== undefined) knownNumbers(JSON.stringify(event.structuredContent), numbers);
-		programNumbers.set(session, numbers);
-	});
+	pi.on("agent_end", () => publishSettings(pi));
 	pi.registerTool({
 		name: "web_search",
 		label: "Web search",
 		description: `Search the web for current facts. Returns up to ${RESULTS} ranked pages with excerpts focused on the goal, which often answer it without reading the page; programs get {pages, failures}.`,
 		promptSnippet: "Search the web",
-		promptGuidelines: ["Read pages with web_fetch, not curl, which many sites answer with a bot check. One web_search per question: its queries are searched together. Cite sources as Markdown links.",
-			"Search for evidence, not the answer you expect: leave guessed figures and conclusions out of goals and queries, and work out an unpublished figure from the data you find."],
+		promptGuidelines: ["Read pages with web_fetch, not curl, which many sites answer with a bot check. One web_search per question: its queries are searched together. Cite sources as Markdown links."],
 		parameters: SEARCH_PARAMETERS,
 		renderResult: renderSearchResult,
 		execute: (_id, params, signal, _update, ctx) => search(params as SearchParams, signal, ctx),
