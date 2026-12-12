@@ -198,8 +198,8 @@ export function summarizeFromCache(pi: ExtensionAPI, ctx: ExtensionContext, mode
 export const OMITTED_RESULT = "[This tool result was left out to fit the summary request.]";
 
 /**
- * The messages, made to fit within budget tokens by Pi's estimate. The oldest tool results are left out first, then
- * the oldest messages, each with the tool results that answer it. An earlier summary at the start stays.
+ * Shrink towards the token budget using Pi's estimate. Shorten the oldest tool results first, then drop the oldest
+ * messages with their tool results. An earlier summary at the start and the newest message group stay.
  */
 export function fitMessages(messages: AgentMessage[], budget: number): { messages: AgentMessage[]; results: number; dropped: number } {
 	const out = messages.slice(), sizes = out.map(message => estimateTokens(message));
@@ -209,13 +209,17 @@ export function fitMessages(messages: AgentMessage[], budget: number): { message
 		if (message.role !== "toolResult") continue;
 		const stub = { ...message, content: [{ type: "text" as const, text: OMITTED_RESULT }] };
 		const size = estimateTokens(stub);
+		if (size >= sizes[index]!) continue;
 		total += size - sizes[index]!; sizes[index] = size; out[index] = stub; results++;
 	}
 	const first = out[0]?.role === "compactionSummary" ? 1 : 0;
+	// The last message must stay with its tool call, even when they alone exceed the estimate.
+	let newest = out.length - 1;
+	while (newest > first && out[newest]!.role === "toolResult") newest--;
 	let start = first;
-	while (total > budget && start < out.length - 1) {
+	while (total > budget && start < newest) {
 		total -= sizes[start++]!;
-		while (start < out.length - 1 && out[start]!.role === "toolResult") total -= sizes[start++]!;
+		while (start < newest && out[start]!.role === "toolResult") total -= sizes[start++]!;
 	}
 	const dropped = start - first;
 	if (!dropped) return { messages: out, results, dropped };

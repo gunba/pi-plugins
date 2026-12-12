@@ -136,6 +136,25 @@ test('skills come back only when read since the previous compaction, counting th
  assert.doesNotMatch(compaction.summary, /### Skill: old/);
 });
 
+test('an overflow keeps the last tool calls paired and shortens only results larger than the notice', async () => {
+ const branch = chain([
+  message('u', { role: 'user', content: 'Run both' }),
+  message('a', { role: 'assistant', content: [call('t1', 'codemode', { code: 'x'.repeat(20_000) }), call('t2', 'codemode', {})],
+   provider: 'anthropic', usage, stopReason: 'toolUse' }),
+  message('r1', result('t1', 'ok')),
+  message('r2', result('t2', 'y'.repeat(4_000))),
+ ]);
+ const { hooks } = harness({ tools: ['codemode'] });
+ const { ctx, requests } = context(branch, reply('<summary>Done</summary>'), '/');
+ ctx.model = { ...ctx.model, contextWindow: 70_000 };
+ const { compaction } = await hooks.session_before_compact(event(branch, { reason: 'overflow' }), ctx);
+ const messages = requests[0].context.messages;
+ assert.deepEqual(messages.map(m => m.role), ['user', 'assistant', 'toolResult', 'toolResult', 'user']);
+ assert.deepEqual(messages[1].content.map(call => call.id), ['t1', 't2']);
+ assert.deepEqual(messages.slice(2, 4).map(m => [m.toolCallId, m.content[0].text]), [['t1', 'ok'], ['t2', OMITTED_RESULT]]);
+ assert.deepEqual(compaction.details.omitted, { toolResults: 1, messages: 1 });
+});
+
 test('without a usable cached request the whole conversation is sent again, cut to fit after an overflow', async () => {
  const big = 'x'.repeat(4_000);
  const branch = chain([
