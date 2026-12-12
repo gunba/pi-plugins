@@ -400,6 +400,38 @@ test("a watch starts after pruning released another branch's watch entries", asy
 });
 
 
+test("read uses Pi's first line for offset zero across page boundaries", async t => {
+  const h = await harness(t);
+  await writeFile(join(h.root, "lines.txt"), "a\n".repeat(2000) + "last");
+  const result = await h.run('return {count: (await tools.read({path:"lines.txt", offset:0})).split("\\n").length};');
+  assert.equal(data(result).count, 2001);
+});
+
+test("read keeps a literal continuation notice at the end of a file", async t => {
+  const h = await harness(t);
+  const original = "example\n\n[2 more lines in file. Use offset=4 to continue.]";
+  await writeFile(join(h.root, "example.txt"), original);
+  const result = await h.run(`
+    const whole = await tools.read({path:"example.txt"});
+    const exact = await tools.read({path:"example.txt", limit:3});
+    const first = await tools.read({path:"example.txt", limit:1});
+    return {whole, exact, first};`);
+  assert.deepEqual(data(result), { whole: original, exact: original, first: "example" });
+});
+
+test("read rejects an oversized UTF-8 range on its first page", async t => {
+  let reads = 0;
+  const h = await harness(t, pi => {
+    pi.on("tool_call", event => {
+      if (event.toolName === "read" && ++reads > 1) return { block: true, reason: "Unexpected extra page" };
+    });
+  });
+  await writeFile(join(h.root, "large.txt"), ("é".repeat(8192) + "\n").repeat(1024));
+  const result = await h.run('return await tools.read({path:"large.txt"});');
+  assert.equal(reads, 1);
+  assert.match(data(result).error, /over 16 MB/);
+});
+
 test("a program reads a long file whole, or exactly the lines it asks for", async t => {
   // An agent read a 1,347-line file, got Pi's first 50 KB page with its "Use offset=941 to continue" note, and wrote that
   // back over the file.

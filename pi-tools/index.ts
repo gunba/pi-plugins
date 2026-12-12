@@ -1,6 +1,6 @@
 import {
   createCodemodeExtension, createToolSearchExtension,
-  type ExecuteToolOptions, type ExtensionAPI, type ExtensionFactory, type ExtensionToolContext, type ToolDefinition, type ToolInfo,
+  type ExecuteToolOptions, type ExtensionAPI, type ExtensionFactory, type ExtensionToolContext, type ReadToolDetails, type ToolDefinition, type ToolInfo,
 } from "@earendil-works/pi-coding-agent";
 import { createHash } from "node:crypto";
 import type { ImageContent } from "@earendil-works/pi-ai";
@@ -283,16 +283,21 @@ const READ_LIMIT = 16 * 1024 * 1024;
 async function readWhole(ctx: ExtensionToolContext, params: unknown, options: Parameters<ExtensionToolContext["executeTool"]>[2]): Promise<Outcome> {
   const request = (params && typeof params === "object" ? params : {}) as { offset?: number; limit?: number };
   const pages: string[] = [];
-  let offset = request.offset ?? 1, wanted = request.limit, bytes = 0;
+  let offset = Math.max(1, request.offset ?? 1), wanted = request.limit, bytes = 0;
   for (let call = params; ;) {
     const outcome = await ctx.executeTool("read", call, options);
     if (outcome.isError || outcome.result.content.some(part => part.type === "image")) return outcome;
     const text = outcome.result.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n");
-    const truncation = (outcome.result.details as { truncation?: { content: string; truncated: boolean; outputLines: number; firstLineExceedsLimit?: boolean } } | undefined)?.truncation;
+    const truncation = (outcome.result.details as ReadToolDetails | undefined)?.truncation;
     if (truncation?.firstLineExceedsLimit) return { ...outcome, isError: true };
-    const page = truncation?.truncated ? truncation.content : text.replace(/\n\n\[\d+ more lines in file\. Use offset=\d+ to continue\.\]$/, "");
-    pages.push(page); bytes += page.length;
-    if (bytes > READ_LIMIT) return { ...outcome, isError: true, result: { ...outcome.result, content: [{ type: "text", text: "The file is over 16 MB; read it in parts with offset and limit." }] } };
+    // Pi adds its continuation notice beyond the requested lines. Inside the range it is file content.
+    let page = truncation?.truncated ? truncation.content : text;
+    if (!truncation?.truncated && wanted !== undefined && page.split("\n").length > wanted)
+      page = page.replace(/\n\n\[\d+ more lines in file\. Use offset=\d+ to continue\.\]$/, "");
+    // totalBytes covers the remaining selection. Each further page would read the whole file again.
+    const size = Buffer.byteLength(page);
+    if (bytes + (truncation?.totalBytes ?? size) > READ_LIMIT) return { ...outcome, isError: true, result: { ...outcome.result, content: [{ type: "text", text: "The file is over 16 MB; read it in parts with offset and limit." }] } };
+    pages.push(page); bytes += size + 1; // The newline between pages.
     if (wanted !== undefined) wanted -= truncation?.truncated ? truncation.outputLines : wanted;
     if (!truncation?.truncated || wanted !== undefined && wanted <= 0) {
       const whole = pages.join("\n");
