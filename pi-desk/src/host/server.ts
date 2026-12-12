@@ -16,7 +16,7 @@ import { sessionDisplay } from "./session-display.ts";
 import type { HostState, SessionView, WorkerInit, WorkerMessage } from "../shared/protocol.ts";
 import { PackageUpdates } from "./package-updates.ts";
 import { homeFolder } from "./local-path.ts";
-import { readSessionHeader, SessionCatalog } from "./session-files.ts";
+import { interruptedControls, readSessionHeader, SessionCatalog } from "./session-files.ts";
 import { SavedSessionIndex } from "./saved-sessions.ts";
 import { WorkerConnectionError, WorkerUnresponsiveError } from "./worker-errors.ts";
 import { HostControl, removeHostRecord, type HostStatus } from "./host-control.ts";
@@ -1008,6 +1008,7 @@ export class DeskHost {
 			...(adopt && existing?.replaceAfter ? { replacing: true, replaceAfter: existing.replaceAfter } : {}), view: { ...existing?.view, key, cwd: options.cwd, file: sessionFile,
 			created: existing?.view.created ?? Date.now(), state: "starting", error: undefined, unresponsive: undefined, unanswered: undefined, interrupted: false, kept: undefined, asleep: undefined, waiting: undefined,
 			reconnecting: adopt ? existing?.view.reconnecting : undefined,
+			controls: adopt ? existing?.view.controls : interruptedControls(existing?.view.controls),
 			snapshot: undefined, ui: undefined, historyReady: false, activation: adopt ? existing?.view.activation : randomUUID(), inputs: this.inputs!.pending(key) } };
 		this.sessions.set(key, managed);
 		this.events.emit({ type: "session", session: managed.view });

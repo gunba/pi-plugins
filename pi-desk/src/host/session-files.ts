@@ -18,6 +18,13 @@ export function readSessionHeader(file: string): { cwd: string; id: string } {
 	} finally { closeSync(fd); }
 }
 
+/** A worker that reconnects reports its own outcomes; a replacement cannot finish the previous worker's controls. */
+export function interruptedControls(controls: SessionView["controls"]): SessionView["controls"] {
+	return controls?.map(control => control.state === "running"
+		? { ...control, state: "interrupted", error: "The outcome was not recorded. Check saved history; this operation was not replayed." }
+		: control);
+}
+
 /** Small references/preferences only; Pi's JSONL files remain the transcript. */
 export class SessionCatalog {
 	private file: string;
@@ -31,9 +38,7 @@ export class SessionCatalog {
 			return { ...item, agentId: item.file && existsSync(item.file) ? readSessionHeader(item.file).id : item.agentId,
 				state: "closed", interrupted: item.state !== "closed" || item.interrupted === true,
 				working: item.state !== "closed" && item.working === true || undefined,
-				controls: item.controls?.map(control => control.state === "running"
-					? { ...control, state: "interrupted", error: "The host stopped before the outcome was recorded. Check saved history; this operation was not replayed." }
-					: control),
+				controls: interruptedControls(item.controls),
 				error: item.state === "closed" ? item.error : "Pi was interrupted. Resume to continue; unfinished work was not replayed." };
 		});
 	}
