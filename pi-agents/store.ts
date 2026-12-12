@@ -384,18 +384,21 @@ export class PartyStore {
 		const headers = Array.isArray(raw) ? raw.slice(0, MAX_MESSAGE_FILES + 1) as FileHeader[] : [];
 		checkFiles(headers.map(file => ({ ...file, data: "" })), true);
 		if (this.db.prepare("SELECT 1 FROM messages WHERE id=?").get(wire.id)) return { id: wire.id, accepted: true };
-		if (this.db.prepare("SELECT 1 FROM incoming_messages WHERE message=?").get(wire.id)) return;
+		const held = this.db.prepare("SELECT wire FROM incoming_messages WHERE message=? AND computer=?").get(wire.id, computer) as { wire: string } | undefined;
+		if (held) return this.finishParts(computer, wire.id, held.wire);
 		// Refused now rather than after the files arrive: the same checks run again when they have.
 		const sender = this.member(agentId(computer, wire.sender)), recipient = this.member(wire.recipient);
 		if (!this.computerOnline(computer) || sender?.computer !== computer || !recipient || recipient.computer || !this.messageCurrent({ ...wire, sender: agentId(computer, wire.sender) }))
 			return { id: wire.id, accepted: false, error: "Agent membership changed before delivery." };
 		if (recipient.cwd === "ChatGPT") return { id: wire.id, accepted: false, error: "This agent cannot receive files." };
+		const body = JSON.stringify(wire);
 		this.tx(() => {
 			this.db.prepare("DELETE FROM incoming_messages WHERE created<?").run(this.now() - 2 * 86_400_000);
 			this.db.exec("DELETE FROM incoming_files WHERE message NOT IN (SELECT message FROM incoming_messages); DELETE FROM incoming_parts WHERE message NOT IN (SELECT message FROM incoming_messages)");
-			this.db.prepare("INSERT INTO incoming_messages VALUES (?,?,?,?)").run(wire.id, computer, JSON.stringify({ ...input as object, files: undefined, parts: undefined }), this.now());
+			this.db.prepare("INSERT INTO incoming_messages VALUES (?,?,?,?)").run(wire.id, computer, body, this.now());
 			for (const file of headers) this.db.prepare("INSERT INTO incoming_files VALUES (?,?,?,?)").run(wire.id, file.name, file.size, file.sha256);
 		});
+		if (headers.every(file => file.size === 0)) return this.finishParts(computer, wire.id, body);
 	}
 	/** The next part this computer should ask a computer for: the first file of its oldest held message not yet whole. */
 	nextFilePart(computer: string): { message: string; name: string; offset: number } | undefined {
@@ -413,7 +416,7 @@ export class PartyStore {
 		const held = this.db.prepare("SELECT wire FROM incoming_messages WHERE message=? AND computer=?").get(part.message as string, computer) as { wire: string } | undefined;
 		if (!held || typeof part.name !== "string") return;
 		const drop = (error: string): DeliveryReceipt => {
-			this.tx(() => { for (const table of ["incoming_messages", "incoming_files", "incoming_parts"]) this.db.prepare(`DELETE FROM ${table} WHERE message=?`).run(part.message as string); });
+			this.clearParts(part.message as string);
 			return { id: part.message as string, accepted: false, error };
 		};
 		if (typeof part.error === "string") return drop(part.error.slice(0, 400));
@@ -423,17 +426,24 @@ export class PartyStore {
 		const data = Buffer.from(part.data, "base64");
 		if (!data.length || data.length > FILE_PART_BYTES || next.offset + data.length > file.size) return drop("A file part arrived damaged.");
 		this.db.prepare("INSERT INTO incoming_parts VALUES (?,?,?,?)").run(part.message as string, part.name, next.offset, data);
+		return this.finishParts(computer, part.message as string, held.wire);
+	}
+	private clearParts(message: string): void {
+		this.tx(() => { for (const table of ["incoming_messages", "incoming_files", "incoming_parts"]) this.db.prepare(`DELETE FROM ${table} WHERE message=?`).run(message); });
+	}
+	/** A repeated header may be the only event after a restart with the last part already on disk. */
+	private finishParts(computer: string, message: string, wire: string): DeliveryReceipt | undefined {
 		const remaining = this.db.prepare(`SELECT 1 FROM incoming_files f WHERE f.message=? AND f.size > coalesce((SELECT sum(length(p.data)) FROM incoming_parts p
-			WHERE p.message=f.message AND p.name=f.name), 0)`).get(part.message as string);
+			WHERE p.message=f.message AND p.name=f.name), 0)`).get(message);
 		if (remaining) return;
-		const files = (this.db.prepare("SELECT name, size, sha256 FROM incoming_files WHERE message=? ORDER BY name").all(part.message as string) as unknown as FileHeader[]).map(header => {
-			const chunks = (this.db.prepare("SELECT data FROM incoming_parts WHERE message=? AND name=? ORDER BY offset").all(part.message as string, header.name) as { data: Uint8Array }[]);
+		const files = (this.db.prepare("SELECT name, size, sha256 FROM incoming_files WHERE message=? ORDER BY name").all(message) as unknown as FileHeader[]).map(header => {
+			const chunks = (this.db.prepare("SELECT data FROM incoming_parts WHERE message=? AND name=? ORDER BY offset").all(message, header.name) as { data: Uint8Array }[]);
 			return { ...header, data: Buffer.concat(chunks.map(chunk => Buffer.from(chunk.data))).toString("base64") };
 		});
 		let receipt: DeliveryReceipt | undefined;
-		try { receipt = this.acceptRemoteMessage(computer, { ...JSON.parse(held.wire), files }); }
-		catch (error) { return drop(error instanceof Error ? error.message : String(error)); }
-		this.tx(() => { for (const table of ["incoming_messages", "incoming_files", "incoming_parts"]) this.db.prepare(`DELETE FROM ${table} WHERE message=?`).run(part.message as string); });
+		try { receipt = this.acceptRemoteMessage(computer, { ...JSON.parse(wire), files }); }
+		catch (error) { receipt = { id: message, accepted: false, error: error instanceof Error ? error.message : String(error) }; }
+		this.clearParts(message);
 		return receipt;
 	}
 	/** A part of a file this computer sent, for the computer the message is for; undefined once that message is settled. */
