@@ -1,4 +1,17 @@
 import type { InputStatus, PromptCommand } from "../shared/inputs.ts";
+import { withDictationNote } from "../shared/dictation-note.ts";
+import { dictatedKey, draftKey } from "./composer-keys.ts";
+
+/** The browser keeps the editor text, but a receipt covers the text sent to the model, including the dictation note. */
+export function submissionDraft(storage: Pick<Storage, "getItem" | "setItem">, session: string,
+	text = storage.getItem(draftKey(session)) ?? "", directDictation = false) {
+	// Sending straight from the microphone skips the editor that normally saves the draft.
+	if (directDictation) {
+		storage.setItem(draftKey(session), text);
+		storage.setItem(dictatedKey(session), "1");
+	}
+	return { text, modelText: text.trim() && storage.getItem(dictatedKey(session)) === "1" ? withDictationNote(text) : text };
+}
 
 export interface SubmissionReceipt {
 	id: string;

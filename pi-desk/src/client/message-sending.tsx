@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { ChatMessage, SessionView, WorkerCommand } from "../shared/protocol.ts";
 import type { InputStatus, PromptCommand } from "../shared/inputs.ts";
-import { withDictationNote } from "../shared/dictation-note.ts";
 import type { DraftFile, useAttachments } from "./attachments.tsx";
 import { dictatedKey, draftKey, type Delivery } from "./composer-keys.ts";
 import type { useConfirmation } from "./confirmation.tsx";
@@ -9,7 +8,7 @@ import { api, ApiError } from "./connection.ts";
 import { deskCommand, type DeskCommandHandlers } from "./desk-commands.ts";
 import { withDictation } from "./dictation.tsx";
 import { arrived, newest, queuedCount, type Outgoing } from "./outgoing.ts";
-import { admittedInput, clearSubmission, createSubmission, readSubmission, submissionDecision, submissionFingerprint, submissionKey, submitWithReceipt, type SubmissionReceipt } from "./input-submission.ts";
+import { admittedInput, clearSubmission, createSubmission, readSubmission, submissionDraft, submissionDecision, submissionFingerprint, submissionKey, submitWithReceipt, type SubmissionReceipt } from "./input-submission.ts";
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -51,12 +50,12 @@ export function useMessageSending({ selected, selectedRef, session, messages, co
     const receipt = JSON.parse(localStorage.getItem(submissionKey(selected)) ?? "null") as SubmissionReceipt | null;
     if (!receipt) return;
     let cancelled = false;
-    const text = localStorage.getItem(draftKey(selected)) ?? "";
+    const { text, modelText } = submissionDraft(localStorage, selected);
     const files = attachments.files;
     void (async () => {
       const status = await readSubmission(receipt, readInput);
       if (!admittedInput(status)) return;
-      const prompt = uploadedPrompt(text, files, selected);
+      const prompt = uploadedPrompt(modelText, files, selected);
       const fingerprint = prompt ? await submissionFingerprint(prompt) : undefined;
       if (cancelled || sendingRef.current) return;
       if (fingerprint === receipt.fingerprint) await finishSubmission(receipt, text, files.map(file => file.id));
@@ -68,21 +67,19 @@ export function useMessageSending({ selected, selectedRef, session, messages, co
   async function readInput(id: string): Promise<InputStatus> {
     return (await api<{ status: InputStatus }>(`/sessions/${selected}/inputs/${id}`)).status;
   }
-  async function finishSubmission(receipt: SubmissionReceipt, text: string, fileIds: string[], shown = text) {
+  async function finishSubmission(receipt: SubmissionReceipt, text: string, fileIds: string[]) {
     if (JSON.parse(localStorage.getItem(submissionKey(selected)) ?? "null")?.id !== receipt.id) return;
     try { if (fileIds.length) await attachments.clear(fileIds); }
     catch { throw new Error("Message queued on the computer, but its attachment draft could not be cleared. The receipt is retained to prevent a duplicate."); }
     if (!clearSubmission(localStorage, selected, receipt.id)) return;
-    if (localStorage.getItem(draftKey(selected)) === shown) { localStorage.removeItem(draftKey(selected)); localStorage.removeItem(dictatedKey(selected)); }
+    if (localStorage.getItem(draftKey(selected)) === text) { localStorage.removeItem(draftKey(selected)); localStorage.removeItem(dictatedKey(selected)); }
     if (selectedRef.current === selected) {
-      setDraft(current => current === shown ? "" : current); delivered();
+      setDraft(current => current === text ? "" : current); delivered();
     }
   }
   /** Sends the draft; `dictated` text is sent with it without passing through the composer. */
   async function send(delivery: Delivery = deliveryMode, dictated?: string) {
     const shown = draft, text = dictated === undefined ? draft : withDictation(draft, dictated);
-    // The agent is told the message was dictated, so it reads past misheard words.
-    const modelText = text.trim() && (dictated !== undefined || localStorage.getItem(dictatedKey(selected)) === "1") ? withDictationNote(text) : text;
     // Dictated words that can't be sent now stay in the draft rather than being lost.
     const keep = () => {
       if (dictated === undefined || selectedRef.current !== selected) return;
@@ -103,7 +100,7 @@ export function useMessageSending({ selected, selectedRef, session, messages, co
       if (!item) { keep(); return; }
       forget();
       const stored = localStorage.getItem(draftKey(selected)) ?? "";
-      const next = !stored.trim() || stored === shown ? text : `${text}\n\n${stored}`;
+      const next = !stored.trim() || stored === text ? text : `${text}\n\n${stored}`;
       localStorage.setItem(draftKey(selected), next);
       if (dictated !== undefined) localStorage.setItem(dictatedKey(selected), "1");
       if (selectedRef.current === selected) setDraft(next);
@@ -125,9 +122,10 @@ export function useMessageSending({ selected, selectedRef, session, messages, co
         if (selectedRef.current === selected) setDraft(current => current === text ? "" : current);
         return;
       }
+      const { modelText } = submissionDraft(localStorage, selected, text, dictated !== undefined);
       // The message shows in the conversation and leaves the box at once; Pi's own copy replaces it when it arrives.
       // The saved draft keeps it until delivery is confirmed.
-      const sent: Outgoing = item = { id: crypto.randomUUID(), session: selected, draft: shown, after: newest(messages), queued: queuedCount(session),
+      const sent: Outgoing = item = { id: crypto.randomUUID(), session: selected, draft: text, after: newest(messages), queued: queuedCount(session),
         ahead: outgoing.filter(entry => entry.session === selected && !arrived(entry, session, messages)).length,
         message: { id: `outgoing:${crypto.randomUUID()}`, order: Number.MAX_SAFE_INTEGER, revision: 0, role: "user", timestamp: Date.now(), complete: false,
           blocks: [{ type: "text", text: text.trim() || `${fileIds.length} attachment${fileIds.length === 1 ? "" : "s"}` }] } };
@@ -141,7 +139,7 @@ export function useMessageSending({ selected, selectedRef, session, messages, co
         const cached = uploadedPrompt(modelText, attachments.files, session.key);
         if (cached && submissionDecision(previous, session.activation, await submissionFingerprint(cached), status) === "confirmed") {
           // It arrived before; the conversation already shows it.
-          forget(); await finishSubmission(previous, text, fileIds, shown); return;
+          forget(); await finishSubmission(previous, text, fileIds); return;
         }
         clearSubmission(localStorage, selected, previous.id);
         previous = null;
@@ -186,7 +184,7 @@ export function useMessageSending({ selected, selectedRef, session, messages, co
         }
         throw error;
       }
-      await finishSubmission(receipt, text, fileIds, shown);
+      await finishSubmission(receipt, text, fileIds);
     } catch (error) {
       giveBack();
       report(`${errorText(error)} Your draft has been kept.`);
