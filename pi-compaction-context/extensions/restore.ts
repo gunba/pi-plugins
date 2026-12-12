@@ -19,7 +19,7 @@ const FILES = 5, FILE_CHARS = 20_000, SKILL_CHARS = 20_000, SKILLS_CHARS = 100_0
 const FILE_TOOLS = new Set(["read", "edit", "write"]);
 // Instructions files are already in the system prompt.
 const INSTRUCTIONS = new Set(["AGENTS.md", "CLAUDE.md"]);
-const BINARY = /\.(pdf|docx?|xlsx?|pptx?|od[tsp]|png|jpe?g|gif|webp|bmp|ico|tiff?|zip|gz|tgz|xz|7z|rar|jar|mp[34]|wav|flac|ogg|mov|avi|mkv|woff2?|ttf|otf|exe|dll|so|dylib|bin|o|a|class|pyc|wasm|sqlite3?|db)$/i;
+const BINARY = /\.(pdf|docx?|xlsx?|pptx?|od[tsp]|png|jpe?g|gif|webp|bmp|ico|tiff?|zip|gz|tgz|xz|7z|rar|jar|mp[34]|m4a|webm|wav|flac|ogg|mov|avi|mkv|woff2?|ttf|otf|exe|dll|so|dylib|bin|o|a|class|pyc|wasm|sqlite3?|db)$/i;
 
 /** The read, edit and write calls in a message, in order, with those codemode programs made (Pi records them on the program's result). */
 export function fileCalls(message: AgentMessage): { name: string; path: string }[] {

@@ -1,5 +1,6 @@
 import type { ExtensionAPI, SessionManager } from "@earendil-works/pi-coding-agent";
 import { freeMoment } from "./superseded.ts";
+import { isAudio } from "../../pi-codex-wire/extensions/audio.ts";
 
 /**
  * A request that is too large is dropped part-way through its upload, which Anthropic's SDK reports only as
@@ -25,7 +26,9 @@ type Imaged = { id: string; content: Part[] };
 
 /** The oldest images to replace so the rest total at most keepBytes; the newest image is always kept. */
 export function oldestImages(entries: Imaged[], keepBytes = KEEP_BYTES): Map<string, Part[]> {
-	const images = entries.flatMap(entry => entry.content.filter(part => part?.type === "image" && typeof part.data === "string").map(part => ({ entry, part })));
+	// Recordings travel as images of type audio/* but are never sent to Claude (image-check.ts), so they don't count.
+	const images = entries.flatMap(entry => entry.content.filter(part => part?.type === "image" && typeof part.data === "string" && !isAudio(part))
+		.map(part => ({ entry, part })));
 	let total = images.reduce((sum, { part }) => sum + part.data!.length, 0);
 	const omit = new Set<Part>();
 	for (const { part } of images.slice(0, -1)) {

@@ -59,7 +59,7 @@ export function itemHistory(messages: readonly unknown[], threadId: string): Ite
   return history;
 }
 
-const KINDS: Record<string, string> = { input_text: "user.text", input_image: "user.image" };
+const KINDS: Record<string, string> = { input_text: "user.text", input_image: "user.image", input_audio: "user.audio" };
 /** The fields of a native item in its declaration order, then anything else Pi sent. */
 function ordered(item: ObjectValue, keys: string[], extra: ObjectValue): ObjectValue {
   const result: ObjectValue = {};

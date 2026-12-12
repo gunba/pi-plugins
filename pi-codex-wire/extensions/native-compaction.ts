@@ -72,7 +72,7 @@ async function checkpointSummary(ctx: ExtensionContext, settings: Settings, sign
 	thinking: CompactOperation["thinking"]): Promise<{ summary: string; usage: AssistantMessage["usage"] }> {
 	const providerSettings = settings.getProviderRetrySettings(), timeout = providerSettings.timeoutMs ?? settings.getHttpIdleTimeoutMs();
 	const context: Context = { systemPrompt: ctx.getSystemPrompt(),
-		messages: [...convertToLlm(checkpointMessages(ctx.sessionManager.buildSessionProjection().entries)),
+		messages: [...convertToLlm(sentMessages(checkpointMessages(ctx.sessionManager.buildSessionProjection().entries), ctx.sessionManager.getBranch(), ctx.model)),
 			{ role: "user", content: instruction, timestamp: Date.now() }] };
 	const sessionId = randomUUID();
 	const response = await retryCompaction(async () => {
@@ -172,7 +172,7 @@ export default function nativeCompaction(pi: ExtensionAPI, suppliedSettings?: Se
 			// Messages that begin without them (a conversation that recorded none, or the newer half of one compacted in
 			// two parts) get the current prompt and tools.
 			const context = (messages: AgentMessage[]): Context => {
-				const converted = convertToLlm(sentMessages(messages, event.branchEntries));
+				const converted = convertToLlm(sentMessages(messages, event.branchEntries, model));
 				if (converted[0]?.role !== "system") return { systemPrompt: ctx.getSystemPrompt() + (custom ? `\n\n${custom}` : ""), messages: converted, tools };
 				// Pi leaves the declarations a tool such as codemode hides out of every request, though the conversation
 				// records them. A request that named them would differ from the conversation's own from its first item.

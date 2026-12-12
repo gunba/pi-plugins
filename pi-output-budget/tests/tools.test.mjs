@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 import extension, { readTool } from "../extensions/index.ts";
 import { ArtifactStore } from "../extensions/artifacts.ts";
 
@@ -44,6 +45,7 @@ function wav(seconds, rate = 8000, bytesPerSample = 2) {
 }
 const astra = { provider: "openai-codex", id: "gpt-6.3-astra", name: "GPT-6.3 Astra" };
 const ffprobe = spawnSync("ffprobe", ["-version"]).error === undefined;
+const ffmpeg = ffprobe && spawnSync("ffmpeg", ["-version"]).error === undefined;
 
 test("read attaches a recording for a model that listens, and refuses one it can't send", async t => {
   const f = await fixture(t);
@@ -55,7 +57,11 @@ test("read attaches a recording for a model that listens, and refuses one it can
     { type: "image", mimeType: "audio/wav", data: true });
   assert.equal(result.structuredContent, result.content[0].text);
   await assert.rejects(read.execute("id", { path: "note.wav" }, undefined, undefined, ctx({ provider: "anthropic", id: "claude-opus-5-5", name: "Claude Opus 5.5" })),
-    /Claude Opus 5\.5 can't listen to audio\. GPT-6\.3 Astra can/);
+    /model \(Claude Opus 5\.5\) can't listen to audio\. GPT-6\.3 Astra through the ChatGPT sign-in can/);
+  const viaUrl = await read.execute("id", { path: pathToFileURL(join(f.cwd, "note.wav")).href }, undefined, undefined, ctx(astra));
+  assert.equal(viaUrl.content[1].mimeType, "audio/wav", "a path read accepts, such as a file URL, works for audio too");
+  const controller = new AbortController(); controller.abort();
+  await assert.rejects(read.execute("id", { path: "note.wav" }, controller.signal, undefined, ctx(astra)), /abort/i);
   await writeFile(join(f.cwd, "fake.mp3"), "not audio at all");
   await assert.rejects(read.execute("id", { path: "fake.mp3" }, undefined, undefined, ctx(astra)), /fake\.mp3 is not WAV, MP3, M4A, WebM or Ogg audio/);
   await writeFile(join(f.cwd, "big.wav"), Buffer.concat([wav(0), Buffer.alloc(21 * 1024 * 1024)]));
@@ -67,6 +73,18 @@ test("read refuses a recording longer than 20 minutes", { skip: !ffprobe && "mea
   await writeFile(join(f.cwd, "long.wav"), wav(21 * 60, 1000, 1));
   await assert.rejects(f.tools.get("read").execute("id", { path: "long.wav" }, undefined, undefined, { ...f.ctx, model: astra }),
     /long\.wav is 21 min 0 s long; a model listens to at most 20 minutes/);
+});
+
+test("read takes a recording without a recorded length and refuses a file without audio", { skip: !ffmpeg && "making the recordings needs ffmpeg and ffprobe" }, async t => {
+  const f = await fixture(t);
+  const make = (name, ...args) => spawnSync("ffmpeg", ["-v", "error", "-y", ...args, join(f.cwd, name)]).status;
+  // Browsers record WebM live, without the length in its header.
+  assert.equal(make("live.webm", "-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-c:a", "libopus", "-live", "1", "-f", "webm"), 0);
+  assert.equal(make("silent.webm", "-f", "lavfi", "-i", "color=c=black:s=16x16:d=1", "-c:v", "libvpx", "-f", "webm"), 0);
+  const read = f.tools.get("read"), ctx = { ...f.ctx, model: astra };
+  const live = await read.execute("id", { path: "live.webm" }, undefined, undefined, ctx);
+  assert.match(live.content[0].text, /^Recording live\.webm \(\d+\.\d MB\) is attached/);
+  await assert.rejects(read.execute("id", { path: "silent.webm" }, undefined, undefined, ctx), /silent\.webm can't be read as audio: it has no audio stream/);
 });
 
 test("cancelled reads stop", async t => {

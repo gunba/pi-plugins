@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { crc32, deflateSync } from "node:zlib";
 import { audioRejections, imageDamage, imageRejections, withoutUnreadableImages } from "../extensions/image-check.ts";
+import { sentMessages } from "../extensions/sent-messages.ts";
 
 function png(width = 32, height = 32) {
 	const chunk = (type, body) => { const head = Buffer.alloc(8); head.writeUInt32BE(body.length); head.write(type, 4, "latin1");
@@ -35,11 +36,11 @@ test("requests leave out damaged images and those in a turn the provider rejecte
 	];
 	const rejected = imageRejections(messages.map(message => ({ type: "message", message })));
 	assert.deepEqual(rejected, [6]);
-	const result = withoutUnreadableImages(messages, rejected);
+	const result = withoutUnreadableImages(messages, rejected, false, []);
 	assert.equal(result[0], messages[0], "a readable earlier image is kept as is");
 	assert.match(result[2].content[0].text, /could not be read and was left out: PNG chunk IDAT/);
 	assert.match(result[4].content[0].text, /provider could not process it/);
-	assert.equal(withoutUnreadableImages(messages.slice(0, 2), []), undefined, "nothing to change returns undefined");
+	assert.equal(withoutUnreadableImages(messages.slice(0, 2), [], false, []), undefined, "nothing to change returns undefined");
 });
 
 test("recordings reach only models that listen, and are left out after a rejection that names audio", () => {
@@ -47,9 +48,9 @@ test("recordings reach only models that listen, and are left out after a rejecti
 	const picture = { type: "image", data: png().toString("base64"), mimeType: "image/png" };
 	const messages = [
 		{ role: "toolResult", timestamp: 1, content: [{ type: "text", text: "Recording a.wav" }, recording] },
-		{ role: "assistant", timestamp: 2, stopReason: "stop", content: [] },
+		{ role: "assistant", timestamp: 2, stopReason: "stop", content: [], provider: "openai-codex", model: "gpt-6.3-astra" },
 		{ role: "toolResult", timestamp: 3, content: [recording, picture] },
-		{ role: "assistant", timestamp: 4, stopReason: "error", errorMessage: "400 Invalid audio: could not decode input_audio", content: [] },
+		{ role: "assistant", timestamp: 4, stopReason: "error", errorMessage: "400 Invalid audio: could not decode input_audio", content: [], provider: "openai-codex", model: "gpt-6.3-astra" },
 	];
 	const branch = messages.map(message => ({ type: "message", message }));
 	assert.deepEqual([audioRejections(branch), imageRejections(branch)], [[4], []]);
@@ -60,4 +61,30 @@ test("recordings reach only models that listen, and are left out after a rejecti
 	const rejected = withoutUnreadableImages(messages, [], true, audioRejections(branch));
 	assert.equal(rejected[0], messages[0], "a recording the provider took earlier stays");
 	assert.deepEqual(rejected[2].content, [{ type: "text", text: "[A recording was left out: the model's provider could not process it.]" }, picture]);
+});
+
+test("compaction sends a recording to a model that listens, as its turns did, and a note to one that doesn't", () => {
+	const recording = { type: "image", data: "SUQz", mimeType: "audio/mpeg" };
+	const messages = [{ role: "toolResult", timestamp: 1, content: [recording] }];
+	const branch = messages.map(message => ({ type: "message", message }));
+	assert.equal(sentMessages(messages, branch, { provider: "openai-codex", id: "gpt-6.3-astra" }), messages);
+	assert.deepEqual(sentMessages(messages, branch, { provider: "openai-codex", id: "gpt-6.2-astra" })[0].content,
+		[{ type: "text", text: "[A recording was left out: this model can't listen to audio.]" }]);
+});
+
+test("a rejected recording is found past an aborted reply and past replies from models that never heard it", () => {
+	const recording = { type: "image", data: "SUQz", mimeType: "audio/mpeg" };
+	const astra = { provider: "openai-codex", model: "gpt-6.3-astra" }, claude = { provider: "anthropic", model: "claude-opus-5-5" };
+	const left = "[A recording was left out: the model's provider could not process it.]";
+	const messages = [
+		{ role: "toolResult", timestamp: 100, content: [recording] },
+		{ role: "assistant", timestamp: 200, stopReason: "aborted", content: [], ...astra },
+		{ role: "assistant", timestamp: 300, stopReason: "stop", content: [], ...claude },
+		{ role: "assistant", timestamp: 400, stopReason: "error", errorMessage: "We couldn't read the audio input.", content: [], ...astra },
+	];
+	const branch = messages.map(message => ({ type: "message", message }));
+	assert.deepEqual(withoutUnreadableImages(messages, [], true, audioRejections(branch))[0].content, [{ type: "text", text: left }]);
+	const heard = [messages[0], { role: "assistant", timestamp: 150, stopReason: "stop", content: [], ...astra }, ...messages.slice(1)];
+	assert.equal(withoutUnreadableImages(heard, [], true, audioRejections(heard.map(message => ({ type: "message", message })))), undefined,
+		"a recording a listening model took earlier is not blamed for a later rejection");
 });

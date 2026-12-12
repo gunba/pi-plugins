@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { capAnthropicImages, OMITTED_IMAGE_NOTE, withoutImages } from "../extensions/image-budget.ts";
+import { capAnthropicImages, oldestImages, OMITTED_IMAGE_NOTE, withoutImages } from "../extensions/image-budget.ts";
 
 test("a Claude request over 120 MB has its oldest images removed from the saved conversation once", async () => {
 	// Work PC, 15 October: 57 images, 67 MB of base64; Anthropic, then limited to about 64 MB, refused every request
@@ -25,6 +25,18 @@ test("a Claude request over 120 MB has its oldest images removed from the saved 
 	assert.ok(!edits.some(edit => edit.id === "entry-109"), "the newest image is kept");
 	assert.equal(edits[0].replacement.content[0].text, "Viewed image 0", "the rest of each message stays");
 	assert.equal(await handler({ payload: payload(entries) }, { ...ctx, model: { api: "openai-codex-responses" } }), undefined, "other providers are untouched");
+});
+
+test("recordings, which Claude requests never carry, neither count toward the image cap nor are removed by it", () => {
+	const recording = { type: "image", mimeType: "audio/mpeg", data: "r".repeat(900) };
+	const image = id => ({ type: "image", mimeType: "image/png", data: id.padEnd(400, "x") });
+	const entries = [
+		{ id: "old-recording", content: [{ type: "text", text: "Recording" }, recording] },
+		{ id: "image-1", content: [image("1")] },
+		{ id: "image-2", content: [image("2")] },
+	];
+	assert.deepEqual([...oldestImages(entries, 500).keys()], ["image-1"]);
+	assert.equal(oldestImages(entries, 800).size, 0, "the images alone fit");
 });
 
 test("a request with images trimmed matches what Pi sends from the edited conversation next", async () => {

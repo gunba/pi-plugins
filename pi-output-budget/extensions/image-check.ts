@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { crc32 } from "node:zlib";
-import { AUDIO_LEFT_OUT, isAudio } from "../../pi-codex-wire/extensions/audio.ts";
+import { AUDIO_LEFT_OUT, hearsAudio, isAudio } from "../../pi-codex-wire/extensions/audio.ts";
 
 /**
  * Why an image file cannot be read, or undefined when its structure is sound: PNG chunk CRCs and IEND, JPEG start
@@ -33,7 +33,7 @@ export function imageDamage(data: Uint8Array): string | undefined {
 export const DAMAGED_IMAGE_NOTE = (reason: string) => `[An attached image could not be read and was left out: ${reason}.]`;
 
 type Content = { type: string; data?: string; mimeType?: string; text?: string };
-type Message = { role: string; content?: unknown; timestamp?: number; stopReason?: string; errorMessage?: string };
+type Message = { role: string; content?: unknown; timestamp?: number; stopReason?: string; errorMessage?: string; provider?: string; model?: string };
 const REJECTED = /could not process image|invalid[_ ]image|image (?:is )?(?:invalid|corrupt|unsupported|could not be (?:processed|decoded))|unsupported image/i;
 const REJECTED_AUDIO = /\baudio\b/i;
 const checked = new Map<string, string | undefined>();
@@ -61,14 +61,17 @@ function damageByContent(image: Content): string | undefined {
  * travel as images of type audio/*, are left out of requests to a model that can't listen (listens false) and after a
  * rejection that names audio, but are not checked for damage: read accepts only the formats Codex sends.
  */
-export function withoutUnreadableImages<T extends Message>(messages: T[], rejectedAt: number[], listens = false,
-	audioRejectedAt: number[] = []): T[] | undefined {
-	// The turn a rejection answered: after the last request that succeeded before it.
-	const turns = (times: number[]) => times.map(at => {
-		const before = messages.filter(message => message.role === "assistant" && message.stopReason !== "error" && (message.timestamp ?? 0) < at);
+export function withoutUnreadableImages<T extends Message>(messages: T[], rejectedAt: number[], listens: boolean,
+	audioRejectedAt: number[]): T[] | undefined {
+	// The turn a rejection answered: after the last reply before it that shows the provider took what came earlier. An
+	// aborted reply shows nothing, and a recording only reached models that listen: other replies were sent without it.
+	const turns = (times: number[], took: (message: Message) => boolean) => times.map(at => {
+		const before = messages.filter(message => message.role === "assistant" && message.stopReason !== "error"
+			&& message.stopReason !== "aborted" && took(message) && (message.timestamp ?? 0) < at);
 		return [Math.max(0, ...before.map(message => message.timestamp ?? 0)), at] as const;
 	});
-	const windows = turns(rejectedAt), audioWindows = turns(audioRejectedAt);
+	const windows = turns(rejectedAt, () => true);
+	const audioWindows = turns(audioRejectedAt, message => hearsAudio({ provider: message.provider ?? "", id: message.model ?? "" }));
 	const within = (message: Message, spans: (readonly [number, number])[]) =>
 		spans.some(([from, to]) => (message.timestamp ?? 0) > from && (message.timestamp ?? 0) <= to);
 	let changed = false;
@@ -91,6 +94,14 @@ export function withoutUnreadableImages<T extends Message>(messages: T[], reject
 		return replaced ? { ...message, content } : message;
 	});
 	return changed ? next : undefined;
+}
+/**
+ * The messages with the images and recordings this model's requests leave out (withoutUnreadableImages), for code that
+ * builds a request outside Pi's request hooks: compaction summaries and Codex compaction.
+ */
+export function sendable<T extends Message>(messages: T[], branch: readonly { type: string; message?: Message }[],
+	model: { provider: string; id: string } | undefined): T[] {
+	return withoutUnreadableImages(messages, imageRejections(branch), hearsAudio(model), audioRejections(branch)) ?? messages;
 }
 /** Timestamps of requests a provider rejected naming audio, from the session branch. */
 export function audioRejections(branch: readonly { type: string; message?: Message }[]): number[] {

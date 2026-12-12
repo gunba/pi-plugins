@@ -2,6 +2,7 @@ import {
   createCodemodeExtension, createToolSearchExtension,
   type ExecuteToolOptions, type ExtensionAPI, type ExtensionFactory, type ExtensionToolContext, type ToolDefinition, type ToolInfo,
 } from "@earendil-works/pi-coding-agent";
+import { createHash } from "node:crypto";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { Type, type TSchema } from "typebox";
 import { RUN_PROGRAM, visibleSaved, type ProgramRun, type SavedTool } from "./saved.ts";
@@ -377,7 +378,7 @@ export function createStructuredToolExtension(): ExtensionFactory {
       const callable = new Set(ctx.tools.map(tool => tool.name));
       const saved = visibleSaved(ctx.cwd, ctx.sessionManager.getBranch(), callable), running: { watch: string; command: string }[] = [];
       const terse: { name: string; description: string }[] = [];
-      const grouped: Record<string, Record<string, string>> = {}, heard = new Set<ImageContent>();
+      const grouped: Record<string, Record<string, string>> = {}, heard = new Map<string, ImageContent>();
       const namespaced = pi.getAllTools().filter(tool => tool.namespace && callable.has(tool.name));
       for (const tool of namespaced) if (!tool.name.startsWith(`${tool.namespace!.name}__`)) grouped[tool.namespace!.name] = {};
       for (const tool of namespaced) {
@@ -385,7 +386,8 @@ export function createStructuredToolExtension(): ExtensionFactory {
         if (members) members[tool.name.startsWith(prefix) ? tool.name.slice(prefix.length) : tool.name] = tool.name;
       }
       const result = await definition.execute(id, { code: script(code, saved, grouped) }, signal, update,
-        context(ctx, () => { terminate = true; }, call => running.push(call), call => terse.push(call), recording => heard.add(recording)));
+        context(ctx, () => { terminate = true; }, call => running.push(call), call => terse.push(call),
+          recording => heard.set(createHash("sha256").update(recording.mimeType).update("\0").update(recording.data).digest("hex"), recording)));
       // Keep native failure diagnostics, image attachments, spill paths and nested-call metadata.
       const content = result.content.slice(1);
       const value = content.length === 1 && content[0]?.type === "text" ? content[0].text : undefined;
@@ -405,7 +407,7 @@ export function createStructuredToolExtension(): ExtensionFactory {
       // ("v", "w"), each call copying the last, until the descriptions said nothing.
       const vague = watched || !terse.length ? [] : [{ type: "text" as const, text: `${terse.length} operation${terse.length === 1 ? "" : "s"} had no description or a one-word one: ${terse.slice(0, 5)
         .map(call => `${call.name} ${call.description ? JSON.stringify(call.description.slice(0, 40)) : "(none)"}`).join(", ")}${terse.length > 5 ? ", …" : ""}. Jordan follows your work by these: give each operation a short sentence on what it does.` }];
-      return { ...result, content: [...content, ...note, ...still, ...vague, ...heard], structuredContent: data, ...(terminate ? { terminate: true } : {}) };
+      return { ...result, content: [...content, ...note, ...still, ...vague, ...heard.values()], structuredContent: data, ...(terminate ? { terminate: true } : {}) };
     };
     // pi-watch's program watches run programs between turns, with the context of the agent's latest call.
     let runs = 0;

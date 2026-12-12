@@ -7,8 +7,7 @@ import {
 import { ArtifactStore } from "./artifacts.ts";
 import { acquireArtifactAccess } from "./ownership.ts";
 import { capAnthropicImages } from "./image-budget.ts";
-import { audioRejections, imageRejections, withoutUnreadableImages } from "./image-check.ts";
-import { hearsAudio } from "../../pi-codex-wire/extensions/audio.ts";
+import { sendable } from "./image-check.ts";
 import { SUPERSEDED, withoutSuperseded } from "./superseded.ts";
 import { editHint, gitRoot, missingPath, missingPathHint, selfKillHint } from "./repair.ts";
 import type { Static } from "typebox";
@@ -47,7 +46,7 @@ export function readTool() {
   return { ...definition, description: `${definition.description} ${READ_DOCUMENTS} ${READ_AUDIO}`, parameters: ReadParameters,
     async execute(id: string, { page, ...params }: Static<typeof ReadParameters>, signal: AbortSignal | undefined,
     update: Parameters<typeof definition.execute>[3], ctx: ExtensionToolContext) {
-    if (page === undefined && isAudioPath(params.path)) return readAudio(params.path, ctx.cwd, ctx.model);
+    if (page === undefined && isAudioPath(params.path)) return readAudio(params.path, ctx.cwd, ctx.model, signal);
     const settings = SettingsManager.create(ctx.cwd, getAgentDir(), { projectTrusted: ctx.isProjectTrusted() });
     const native = createReadToolDefinition(ctx.cwd, { autoResizeImages: settings.getImageAutoResize(), resizeOptions: { maxBytes: IMAGE_BYTES },
       operations: documentOperations(page) });
@@ -166,7 +165,7 @@ export default function outputBudget(pi: ExtensionAPI): void {
   pi.on("context_with_system", (event, ctx) => {
     const branch = ctx.sessionManager.getBranch();
     let messages = withoutSuperseded(event.messages, branch, ctx.model, ctx.cwd, stubs => pi.appendEntry(SUPERSEDED, { stubs })) ?? event.messages;
-    messages = withoutUnreadableImages(messages, imageRejections(branch), hearsAudio(ctx.model), audioRejections(branch)) ?? messages;
+    messages = sendable(messages, branch, ctx.model);
     if (messages !== event.messages) return { messages };
   });
   // Budgets apply only when a result is created. Earlier results are never rewritten later: replacing them

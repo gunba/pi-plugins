@@ -3,6 +3,7 @@ import { isContextOverflow, type Api, type AssistantMessage, type Context, type 
 import { cacheExpired } from "../../pi-context-window/prompt-cache.ts";
 import { retryCompaction } from "../../pi-context-window/compaction.ts";
 import { modelCapacity } from "../../pi-context-window/config.ts";
+import { sendable } from "../../pi-output-budget/extensions/image-check.ts";
 
 /**
  * Compaction as Claude Code does it: the model that ran the conversation writes a detailed summary of all of it,
@@ -173,8 +174,10 @@ export function summarizeFromCache(pi: ExtensionAPI, ctx: ExtensionContext, mode
 	const base = JSON.parse(sent.payload) as { messages?: unknown[] };
 	if (!Array.isArray(base.messages)) throw new Error("The conversation's last request has no messages.");
 	const previous = base.messages;
-	// Pi converts the later messages and the summary request as it would for the conversation; only they are kept.
-	const context: Context = { systemPrompt: "", messages: [...convertToLlm(after), { role: "user", content: instruction, timestamp: Date.now() }] };
+	// Pi converts the later messages and the summary request as it would for the conversation; only they are kept. A
+	// summary request goes through no request hook, so what those hooks leave out is left out here.
+	const later = sendable(after, ctx.sessionManager.getBranch(), model);
+	const context: Context = { systemPrompt: "", messages: [...convertToLlm(later), { role: "user", content: instruction, timestamp: Date.now() }] };
 	return request(pi, ctx, signal, () => ctx.modelRegistry.streamSimple(fullWindow(model), context, {
 		signal, sessionId: ctx.sessionManager.getSessionId(), cacheRetention: "none", reasoning: reasoning(thinking),
 		onPayload: built => {
@@ -234,7 +237,7 @@ export async function summarizeConversation(pi: ExtensionAPI, ctx: ExtensionCont
 	const window = model.contextWindow > 0 ? model.contextWindow - event.preparation.settings.reserveTokens : Infinity;
 	let previous: number | undefined;
 	for (let share = event.reason === "overflow" ? 0.7 : 1, attempt = 0; ; share *= SHRINK, attempt++) {
-		const fitted = fitMessages(projection.messages, share * window - fixed);
+		const fitted = fitMessages(sendable(projection.messages, event.branchEntries, model), share * window - fixed);
 		// Messages left out of the request, or stubbed results; a cut that leaves out nothing more can't help.
 		const cut = fitted.results + fitted.dropped;
 		const context: Context = { systemPrompt, tools, messages: [...convertToLlm(fitted.messages), { role: "user", content: instruction, timestamp: Date.now() }] };

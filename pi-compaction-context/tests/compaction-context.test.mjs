@@ -161,6 +161,22 @@ test('without a usable cached request the whole conversation is sent again, cut 
  assert.deepEqual({ request: compaction.details.request, reason: compaction.details.reason }, { request: 'full', reason: 'the context overflowed' });
 });
 
+test('a summary request leaves out recordings the model cannot hear, as its own requests do', async () => {
+ const recording = { type: 'image', data: 'SUQz', mimeType: 'audio/mpeg' };
+ const branch = chain([
+  message('u1', { role: 'user', content: 'Listen to the call' }),
+  message('a1', { role: 'assistant', content: [call('t1', 'codemode', { code: '…' })], provider: 'openai-codex', model: 'gpt-6.3-astra', usage, stopReason: 'toolUse' }),
+  message('r1', { ...result('t1', 'Recording call.mp3 is attached'), content: [{ type: 'text', text: 'Recording call.mp3 is attached' }, recording] }),
+  message('a2', { role: 'assistant', content: [{ type: 'text', text: 'Heard it' }], provider: 'openai-codex', model: 'gpt-6.3-astra', usage, stopReason: 'stop' }),
+ ]);
+ const { hooks } = harness({ tools: ['codemode'] });
+ const { ctx, requests } = context(branch, reply('<summary>Heard the call</summary>'), '/');
+ await hooks.session_before_compact(event(branch, { reason: 'manual' }), ctx);
+ const parts = requests[0].context.messages.flatMap(m => Array.isArray(m.content) ? m.content : []);
+ assert.deepEqual(parts.filter(part => part.type === 'image'), []);
+ assert.ok(parts.some(part => part.text === "[A recording was left out: this model can't listen to audio.]"));
+});
+
 test("a summary request Google's plan API refuses without saying why is sent again with less of the conversation", async () => {
  // A Gemini conversation moved from the Antigravity provider: Google refused a summary request cut to fit by Pi's
  // estimate, which ran about 1.3 times under its count, with "400 Invalid input received."
