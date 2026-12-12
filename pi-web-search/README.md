@@ -14,6 +14,21 @@ reach. Such a request does not run JavaScript; it returns the text of the page's
 with the result marked "read from this computer". Pages behind a sign-in or a bot check that needs a browser need the
 browser tools.
 
+## Searching for a guessed answer
+
+Asked for a figure that isn't published, such as the 95th percentile of therapists' rates, models often guess it and
+search for the guess ("Seattle therapist $250 per hour"), which finds pages that agree and skews the answer. Dan
+Shapiro found it in more than half of 1,075 runs of OpenAI, Anthropic and Google models, more often at higher thinking
+levels, and telling models about it stopped it in his tests
+([Search Smuggling](https://www.danshapiro.com/blog/2026/12/search-smuggling/)). So the tool's guidelines and
+parameter descriptions tell every model to search for the evidence and leave expected figures and conclusions out,
+and `web_search` refuses, once, a search whose goal or queries name an amount of money found nowhere the model could
+have learned it: the user's messages, tool results (also what a program's calls returned in the current run), other
+agents' and watches' messages, summaries, shell commands, values programs stored and the system prompt
+(`extensions/smuggling.ts`). The refusal says why; the same amount searched again in a later step runs, because some
+can't be checked this way (a price in an image, a named threshold such as a tax-free amount, a converted currency). A figure from the
+request or from a page the model read is searched at once.
+
 ## Service
 
 **Parallel** runs them, through its MCP server, `https://mcp.parallel.ai/mcp` (only its `web_search` and `web_fetch`
