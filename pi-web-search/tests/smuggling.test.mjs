@@ -45,6 +45,9 @@ test("a refused figure runs when searched again in a later step, not alongside t
 	const params = { goal: "Seattle therapist fees", queries: ["Seattle therapist $250 per hour"] };
 	await assert.rejects(search(params, undefined, ctx, undefined, mcp), /^Error: Not searched: leave \$250 out/);
 	await assert.rejects(search(params, undefined, ctx, undefined, mcp), /Not searched/);
+	// The refusal, saved as the search's result, names the figure.
+	branch.push({ type: "message", message: { role: "toolResult", toolName: "web_search", isError: true, content: [{ type: "text", text: "Not searched: leave $250 out" }] } });
+	await assert.rejects(search(params, undefined, ctx, undefined, mcp), /Not searched/);
 	branch.push(reply("I'll search for it anyway."));
 	await search(params, undefined, ctx, undefined, mcp);
 	assert.deepEqual(calls, [["Seattle therapist $250 per hour"]]);

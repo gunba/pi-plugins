@@ -275,7 +275,8 @@ export default function webSearchExtension(pi: ExtensionAPI): void {
 	pi.on("agent_end", (_event, ctx) => { programNumbers.delete(ctx.sessionManager.getSessionId()); publishSettings(pi); });
 	pi.on("session_shutdown", (_event, ctx) => { programNumbers.delete(ctx.sessionManager.getSessionId()); refused.delete(ctx.sessionManager.getSessionId()); });
 	pi.on("tool_result", (event, ctx) => {
-		if (!event.parentToolCallId) return;
+		// A refused search names the figure it refused; that is no source for it.
+		if (!event.parentToolCallId || (event.toolName === "web_search" && event.isError)) return;
 		const session = ctx.sessionManager.getSessionId(), numbers = programNumbers.get(session) ?? new Set<number>();
 		knownNumbers(event.content.map(part => part.type === "text" ? part.text : "").join("\n"), numbers);
 		if (event.structuredContent !== undefined) knownNumbers(JSON.stringify(event.structuredContent), numbers);

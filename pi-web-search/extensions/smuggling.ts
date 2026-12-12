@@ -48,7 +48,7 @@ export function knownNumbers(text: string, into = new Set<number>()): Set<number
 
 type Part = { type?: string; text?: unknown };
 type Entry = { type: string; customType?: string; data?: unknown; details?: unknown; content?: unknown; summary?: unknown;
-	message?: { role?: string; content?: unknown; summary?: unknown; command?: unknown; output?: unknown } };
+	message?: { role?: string; content?: unknown; summary?: unknown; command?: unknown; output?: unknown; toolName?: unknown; isError?: unknown } };
 const text = (content: unknown): string => typeof content === "string" ? content
 	: Array.isArray(content) ? content.map(part => typeof (part as Part)?.text === "string" ? (part as Part).text as string : "").join("\n") : "";
 /** The user's messages kept in a copied conversation's checkpoint, without its encrypted state. */
@@ -67,6 +67,8 @@ export function learnedText(branch: readonly Entry[]): string {
 		const message = entry.message;
 		if (entry.type === "message" && message) {
 			if (message.role === "bashExecution") return `${String(message.command ?? "")}\n${String(message.output ?? "")}`;
+			// A refused search names the figure it refused; that is no source for it.
+			if (message.role === "toolResult" && message.toolName === "web_search" && message.isError) return "";
 			if (["user", "toolResult", "custom", "compactionSummary", "branchSummary"].includes(message.role ?? "")) return text(message.content) || text(message.summary);
 			return "";
 		}
