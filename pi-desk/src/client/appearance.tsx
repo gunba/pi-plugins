@@ -3,6 +3,19 @@ import { chooseTextFont, TEXT_FONTS, textFont } from "./fonts.ts";
 import { Icon } from "./icons.tsx";
 import { chooseToolUse, useToolUse } from "./tool-use.ts";
 
+function ThemeSample({ dark }: { dark: boolean }) {
+	const ink = dark ? "#6b6c78" : "#bcbcc4", accent = dark ? "#645996" : "#d9d1ff";
+	return <svg className="theme-sample" viewBox="0 0 240 100" aria-hidden="true" style={{ background: dark ? "#111217" : "#eaeaf0" }}>
+		<rect x="14" y="14" width="212" height="104" rx="7" fill={dark ? "#191a1f" : "#f1f1ee"} />
+		<path d="M70 14h149q7 0 7 7v79H70Z" fill={dark ? "#25262d" : "#fff"} />
+		<rect x="128" y="28" width="85" height="16" rx="5" fill={accent} />
+		<g fill="none" strokeLinecap="round" strokeWidth="5">
+			<path stroke={ink} d="M28 30h28M28 58h28M84 59h114M84 72h76" />
+			<path stroke={accent} d="M28 44h28" />
+		</g>
+	</svg>;
+}
+
 export function Appearance() {
 	const [theme, setTheme] = useState(document.documentElement.dataset.theme ?? "dark");
 	const [font, setFont] = useState(textFont);
@@ -11,7 +24,7 @@ export function Appearance() {
 		<fieldset><legend>Theme</legend>
 			<div className="appearance-choices">{(["light", "dark"] as const).map(value =>
 				<label key={value}>
-					<span className={`theme-sample sample-${value}`} aria-hidden="true"><i /><span><b /><b /><b /></span></span>
+					<ThemeSample dark={value === "dark"} />
 					<span className="choice-name"><input type="radio" name="theme" checked={theme === value} onChange={() => {
 						setTheme(value); document.documentElement.dataset.theme = value;
 						localStorage.setItem("pi-desk:theme", value);
