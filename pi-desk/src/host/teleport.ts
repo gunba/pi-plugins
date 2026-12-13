@@ -1,19 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, createWriteStream, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+import { closeSync, createReadStream, createWriteStream, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { createInterface } from "node:readline";
 import { join } from "node:path";
 import { CopySender, CopyStore, lastLineEnd, type CopyChunk, type CopyInfo } from "./copies.ts";
 import { atomicJson } from "../../manage/store.ts";
 
-/**
- * Moving a conversation to another computer ("teleport"), including from a computer that is off.
- *
- * - Every computer sends copies of its conversations to the computers that keep copies (the workspace server), as
- *   they are written (copies.ts). A computer can stop sending in Settings.
- * - A move opens the conversation on the chosen computer from the freshest copy there is: its own computer's file when
- *   that computer is on (which then stops the conversation), otherwise a kept copy.
- * - A move is recorded and shared with every computer, so the original never runs again: its computer stops it when
- *   it hears of the move, even if it was off at the time.
- */
+/** Owners send incremental backups. Only an online release transfers the conversation itself. */
 export const COPIES = "copies";
 export const HOLD = "copies-hold";
 /** A move between computers. `file` is kept only by the computer the conversation moved to: where it was placed. */
@@ -198,7 +191,7 @@ export function sessionFolder(agentDir: string, cwd: string, configured?: string
  * Places a moved conversation's file where Pi keeps this folder's conversations: its header names the new folder, and
  * `note`, when given, tells the model where it now is (paths and tools from earlier may differ). Returns the file's path.
  */
-export function placeMoved(incoming: string, folder: string, cwd: string, note?: string): string {
+export function placeMoved(incoming: string, folder: string, cwd: string, session: string, note?: string): string {
 	// Read and written in parts: a conversation can be larger than the longest string Node can hold.
 	const source = openSync(incoming, "r"), size = statSync(incoming).size;
 	let end = lastLineEnd(incoming);
@@ -206,7 +199,7 @@ export function placeMoved(incoming: string, folder: string, cwd: string, note?:
 		const first = Buffer.alloc(Math.min(size, 1024 * 1024)), read = readSync(source, first, 0, first.length, 0), headerEnd = first.subarray(0, read).indexOf(10);
 		if (headerEnd < 0) throw Error("The copy is not a Pi conversation.");
 		const header = JSON.parse(first.subarray(0, headerEnd).toString("utf8"));
-		if (header?.type !== "session" || typeof header.id !== "string") throw Error("The copy is not a Pi conversation.");
+		if (header?.type !== "session" || header.id !== session || !SESSION.test(session)) throw Error("The copy is not a Pi conversation.");
 		// The note continues from the conversation's last entry: its last line, parsed whole (an entry's own id can come
 		// after fields holding other ids). A line is at most tens of megabytes; a damaged one gives way to the line before.
 		const lineStart = (to: number) => {
@@ -244,4 +237,47 @@ export function placeMoved(incoming: string, folder: string, cwd: string, note?:
 		renameSync(`${target}.tmp`, target);
 		return target;
 	} finally { closeSync(source); rmSync(incoming, { force: true }); }
+}
+
+/** Keep the message tree but not the extension records that would restart watches, plans or helpers. */
+export async function placeRecovered(incoming: string, folder: string, cwd: string, session: string): Promise<string> {
+	const id = randomUUID(), timestamp = new Date().toISOString();
+	const target = join(folder, `${timestamp.replace(/[:.]/g, "-")}_${id}.jsonl`);
+	async function* transcript() {
+		const input = createReadStream(incoming, { encoding: "utf8" });
+		let header = false, leaf: string | null = null;
+		try {
+			for await (const line of createInterface({ input, crlfDelay: Infinity })) {
+				if (!line.trim()) continue;
+				const entry = JSON.parse(line);
+				if (!header) {
+					if (entry.type !== "session" || entry.id !== session || entry.version !== 3)
+						throw new Error("The copy is not the expected Pi conversation.");
+					header = true;
+					yield JSON.stringify({ type: "session", version: 3, id, timestamp, cwd }) + "\n";
+					continue;
+				}
+				if (typeof entry.id !== "string" || entry.type === "session") throw new Error("The copy contains an invalid entry.");
+				leaf = entry.id;
+				const keep = entry.type === "message" ? ["user", "assistant", "toolResult", "bashExecution"].includes(entry.message?.role)
+					: ["label", "model_change", "thinking_level_change", "session_info", "compaction", "branch_summary", "context_edit"].includes(entry.type);
+				// Children and context edits can still refer to the removed node.
+				yield (keep ? line : JSON.stringify({ type: "custom", customType: "pi-desk/omitted", id: leaf,
+					parentId: entry.parentId, timestamp: entry.timestamp })) + "\n";
+			}
+			if (!leaf) throw new Error("No complete conversation entries have arrived yet.");
+			yield JSON.stringify({ type: "custom_message", id: randomUUID().slice(0, 8), parentId: leaf, timestamp,
+				customType: "pi-desk/recovered", display: true,
+				content: `This is a separate recovery copy in ${cwd}. Recent messages may be missing. The original may still be working. Check before repeating any actions. Plans, watches and helpers were not restored.` }) + "\n";
+		} finally { input.destroy(); }
+	}
+	try {
+		mkdirSync(folder, { recursive: true });
+		await writeFile(`${target}.tmp`, transcript(), { flag: "wx", mode: 0o600 });
+		renameSync(`${target}.tmp`, target);
+		return target;
+	} finally {
+		rmSync(incoming, { force: true });
+		rmSync(`${target}.tmp`, { force: true });
+	}
 }

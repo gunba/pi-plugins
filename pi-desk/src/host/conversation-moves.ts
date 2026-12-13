@@ -8,7 +8,7 @@ import { homeFolder } from "./local-path.ts";
 import type { Parties } from "./parties.ts";
 import type { PartyNetwork } from "./party-network.ts";
 import { configuredSessionDirectory } from "./session-directories.ts";
-import { COPIES, HOLD, placeMoved, sessionFolder, type Conversation, type Move, type Teleport } from "./teleport.ts";
+import { COPIES, HOLD, placeMoved, placeRecovered, sessionFolder, type Conversation, type Move, type Teleport } from "./teleport.ts";
 import { CLOSED, MOVED } from "./watches.ts";
 
 interface MoveHost {
@@ -80,6 +80,8 @@ export class ConversationMoves {
 			for (let wait = 0; wait < 600 && managed.worker === worker; wait++) await new Promise(resolve => setTimeout(resolve, 100));
 			if (managed.worker === worker) throw new Error("The conversation did not stop in time.");
 		}
+		if (keep && (managed.worker || managed.view.state !== "closed" || managed.view.interrupted))
+			throw new Error("Desk could not confirm that the conversation stopped.");
 		if (!keep) this.core.endWatches(managed.view.agentId ?? managed.view.snapshot?.id, ended);
 		managed.view = keep ? { ...managed.view, state: "closed", kept: true }
 			: { ...managed.view, state: "closed", kept: undefined, wakes: undefined, watching: undefined, watchEvery: undefined, asleep: undefined, waiting: undefined, questions: undefined, ...(moved ? { moved } : {}) };
@@ -99,7 +101,7 @@ export class ConversationMoves {
 	 */
 	async release(session: string): Promise<{ file: string; cwd: string; title?: string }> {
 		const managed = this.conversation(session), file = managed && (managed.view.snapshot?.file ?? managed.view.file);
-		if (!managed || !file) throw new Error("That conversation is not on this computer.");
+		if (!managed || !file || managed.view.moved || this.host.teleport()?.movedAway(session)) throw new Error("That conversation is not on this computer.");
 		// Home's page, jobs and watches belong to the workspace server.
 		if (managed.view.home) throw new Error("Home stays on the workspace server. To work on another computer, send a message to a conversation there, or start one there.");
 		const busy = () => ["running", "waiting"].includes(managed.view.snapshot?.activity ?? "");
@@ -125,30 +127,39 @@ export class ConversationMoves {
 		this.core.persist(true); this.core.emit({ type: "session", session: managed.view });
 	}
 
-	/**
-	 * Opens another computer's conversation here, in `cwd`: from its own computer when that is on (which stops it there),
-	 * otherwise from a kept copy. The move is recorded and shared, so the original never runs again.
-	 */
-	async move(source: string, session: string, cwd: string, asked = false): Promise<{ key: string; note: string }> {
+	private destination(source: string, cwd: string) {
 		const teleport = this.host.teleport(), network = this.host.network(), self = this.host.self();
 		if (!teleport || !network || !self) throw new Error("Moving a conversation needs your workspace.");
 		if (source === self) throw new Error("This conversation is already on this computer.");
 		let folder: string;
 		try { folder = realpathSync(homeFolder(cwd)); if (!statSync(folder).isDirectory()) throw new Error(); } catch { throw new Error(`${cwd} is not a folder on this computer.`); }
+		const { agentDir, sessionDir } = this.core.options;
+		const directory = sessionFolder(agentDir, folder, configuredSessionDirectory(folder, agentDir, sessionDir));
+		return { teleport, network, self, folder, directory };
+	}
+
+	/** Recovery never requests a release and never publishes a move. The original may still be running. */
+	async recover(source: string, session: string, holder: string, cwd: string): Promise<{ key: string }> {
+		const { teleport, network, self, folder, directory } = this.destination(source, cwd);
+		if (holder === source) throw new Error("Choose a computer that keeps a copy.");
+		const peer = network.computers().find(item => item.id === holder && item.online && item.operations.includes(HOLD));
+		const fetched = holder === self ? teleport.copyLocal(source, session)
+			: peer && await teleport.fetch(packet => network.send(holder, packet), source, session, false);
+		if (!fetched) throw new Error("That copy is no longer available.");
+		const file = await placeRecovered(fetched.file, directory, folder, session);
+		return { key: this.core.createSession(folder, file) };
+	}
+
+	/** Only the computer running the conversation can release its identity. */
+	async move(source: string, session: string, cwd: string, asked = false): Promise<{ key: string; note: string }> {
+		const { teleport, network, self, folder, directory } = this.destination(source, cwd);
 		const computers = network.computers(), name = (id: string) => computers.find(computer => computer.id === id)?.name ?? "its computer";
 		const owner = computers.find(computer => computer.id === source && computer.online && computer.operations.includes(COPIES));
-		let fetched = owner ? await teleport.fetch(packet => network.send(source, packet), source, session, true) : teleport.copyLocal(source, session);
-		if (!fetched) {
-			let failure: unknown;
-			for (const holder of computers.filter(computer => computer.online && computer.operations.includes(HOLD))) {
-				try { fetched = await teleport.fetch(packet => network.send(holder.id, packet), source, session, false); break; } catch (error) { failure = error; }
-			}
-			if (!fetched) throw failure instanceof Error ? failure : new Error(`${name(source)} is off, and no computer that is on keeps a copy of this conversation.`);
-		}
+		if (!owner) throw new Error("The original computer must be online to move this conversation. To open a separate conversation, choose Recover a copy.");
+		const fetched = await teleport.fetch(packet => network.send(source, packet), source, session, true);
 		const note = `This conversation moved${asked ? ", as you asked," : ""} from ${name(source)}${fetched.cwd ? ` (${fetched.cwd})` : ""} to ${hostname()} (${folder}). Files, paths and tools from earlier in it may differ or be missing here: check before relying on them.`;
 		// An agent that asked to move gets the note as the message that starts its next turn instead.
-		const { agentDir, sessionDir } = this.core.options;
-		const file = placeMoved(fetched.file, sessionFolder(agentDir, folder, configuredSessionDirectory(folder, agentDir, sessionDir)), folder, asked ? undefined : note);
+		const file = placeMoved(fetched.file, directory, folder, session, asked ? undefined : note);
 		teleport.record(session, { from: source, to: self, at: Date.now(), file: realpathSync(file) });
 		network.flush();
 		return { key: this.core.createSession(folder, file), note };

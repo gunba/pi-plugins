@@ -291,15 +291,16 @@ export function App({ account }: { account?: BrowserAccount }) {
   // "Move to another computer" (teleport): the conversation being moved, while its window is open, and the moves
   // under way, each shown under the computer it is going to until it arrives.
   const [moving, setMoving] = useState<MoveRequest>();
-  const [moves, setMoves] = useState<{ id: string; title: string; computer: string }[]>([]);
+  const [moves, setMoves] = useState<{ id: string; title: string; computer: string; recovery: boolean }[]>([]);
   const startMove = (request: MoveRequest, target: string, folder: string) => {
     const id = crypto.randomUUID(), from = selectedRef.current;
-    setMoving(undefined); setMoves(list => [...list, { id, title: request.title, computer: target }]);
-    void api<{ key: string }>("/teleport/move", { computer: request.source.id, session: request.session, cwd: folder }, target).then(result => {
+    setMoving(undefined); setMoves(list => [...list, { id, title: request.title, computer: target, recovery: !!request.copy }]);
+    void api<{ key: string }>(request.copy ? "/teleport/recover" : "/teleport/transfer",
+      { computer: request.source.id, session: request.session, cwd: folder, holder: request.copy?.holder }, target).then(result => {
       // The moved conversation is shown if the one it moved from still is, or was until it stopped there (which leaves
       // nothing selected); not if Jordan went elsewhere meanwhile.
       if (selectedRef.current === from || !selectedRef.current) { setSelected(sessionKey(target, result.key)); setPanel(undefined); setSidebar(false); }
-    }, failure => setMoving({ ...request, target, folder, error: `It did not move: ${errorText(failure)}` }))
+    }, failure => setMoving({ ...request, target, folder, error: errorText(failure) }))
       .finally(() => setMoves(list => list.filter(item => item.id !== id)));
   };
   const briefSlot = (reply: string) => `${selected}\n${reply}`;
