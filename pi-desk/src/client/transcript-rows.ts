@@ -50,14 +50,21 @@ export function transcriptRows(messages: CachedMessage[], runs = false, contextF
 	return rows;
 }
 
-/** The lines a row of activity would take: one per tool call, result or stretch of thinking. */
+/**
+ * The lines a row of activity would take: one per tool call, result or stretch of thinking, and more for a call that
+ * made calls of its own (a program's operations), which are listed under it, unless it showed something, which is
+ * its one line.
+ */
+const listsCalls = (result?: ChatMessage) => !!result?.nested?.calls.length && !result.blocks.some(block => block?.type === "shown");
 function lines(row: TranscriptRow): number {
-	if (row.thinking || row.message.role === "tool") return 1;
+	if (row.thinking) return 1;
+	if (row.message.role === "tool") return listsCalls(row.message) ? 2 : 1;
 	const [start, end] = row.part ?? [0, row.message.blocks.length];
 	let count = 0;
 	for (let index = start; index < end; index++) {
 		const block = row.message.blocks[index];
-		if (block?.type === "toolCall" || block?.type === "thinking" && row.message.blocks[index - 1]?.type !== "thinking") count++;
+		if (block?.type === "toolCall") count += listsCalls(row.results[block.id]) ? 2 : 1;
+		else if (block?.type === "thinking" && row.message.blocks[index - 1]?.type !== "thinking") count++;
 	}
 	return count;
 }
