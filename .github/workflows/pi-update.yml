@@ -1,10 +1,6 @@
 name: Pi update
 
-# Desk follows each release of Pi and of the Claude sign-in extension (@gotgenes/pi-anthropic-auth), which must keep up
-# with changes on Anthropic's side: pin the new versions, pass the same checks as any release, then publish. Hosts
-# with automatic updates install the result within the hour. A failure opens an issue instead of releasing.
-# GitHub skips many scheduled runs when it is busy, so the check also runs after each push to main passes CI: a fix
-# pushed for a failed update is then published without anyone starting this workflow by hand.
+# Prepare a review branch. Only the regular release process can promote a reviewed update.
 on:
   schedule:
     - cron: "23 * * * *"
@@ -25,7 +21,6 @@ permissions:
 
 jobs:
   update:
-    # The CI this workflow starts for its own commit runs as a dispatch, so only CI for pushes is followed.
     if: github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -33,7 +28,7 @@ jobs:
       # v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 0
+          ref: main
       # v7.0.0
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
@@ -46,14 +41,22 @@ jobs:
           current=$(node -p 'require("./pi-desk/package.json").dependencies["@earendil-works/pi-coding-agent"]')
           echo "latest=$latest" >> "$GITHUB_OUTPUT"
           echo "current=$current" >> "$GITHUB_OUTPUT"
-          if [ "$latest" != "$current" ]; then echo "update=true" >> "$GITHUB_OUTPUT"; fi
           echo "Pi in Desk: $current; latest: $latest"
           auth_latest=$(npm view @gotgenes/pi-anthropic-auth version)
           auth_current=$(node -p 'require("./package.json").dependencies["@gotgenes/pi-anthropic-auth"]')
           echo "auth_latest=$auth_latest" >> "$GITHUB_OUTPUT"
           echo "auth_current=$auth_current" >> "$GITHUB_OUTPUT"
-          if [ "$auth_latest" != "$auth_current" ]; then echo "update=true" >> "$GITHUB_OUTPUT"; fi
           echo "Claude sign-in extension in Desk: $auth_current; latest: $auth_latest"
+          if [[ "$latest" == "$current" && "$auth_latest" == "$auth_current" ]]; then exit 0; fi
+          branch="updates/pi-$latest-auth-$auth_latest"
+          git check-ref-format --branch "$branch"
+          existing=$(git ls-remote --heads origin "refs/heads/$branch")
+          if [[ -n "$existing" ]]; then
+            echo "Already proposed on $branch. Review or retry CI there."
+            exit 0
+          fi
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          echo "update=true" >> "$GITHUB_OUTPUT"
       - name: Pin the new versions
         if: steps.pi.outputs.update == 'true'
         shell: bash
@@ -89,48 +92,48 @@ jobs:
           npm test -- --test-reporter=tap --test-timeout=120000
           npm --prefix pi-desk run typecheck
           npm --prefix pi-desk run build
-      - name: Commit and run the full CI matrix
-        id: commit
+      - name: Propose the pins and check the exact candidate
         if: steps.pi.outputs.update == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           PI_VERSION: ${{ steps.pi.outputs.latest }}
           AUTH_VERSION: ${{ steps.pi.outputs.auth_latest }}
+          BRANCH: ${{ steps.pi.outputs.branch }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git pull --rebase --autostash origin main
-          npm version patch --no-git-tag-version --ignore-scripts > /dev/null
-          npm --prefix pi-desk version patch --no-git-tag-version --ignore-scripts > /dev/null
-          desk=$(node -p 'require("./pi-desk/package.json").version')
-          plugins=$(node -p 'require("./package.json").version')
-          git commit -qam "Update Pi to $PI_VERSION and the Claude sign-in extension to $AUTH_VERSION; release Desk $desk with plugins $plugins"
-          git push origin HEAD:main
+          git add package.json package-lock.json pi-desk/package.json pi-desk/package-lock.json pi-codex-wire/package.json
+          git commit -m "Propose Pi $PI_VERSION and Claude sign-in $AUTH_VERSION"
+          git push origin "HEAD:refs/heads/$BRANCH"
           sha=$(git rev-parse HEAD)
-          echo "desk=$desk" >> "$GITHUB_OUTPUT"
-          # Pushes made with this token start no workflows, so CI is started explicitly.
-          gh workflow run ci.yml --ref main
+          # Pushes with GITHUB_TOKEN do not start CI.
+          gh workflow run ci.yml --ref "$BRANCH"
           for _ in $(seq 1 30); do
-            run=$(gh run list --workflow ci.yml --commit "$sha" --json databaseId --jq '.[0].databaseId')
+            run=$(gh run list --workflow ci.yml --branch "$BRANCH" --commit "$sha" --json databaseId --jq '.[0].databaseId')
             [ -n "$run" ] && break
             sleep 10
           done
+          test -n "$run"
           gh run watch "$run" --exit-status
-      - name: Publish
-        if: steps.pi.outputs.update == 'true'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: pi-desk-v${{ steps.commit.outputs.desk }}
-        run: |
-          git tag "$TAG"
-          git push origin "$TAG"
-          gh workflow run desk-release.yml --ref "$TAG"
+          # This repository does not allow GITHUB_TOKEN to open pull requests.
+          gh issue create --title "Review upstream pins: Pi v$PI_VERSION / Claude sign-in v$AUTH_VERSION" --body-file - <<EOF
+          [Compare and open a pull request]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$BRANCH?expand=1) · [Candidate CI]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run)
+
+          Desk has not been released. Before merging:
+          - [ ] Read the upstream changes and check affected private hooks, providers, model settings and sign-in.
+          - [ ] Compare new, resumed and child sessions, including hidden tools, queued images and compaction.
+          - [ ] Include compatibility fixes and rerun CI on the final commit. Record the review on the PR.
+
+          Follow the normal release process after review.
+          EOF
       - name: Report a failure
         if: failure() && steps.pi.outputs.update == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          PI_VERSION: ${{ steps.pi.outputs.latest }}
+          AUTH_VERSION: ${{ steps.pi.outputs.auth_latest }}
+          BRANCH: ${{ steps.pi.outputs.branch }}
         run: |
-          gh issue create --title "Pi ${{ steps.pi.outputs.latest }} / Claude sign-in ${{ steps.pi.outputs.auth_latest }} need attention before Desk can use them" \
-            --body "The automatic update failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. Desk stays on Pi ${{ steps.pi.outputs.current }} and Claude sign-in ${{ steps.pi.outputs.auth_current }} until it is fixed."
+          gh issue create --title "Pi $PI_VERSION / Claude sign-in $AUTH_VERSION need attention before Desk can use them" \
+            --body "Candidate checks failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Check $BRANCH if pushed. Fix and rerun CI there, or delete the abandoned branch before retrying. Nothing was released."
