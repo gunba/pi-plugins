@@ -262,7 +262,7 @@ export function WatchList({ sources }: { sources: WatchSource[] }) {
 }
 export function Presence({ operator }: Pick<WorkspaceState, "operator">) {
 	const lastUse = operator?.used ? new Date(operator.used).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) : undefined;
-	return <Row label="Your activity" hint="You count as away after 15 minutes without using Desk on any device. While you're away, questions and finished work go to your phone during working hours.">
+	return <Row label="Your activity" hint="You count as away after 15 minutes without using Desk on any device. Your activity doesn’t affect when you get notifications.">
 				<span className="muted">{!operator ? "Update Desk on this computer to tell when you're away."
 					: operator.present ? `Here · using Desk on ${operator.device}` : lastUse ? `Away · last used ${lastUse} on ${operator.device}` : "Away"}</span></Row>;
 }

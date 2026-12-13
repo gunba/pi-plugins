@@ -15,7 +15,7 @@ async function subscribe(account: BrowserAccount): Promise<PushSubscription> {
 	return registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
 }
 
-/** Settings row: whether this device gets notifications while you're away, and turning them on or off. */
+/** The subscription belongs to this browser, not to the computer running a conversation. */
 export function PhoneNotifications({ account }: { account?: BrowserAccount }) {
 	const [on, setOn] = useState<boolean>(), [busy, setBusy] = useState(false), [message, setMessage] = useState("");
 	useEffect(() => {

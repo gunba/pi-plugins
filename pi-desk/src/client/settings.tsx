@@ -157,7 +157,7 @@ export function Settings({ request, host, account, online, sending, close, invok
 								<Row label="Push notifications"><PhoneNotifications account={account} /></Row>
 								<Presence operator={host.computers?.find(item => item.connected && item.operator)?.operator ?? host.operator} />
 							</section>
-							<p className="settings-note">During working hours, Desk sends questions and finished work here after 15 minutes away on all devices. On Android you can answer two-choice questions in the notification.</p>
+							<p className="settings-note">Desk sends questions and finished work to this device at any time, even while you’re using Desk. On Android you can answer two-choice questions in the notification.</p>
 						</>}
 						{id === "conversations" && <Conversations host={host} current={request.session} inspect={inspect} />}
 						{id === "computers" && <>
