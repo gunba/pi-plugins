@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { Type, type TSchema } from "typebox";
 import { RUN_PROGRAM, visibleSaved, type ProgramRun, type SavedTool } from "./saved.ts";
+import { structuredParameters } from "./mode.ts";
 import { isAudio } from "../pi-codex-wire/extensions/audio.ts";
 
 const ERROR = Type.Object({ error: Type.String() });
@@ -26,8 +27,6 @@ function scriptTool<T extends { name: string; outputSchema?: TSchema }>(tool: T)
     ...tool, outputSchema: Type.Union([tool.outputSchema ?? OUTPUTS[tool.name] ?? Type.String(), ERROR]),
   };
 }
-/** The description's first words, which identify the single-tool interface wherever its definition is seen. */
-export const REQUEST_PREFIX = "Run a JavaScript program (QuickJS) that calls operations and returns data.";
 const CORE = new Set(["codemode", "tool_search", "read", "bash", "edit", "write", "ask_user", "web_search", "web_fetch", "watch"]);
 /**
  * Operations left out of the list in the program tool's description, which every request carries: no MCP server here
@@ -437,6 +436,7 @@ export function createStructuredToolExtension(): ExtensionFactory {
     return {
       ...definition,
       defaultActive: true,
+      parameters: structuredParameters(definition.parameters),
       description: requestDescription([]),
       promptGuidelines: ["Do everything through codemode: one program can make many calls and return only what you need.",
         "Save a program worth reusing as .pi/tools/NAME.js in its folder (~/.pi/agent/tools/ for every folder): comment lines describing it and \"// args: {…}\", then a body using args and folder. Programs call it as tools.NAME(args)."],

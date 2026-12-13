@@ -6,6 +6,7 @@ import test from "node:test";
 import { Type } from "typebox";
 import { AssistantMessageEventStream, InMemoryCredentialStore, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { isStructuredCodemode } from "../mode.ts";
 import structuredTools from "../index.ts";
 import outputBudget from "../../pi-output-budget/extensions/index.ts";
 import commandGuard from "../../pi-command-guard/index.ts";
@@ -99,6 +100,9 @@ test("one declaration supports ordered writes, dependent reads, loops, projectio
   assert.deepEqual(data(result), { a: "a\n", b: "changed\n", missing: true, shell: "shell" });
   assert.equal(await readFile(join(h.root, "b"), "utf8"), "changed\n");
   assert.deepEqual(h.declarations.map(tools => tools.map(tool => tool.name)), [["codemode"], ["codemode"]]);
+  assert.ok(isStructuredCodemode(h.session.getToolDefinition("codemode")));
+  assert.ok(h.session.getAllTools().some(isStructuredCodemode));
+  assert.equal(isStructuredCodemode(JSON.parse(JSON.stringify(h.declarations[0][0]))), false);
   const bytes = Buffer.byteLength(JSON.stringify(h.declarations[0]));
   assert.ok(bytes <= 3584, `The stable tool definition is ${bytes} bytes; budget is 3584.`);
   // The definition lists the operations; Pi's codemode section would declare each of them again in full.
