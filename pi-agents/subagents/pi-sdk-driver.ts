@@ -1,5 +1,6 @@
 import { join } from "node:path";
-import { createStructuredToolExtension, createStructuredSearchExtension, REQUEST_PREFIX } from "../../pi-tools/index.ts";
+import { createStructuredToolExtension, createStructuredSearchExtension } from "../../pi-tools/index.ts";
+import { isStructuredCodemode } from "../../pi-tools/mode.ts";
 import { describeAgentTools, describeSessionTools } from "../../pi-ui/tool-descriptions.ts";
 import {
 	createAgentSession,
@@ -381,7 +382,7 @@ export class PiSdkDriverFactory implements ChildDriverFactory {
 			}
 		};
 		const presentation = this.host.createPresentation?.(input.descriptor);
-		const structured = toolInfo?.some(tool => tool.name === "codemode" && !!tool.description?.startsWith(REQUEST_PREFIX));
+		const structured = toolInfo?.some(isStructuredCodemode);
 		const followups = new FollowupDelivery(input.sessionManager, input.onFollowupDelivered);
 		const loader = new DefaultResourceLoader({
 			cwd: input.descriptor.cwd,

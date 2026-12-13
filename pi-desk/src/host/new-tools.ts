@@ -1,5 +1,5 @@
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
-import { REQUEST_PREFIX } from "../../../pi-tools/index.ts";
+import { isStructuredCodemode } from "../../../pi-tools/mode.ts";
 
 /** Pi's own optional tools: on only where the user chose them, in context settings or Pi's default tools. */
 const OPTIONAL_BUILTINS = new Set(["powershell", "grep", "find", "ls"]);
@@ -38,7 +38,7 @@ export function activateNewTools(session: AgentSession, choices: Record<string, 
 	// With the single codemode tool, every other tool is hidden from the model and called from programs, so Pi records
 	// it as dropped and resumes without it: old conversations lost bash, edit and write. Hidden tools change nothing the
 	// model sees, so all a new conversation would have are switched on, whatever was declared before.
-	if (session.getToolDefinition("codemode")?.description?.startsWith(REQUEST_PREFIX)) {
+	if (isStructuredCodemode(session.getToolDefinition("codemode"))) {
 		const starting = tools.filter(tool => (tool.exposure ?? "direct") === "direct" && !tool.name.startsWith("mcp__") && choices[tool.name] !== false
 			&& (tool.sourceInfo?.source === "builtin" ? startingBuiltins(defaults).has(tool.name)
 				: session.getToolDefinition(tool.name)?.defaultActive !== false)).map(tool => tool.name);
