@@ -1,8 +1,8 @@
 import { Buffer } from "node:buffer";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
+import { INDEX_CHUNK, LineHeads } from "./line-heads.ts";
 
-const CHUNK = 1 << 20;
 /** An entry line starts `{"type":"…","id":"…"`; the ID is found within its first few hundred bytes. */
 const ID = /"id":"([^"]+)"/;
 
@@ -35,22 +35,16 @@ export class SessionArchive {
 	private extend(wanted: string): void {
 		const fd = openSync(this.file, "r");
 		try {
-			const size = fstatSync(fd).size, buffer = Buffer.alloc(CHUNK);
-			let start = this.indexed, carry = Buffer.alloc(0);
-			while (start + carry.length < size && !this.lines.has(wanted)) {
-				const read = readSync(fd, buffer, 0, Math.min(CHUNK, size - start - carry.length), start + carry.length);
+			const size = fstatSync(fd).size, buffer = Buffer.alloc(INDEX_CHUNK), scan = new LineHeads(this.indexed);
+			while (scan.position < size && !this.lines.has(wanted)) {
+				const read = readSync(fd, buffer, 0, Math.min(buffer.length, size - scan.position), scan.position);
 				if (!read) break;
-				const data = carry.length ? Buffer.concat([carry, buffer.subarray(0, read)]) : buffer.subarray(0, read);
-				let from = 0;
-				for (let end = data.indexOf(10); end >= 0; from = end + 1, end = data.indexOf(10, from)) {
-					const id = ID.exec(data.subarray(from, Math.min(end, from + 400)).toString("utf8"))?.[1];
-					if (id) this.lines.set(id, { offset: start + from, length: end - from });
+				for (const { head, offset, length } of scan.scan(buffer.subarray(0, read))) {
+					const id = ID.exec(head.subarray(0, 400).toString("utf8"))?.[1];
+					if (id) this.lines.set(id, { offset, length });
 				}
-				// A line still being written, or longer than a chunk, is finished on the next pass.
-				start += from;
-				carry = Buffer.from(data.subarray(from));
 			}
-			this.indexed = start;
+			this.indexed = scan.start;
 		} finally { closeSync(fd); }
 	}
 }
