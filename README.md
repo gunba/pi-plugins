@@ -40,7 +40,7 @@ Do not pin a ref, or Pi's update checks will not see new commits.
 - [`pi-codex-wire`](pi-codex-wire/README.md): the ChatGPT Codex transport (requests identify as Codex Desktop or CLI),
   allowance status, `/pi-usage` and the Fast tier.
 - [`@gotgenes/pi-anthropic-auth`](https://github.com/gotgenes/pi-anthropic-auth): Claude sign-in. The Pi update
-  workflow updates it hourly to its latest release.
+  workflow checks hourly and proposes new versions for review.
 - [`pi-output-budget`](pi-output-budget/README.md): Pi's own output limits (2,000 lines or 50 KB) for every tool, with
   the full text saved to a file; images read at most 1.5 MB.
 - [`pi-compaction-context`](pi-compaction-context/README.md): compaction summaries written as Claude Code writes them, and briefs from the prompt cache

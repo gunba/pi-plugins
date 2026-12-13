@@ -57,8 +57,12 @@ broken: stop and tell Jordan what failed in one plain sentence.
 
 # Following Pi
 
-`.github/workflows/pi-update.yml` pins each new release of Pi and of the Claude
-sign-in extension and publishes Desk when the checks pass. GitHub runs its hourly
+`.github/workflows/pi-update.yml` proposes Pi and Claude sign-in pins on one
+`updates/pi-…-auth-…` branch per version pair. It runs CI and opens a review
+issue, never pushes to main or releases. Open the PR from the issue. If CI fails
+after the push, fix it on that branch and dispatch CI there; scheduled checks
+leave existing branches alone. Delete an abandoned branch to regenerate it.
+GitHub runs its hourly
 schedule only a few times a day, so the Pi Desk Developer conversation on Jordan's
 desktop runs `~/.local/share/pi-desk-dev/tools/pi-follow.sh` every 15 minutes in a
 watch; it starts the workflow once for each new release and wakes the conversation
@@ -66,8 +70,10 @@ when the versions change. Passing tests do not show that Desk supports a release
 For each one, read Pi's CHANGELOG entry and check every change that touches
 codemode, the extension API, tools, providers or models against the plugins; add
 new models to `pi-context-window/config.ts` and support their features; have a
-Gemini Neon helper review the update; release the fixes and confirm them in a new
-conversation; then tell Jordan.
+Gemini Neon helper review the update. Check private Pi hooks, queue handling,
+tool visibility and compaction in new, resumed and child sessions. Document
+the results on the PR and run CI on its final commit before merging. Only then
+follow the release steps above and confirm the fixes in a new conversation.
 
 Running conversations keep the code they started with. Plugin fixes (command
 guard, tools, providers) reach a conversation only after it restarts: idle ones
