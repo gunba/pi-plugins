@@ -6,7 +6,7 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { AssistantMessageEventStream, InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
-import { promoteFollowUp } from "../src/host/native-queue-order.ts";
+import { queuedMessageIds, sendQueuedNow } from "../src/host/native-queue-order.ts";
 
 const model = { id: "offline", name: "Offline", api: "openai-completions", reasoning: false, input: ["text", "image"], contextWindow: 100000, maxTokens: 2048, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
 const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
@@ -35,10 +35,11 @@ test("Send now on a queued follow-up delivers it, with its image, before earlier
 	await session.followUp("Earlier follow-up");
 	await session.followUp("Look at this", [image]);
 
-	promoteFollowUp(session, 1, "Look at this");
+	const target = queuedMessageIds(session, "followUp")[1];
+	sendQueuedNow(session, "followUp", target);
 	assert.deepEqual(session.getSteeringMessages(), ["Look at this"]);
 	assert.deepEqual(session.getFollowUpMessages(), ["Earlier follow-up"]);
-	assert.throws(() => promoteFollowUp(session, 0, "Something else"), /no longer queued/);
+	assert.throws(() => sendQueuedNow(session, "followUp", target), /no longer waiting/);
 
 	await session.abort(); await running;
 	await session.sendCustomMessage({ customType: "desk-steering-resume", content: "Process the pending steering messages.", display: false }, { triggerTurn: true });

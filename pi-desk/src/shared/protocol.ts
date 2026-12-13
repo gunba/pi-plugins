@@ -144,7 +144,7 @@ export interface SavedSession {
 	model?: { provider: string; id: string } | null;
 }
 /** brief: the worker writes "What do I need to know?" briefs (Desk 0.5.141 and later); briefReply: on any turn, not only the latest (0.5.224). */
-export interface WorkerRuntimeInfo { version: string; plugins: string; engine: string; runtime?: string; unattended?: boolean; sendNow?: boolean; queueNow?: boolean; queueCancel?: boolean; queueEdit?: boolean; brief?: boolean; briefReply?: boolean; learn?: boolean }
+export interface WorkerRuntimeInfo { version: string; plugins: string; engine: string; runtime?: string; unattended?: boolean; sendNow?: boolean; queueTargets?: boolean; queueEdit?: boolean; brief?: boolean; briefReply?: boolean; learn?: boolean }
 /**
  * A conversation's banner picture (host pictures.ts): the version of the one drawn for its name, or for its earlier
  * name until a new one is drawn; whether one is being drawn or waits its turn; and why the last drawing failed.
@@ -286,11 +286,11 @@ export type WorkerCommand =
 	| { kind: "learn"; enabled: boolean }
 	| { kind: "native"; name: string; args: string }
 	| { kind: "abort" }
-	| { kind: "queue_now"; queue: "steering" | "followUp"; index: number; text: string }
+	| { kind: "queue_now"; queue: "steering" | "followUp"; id: string }
 	/** Your last messages in this conversation's branch, oldest first, for the message box's Up and Down history. */
 	| { kind: "sent_messages" }
 	/** Take one waiting message out of Pi's queue; it is never sent, and its whole text comes back to edit. */
-	| { kind: "queue_cancel"; queue: "steering" | "followUp"; index: number; text: string }
+	| { kind: "queue_cancel"; queue: "steering" | "followUp"; id: string }
 	| { kind: "queue_read"; queue: "steering" | "followUp"; id: string }
 	| { kind: "queue_edit"; queue: "steering" | "followUp"; id: string; original: string; text: string }
 	| { kind: "answer"; id: string; answer: unknown }

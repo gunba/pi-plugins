@@ -42,6 +42,7 @@ export function combineSteering(session: AgentSession): void {
 	const parts = messages.reduce((sum, message) => sum + (combined.get(message) ?? 1), 0);
 	const images = messages.some(message => native._queuedMessagesWithImages?.has(message));
 	first.content = [{ ...first.content[0]!, text }, ...messages.flatMap(message => message.content.slice(1))];
+	messageIds.delete(first);
 	combined.set(first, parts);
 	if (images) native._queuedMessagesWithImages?.add(first);
 	pending.messages = [first];
@@ -56,87 +57,64 @@ function messageId(message: object): string {
 	return id;
 }
 
-/** Stable identities refer to native messages, not their position or possibly identical previews. */
-export function queuedMessageIds(session: AgentSession, queue: "steering" | "followUp"): (string | null)[] {
+type Queue = "steering" | "followUp";
+
+/** Each ID names one revision of a native message. During delivery Pi's two lists can briefly disagree. */
+export function queuedMessageIds(session: AgentSession, queue: Queue): (string | null)[] {
 	const native = session as unknown as QueueInternals;
 	const pending = queue === "steering" ? native.agent?.steeringQueue : native.agent?.followUpQueue;
 	const texts = queue === "steering" ? session.getSteeringMessages() : session.getFollowUpMessages();
-	const matches = new Map<string, object[]>(), occurrences = new Map<string, number>();
-	for (const message of pending?.messages ?? []) {
-		const text = queuedText(message);
-		if (text === undefined) continue;
-		const values = matches.get(text) ?? [];
-		values.push(message as object); matches.set(text, values);
-	}
-	return texts.map(text => {
-		const occurrence = occurrences.get(text) ?? 0;
-		occurrences.set(text, occurrence + 1);
-		const message = matches.get(text)?.[occurrence];
-		return message ? messageId(message) : null;
-	});
+	const messages = Array.isArray(pending?.messages) ? pending.messages.filter(message => queuedText(message) !== undefined) : [];
+	if (messages.length !== texts.length || messages.some((message, index) => queuedText(message) !== texts[index]))
+		return texts.map(() => null);
+	return messages.map(message => messageId(message as object));
 }
 
-/** Read or replace a waiting message atomically; an edit keeps its attachments and place in the queue. */
-export function editQueued(session: AgentSession, queue: "steering" | "followUp", id: string, change?: { original: string; text: string }): string {
+function waitingMessage(session: AgentSession, queue: Queue, id: string) {
 	const native = session as unknown as QueueInternals;
 	const pending = queue === "steering" ? native.agent?.steeringQueue : native.agent?.followUpQueue;
 	const texts = queue === "steering" ? native._steeringMessages : native._followUpMessages;
 	if (!Array.isArray(texts) || !Array.isArray(pending?.messages) || typeof native._emitQueueUpdate !== "function")
-		throw new Error("This Pi version cannot edit waiting messages.");
+		throw new Error("This Pi version cannot change waiting messages.");
 	const index = queuedMessageIds(session, queue).indexOf(id);
-	const message = pending.messages.find(message => message && typeof message === "object" && messageIds.get(message) === id) as
-		{ content: { type: string; text?: string }[] } | undefined;
-	if (index < 0 || !message) throw new Error("That message is no longer waiting. Your edit has not been sent.");
-	const text = texts[index]!;
+	const position = pending.messages.findIndex(message => messageIds.get(message as object) === id);
+	if (!id || index < 0 || position < 0) throw new Error("That message changed or is no longer waiting.");
+	const message = pending.messages[position] as QueuedMessage;
+	return { native, pending, texts, index, position, message, text: texts[index]! };
+}
+
+/** An edit keeps the attachments and the place in the queue, but invalidates actions on the old text. */
+export function editQueued(session: AgentSession, queue: Queue, id: string, change?: { original: string; text: string }): string {
+	const { native, texts, index, message, text } = waitingMessage(session, queue, id);
 	if (!change) return text;
 	if (change.original !== text) throw new Error("That message was edited elsewhere. Reopen it before saving.");
 	if (!change.text.trim()) throw new Error("A waiting message cannot be empty. Cancel it instead.");
 	message.content[0] = { ...message.content[0]!, text: change.text };
 	texts[index] = change.text;
+	messageIds.delete(message);
 	native._emitQueueUpdate();
 	return change.text;
 }
 
-/**
- * Take one waiting message, steering or follow-up, out of Pi's queue so it is never sent. Pi has no per-message removal;
- * like promoteFollowUp, this uses its queue fields and refuses if their shape changed.
- */
-export function cancelQueued(session: AgentSession, queue: "steering" | "followUp", index: number, text: string): void {
-	const native = session as unknown as QueueInternals;
-	const pending = queue === "steering" ? native.agent?.steeringQueue : native.agent?.followUpQueue;
-	const texts = queue === "steering" ? native._steeringMessages : native._followUpMessages;
-	if (!Array.isArray(texts) || !Array.isArray(pending?.messages) || typeof native._emitQueueUpdate !== "function")
-		throw new Error("This Pi version cannot cancel one waiting message.");
-	if (texts[index] !== text) throw new Error("That message is no longer waiting.");
-	// Duplicate texts are matched in order, the same way Pi removes delivered messages.
-	const occurrence = texts.slice(0, index).filter(item => item === text).length;
-	const position = pending.messages.map((message, at) => [queuedText(message), at] as const).filter(([value]) => value === text)[occurrence]?.[1];
-	if (position === undefined) throw new Error("That message is no longer waiting.");
+/** Pi has no per-message dequeue. Remove the same entry from both lists before notifying listeners. */
+export function cancelQueued(session: AgentSession, queue: Queue, id: string): string {
+	const { native, pending, texts, index, position, text } = waitingMessage(session, queue, id);
 	pending.messages.splice(position, 1);
-	const rest = texts.filter((_item, at) => at !== index);
-	if (queue === "steering") native._steeringMessages = rest; else native._followUpMessages = rest;
+	texts.splice(index, 1);
 	native._emitQueueUpdate();
+	return text;
 }
 
-/**
- * Move one queued follow-up, including its images, to the end of steering.
- * Pi 1.1 has no per-message dequeue, so this uses its queue fields and refuses if their shape changed.
- */
-export function promoteFollowUp(session: AgentSession, index: number, text: string): void {
-	const native = session as unknown as QueueInternals;
-	const { steeringQueue, followUpQueue } = native.agent ?? {};
-	if (!Array.isArray(native._steeringMessages) || !Array.isArray(native._followUpMessages) || typeof native._emitQueueUpdate !== "function"
-		|| !Array.isArray(steeringQueue?.messages) || !Array.isArray(followUpQueue?.messages))
-		throw new Error("This Pi version cannot reorder queued messages. Cancel the message and send it again.");
-	if (native._followUpMessages[index] !== text) throw new Error("That message is no longer queued.");
-	// Duplicate texts are matched in order, the same way Pi removes delivered messages.
-	const occurrence = native._followUpMessages.slice(0, index).filter(item => item === text).length;
-	const position = followUpQueue.messages.map((message, at) => [queuedText(message), at] as const)
-		.filter(([value]) => value === text)[occurrence]?.[1];
-	if (position === undefined) throw new Error("That message is no longer queued.");
-	const [message] = followUpQueue.messages.splice(position, 1);
-	steeringQueue.messages = [...steeringQueue.messages, message];
-	native._followUpMessages = native._followUpMessages.filter((_item, at) => at !== index);
+/** Validate the target before interrupting the turn. A follow-up moves to steering with its attachments. */
+export function sendQueuedNow(session: AgentSession, queue: Queue, id: string): void {
+	const { native, pending, texts, index, position, message, text } = waitingMessage(session, queue, id);
+	if (queue === "steering") return;
+	const steering = native.agent.steeringQueue;
+	if (!Array.isArray(native._steeringMessages) || !Array.isArray(steering?.messages))
+		throw new Error("This Pi version cannot reorder queued messages.");
+	pending.messages.splice(position, 1);
+	steering.messages = [...steering.messages, message];
+	texts.splice(index, 1);
 	native._steeringMessages = [...native._steeringMessages, text];
 	native._emitQueueUpdate();
 }

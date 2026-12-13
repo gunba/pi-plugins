@@ -775,7 +775,9 @@ Alt+Enter or Ctrl+Q queues a follow-up; Shift+Enter or Ctrl+J inserts a new line
 Shift/Alt-clicking Send also queues a follow-up. The same icon controls work on
 touchscreens; the phone keyboard keeps ordinary Enter for new lines. IME
 composition does not submit. **In Pi** shows native steering/follow-up counts
-and up to twelve bounded previews per queue, distinct from host admissions.
+and bounded previews, distinct from host admissions. Cancel and Send now target the
+displayed message revision, never its position or preview. These controls are
+unavailable on older workers until the conversation restarts.
 
 Input is bound to that worker activation and native generation. It cannot drift
 into another branch or a restarted worker. Startup messages use native follow-up
