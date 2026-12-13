@@ -171,14 +171,14 @@ export async function sessionRoute(core: HostCore, saved: () => SavedSessionInde
 			const command = workerCommandFrom(data.command);
 			if (["asset", "artifact", "file", "history", "snapshot", "prompt"].includes(command.kind)) throw new Error("Use the corresponding session endpoint.");
 			if (isControl(command)) {
-				if (command.kind === "queue_now" && !managed.worker.runtime?.queueNow) throw new Error("Restart this conversation to use Send now on waiting messages.");
+				if (command.kind === "queue_now" && !managed.worker.runtime?.queueTargets) throw new Error("Restart this conversation to use Send now on waiting messages.");
 				if (command.kind !== "abort" && command.kind !== "queue_now" && core.inputs.pending(managed.view.key).some(input => input.state === "queued" || input.state === "sending"))
 					throw new Error("Cancel or finish pending messages before changing this session.");
 				return reply({ result: await managed.worker.submitControl(command, string(data.generation, 100), string(data.id, 100)) }, 202);
 			}
 			if ((command.kind === "queue_read" || command.kind === "queue_edit") && !managed.worker.runtime?.queueEdit) throw new Error("Restart this conversation to edit waiting messages.");
 			if (command.kind === "learn" && !managed.worker.runtime?.learn) throw new Error("Restart this conversation to use learn mode.");
-			if (command.kind === "queue_cancel" && !managed.worker.runtime?.queueCancel) throw new Error("Restart this conversation to cancel waiting messages.");
+			if (command.kind === "queue_cancel" && !managed.worker.runtime?.queueTargets) throw new Error("Restart this conversation to cancel waiting messages.");
 			const result = await managed.worker.command(command, string(data.generation, 100), string(data.id, 100));
 			return reply({ result: result ?? null });
 		}

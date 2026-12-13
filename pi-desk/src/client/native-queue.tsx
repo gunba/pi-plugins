@@ -5,7 +5,7 @@ import { FileThumbnail } from "./file-view.tsx";
 import { ReferenceContext } from "./reference-origin.tsx";
 
 type Queue = "steering" | "followUp";
-export type SendQueuedNow = (queue: Queue, index: number, preview: string) => void;
+export type SendQueuedNow = (queue: Queue, id: string) => void;
 type EditQueued = (queue: Queue, id: string, change?: { original: string; text: string }) => Promise<string>;
 
 /**
@@ -19,13 +19,13 @@ export function NativeQueue({ session, queue, sendNow, cancel, edit, keep }: {
 	const [working, setWorking] = useState(false), [error, setError] = useState("");
 	const waiting = !!editing && !!queue[editing.queue].ids?.includes(editing.id);
 	useEffect(() => {
-		if (!editing || waiting) return;
+		if (!editing || waiting || working) return;
 		setEditing(undefined);
 		if (editing.text.trim() && editing.text !== editing.original) {
 			keep?.(editing.text);
-			setError("It was sent before your edit was saved. Your edit is in the message box.");
+			setError("The waiting message changed before your edit was saved. Your edit is in the message box.");
 		}
-	}, [waiting]);
+	}, [waiting, working]);
 	if (!queue.steering.count && !queue.followUp.count) return error ? <p className="native-queue" role="alert">{error}</p> : null;
 	const open = async (key: Queue, id: string) => {
 		setWorking(true); setError("");
@@ -49,8 +49,8 @@ export function NativeQueue({ session, queue, sendNow, cancel, edit, keep }: {
 		{groups.filter(({ group }) => group.count).map(({ title, icon, key, group, note }) => <div className="queue-group" key={key}>
 			<div className="queue-heading"><Icon name={icon} /><strong>{title}</strong><span>{group.count}</span>
 				<small>{note}</small>
-				{key === "steering" && sendNow && <button type="button" className="queue-send-now" title="Stop the current turn and deliver steering now"
-					onClick={() => sendNow("steering", 0, group.previews[0]!)}><Icon name="send-now" />Send now</button>}
+				{key === "steering" && sendNow && group.ids?.[0] && <button type="button" className="queue-send-now" title="Stop the current turn and deliver steering now"
+					onClick={() => sendNow("steering", group.ids![0]!)}><Icon name="send-now" />Send now</button>}
 			</div>
 			<ul>{group.previews.map((text, index) => {
 				const id = group.ids?.[index], here = !!id && editing?.id === id;
@@ -69,10 +69,10 @@ export function NativeQueue({ session, queue, sendNow, cancel, edit, keep }: {
 						</ReferenceContext>}</div>}
 					{edit && id && !here && <button type="button" className="queue-cancel" title="Edit" disabled={working || !!editing}
 						aria-label={`Edit waiting message ${index + 1}`} onClick={() => void open(key, id)}><Icon name="edit" /></button>}
-					{key === "followUp" && sendNow && <button type="button" className="queue-send-now" title="Stop the current turn and send this message now"
-						aria-label={`Send queued message ${index + 1} now`} onClick={() => sendNow("followUp", index, text)}><Icon name="send-now" /></button>}
-					{cancel && <button type="button" className="queue-cancel" title="Cancel: it is not sent, and goes back in the message box"
-						aria-label={`Cancel waiting message ${index + 1}`} onClick={() => cancel(key, index, text)}><Icon name="close" /></button>}
+					{key === "followUp" && sendNow && id && <button type="button" className="queue-send-now" title="Stop the current turn and send this message now"
+						aria-label={`Send queued message ${index + 1} now`} onClick={() => sendNow("followUp", id)}><Icon name="send-now" /></button>}
+					{cancel && id && <button type="button" className="queue-cancel" title="Cancel: it is not sent, and goes back in the message box"
+						aria-label={`Cancel waiting message ${index + 1}`} onClick={() => cancel(key, id)}><Icon name="close" /></button>}
 				</li>;
 			})}</ul>
 			{group.count > group.previews.length && <small>{group.count - group.previews.length} more waiting</small>}

@@ -53,7 +53,7 @@ import { NativeContext } from "./context.ts";
 import { toolInventory } from "./tool-inventory.ts";
 import { resourceInventory } from "../../../pi-ui/resources.ts";
 import { NativeQueueGuard } from "../../../pi-work-coordination/native-queue.ts";
-import { promoteFollowUp, cancelQueued, queuedMessageIds, editQueued, combineSteering, sentWaiting } from "./native-queue-order.ts";
+import { sendQueuedNow, cancelQueued, queuedMessageIds, editQueued, combineSteering, sentWaiting } from "./native-queue-order.ts";
 import { LearnMode } from "./learn.ts";
 import { ServiceUsage } from "../../../pi-service-usage/index.ts";
 import { trackServiceModels } from "../../../pi-service-usage/models.ts";
@@ -69,7 +69,7 @@ import { currentProvider } from "../../../pi-agents/retired-providers.ts";
 const ATTACHED = "\n\nAttached files on the host:\n";
 const ATTACHMENT_LINE = /^- ("(?:[^"\\]|\\.)*") \(\d+ bytes\): ("(?:[^"\\]|\\.)*")$/gm;
 const ATTACHMENT_PATH = /[\\/]desk[\\/]attachments[\\/][a-f0-9]{64}[\\/][a-f0-9]{64}[\\/]attachment\.[a-z0-9]+$/i;
-/** A waiting message as shown, and as queue commands identify it: its text without the file list, cut at 300 characters. */
+/** A waiting message as shown: its text without the file list, cut at 300 characters. */
 export const queuePreview = (message: string) => {
 	const at = message.lastIndexOf(ATTACHED), text = at < 0 ? message : message.slice(0, at);
 	return text.length > 300 ? `${text.slice(0, 300)}…` : text;
@@ -780,19 +780,11 @@ export class DeskEngine {
 				return { text };
 			}
 			case "queue_cancel": {
-				const waiting = command.queue === "steering" ? session.getSteeringMessages() : session.getFollowUpMessages();
-				const text = waiting[command.index];
-				if (text === undefined || queuePreview(text) !== command.text) throw new Error("That message is no longer waiting.");
-				cancelQueued(session, command.queue, command.index, text);
+				const text = cancelQueued(session, command.queue, command.id);
 				this.scheduleSnapshot();
 				return { text };
 			}
-			case "queue_now": {
-				const queued = command.queue === "steering" ? session.getSteeringMessages() : session.getFollowUpMessages();
-				const text = queued[command.index];
-				if (text === undefined || queuePreview(text) !== command.text) throw new Error("That message is no longer waiting.");
-				if (command.queue === "followUp") promoteFollowUp(session, command.index, text);
-			}
+			case "queue_now": sendQueuedNow(session, command.queue, command.id);
 			// falls through: interrupt the turn so steering, including the promoted message, is delivered now.
 			case "abort": {
 				const sendingNow = command.kind === "queue_now";

@@ -506,10 +506,11 @@ export function App({ account }: { account?: BrowserAccount }) {
     void commandPromise(command);
   };
   /** A waiting message taken out of Pi's queue comes back to the message box, whole, unless something is being written there. */
-  async function cancelWaiting(queue: "steering" | "followUp", index: number, preview: string) {
+  async function cancelWaiting(queue: "steering" | "followUp", id: string) {
     try {
-      const reply = await command<{ result?: { text?: string } | null }>({ kind: "queue_cancel", queue, index, text: preview });
-      const text = reply?.result?.text ?? preview;
+      const reply = await command<{ result?: { text?: string } | null }>({ kind: "queue_cancel", queue, id });
+      const text = reply?.result?.text;
+      if (text === undefined) return;
       if (!draft.trim()) { setDraft(text); localStorage.setItem(draftKey(selected), text); }
     } catch (error) { setError(errorText(error)); }
   }
@@ -772,10 +773,10 @@ export function App({ account }: { account?: BrowserAccount }) {
                   return reply.result.text;
                 } : undefined}
               keep={text => { const next = draft.trim() ? `${draft}\n\n${text}` : text; setDraft(next); localStorage.setItem(draftKey(selected), next); }}
-              sendNow={connected && session.state === "ready" && session.workerRuntime?.queueNow
-                ? (queue, index, text) => { setLatestRequest(value => value + 1); run({ kind: "queue_now", queue, index, text }); } : undefined}
-              cancel={connected && session.state === "ready" && session.workerRuntime?.queueCancel
-                ? (queue, index, text) => void cancelWaiting(queue, index, text) : undefined} />}
+              sendNow={connected && session.state === "ready" && session.workerRuntime?.queueTargets
+                ? (queue, id) => { setLatestRequest(value => value + 1); run({ kind: "queue_now", queue, id }); } : undefined}
+              cancel={connected && session.state === "ready" && session.workerRuntime?.queueTargets
+                ? (queue, id) => void cancelWaiting(queue, id) : undefined} />}
             <Composer session={session} selected={selected} selectedRef={selectedRef} composerInput={composerInput} recall={recall} messages={messages}
               draft={draft} setDraft={setDraft} attachments={attachments} completion={completion} deliveryMode={deliveryMode} setDeliveryMode={setDeliveryMode}
               send={send} command={command} run={run} commandPromise={commandPromise} busy={busy} controlBusy={controlBusy} settingBusy={settingBusy}

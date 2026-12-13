@@ -85,8 +85,8 @@ export function commandFrom(value: unknown): WorkerCommand | UploadCommand {
 		}
 		case "queue_now": case "queue_cancel":
 			if (data.queue !== "steering" && data.queue !== "followUp") throw new Error("Invalid queue.");
-			if (!Number.isSafeInteger(data.index) || Number(data.index) < 0 || Number(data.index) > 10_000) throw new Error("Invalid queue position.");
-			return { kind: data.kind, queue: data.queue, index: Number(data.index), text: string(data.text) };
+			if (!data.id) throw new Error("Reload Desk before changing waiting messages.");
+			return { kind: data.kind, queue: data.queue, id: string(data.id, 100) };
 		case "model": {
 			if (data.makeDefault !== undefined && typeof data.makeDefault !== "boolean") throw Error("Invalid default model selection.");
 			const context = data.context as { mode?: unknown; leaf?: unknown } | undefined;
