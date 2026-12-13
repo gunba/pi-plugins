@@ -41,6 +41,7 @@ import { attachOwnership, releaseOwnership, SessionLease, sessionPath } from "..
 import { resumeLease } from "../../../pi-session-ownership/handoff.ts";
 import type { SessionSnapshot, WorkerCommand, WorkerInit, WorkerMessage } from "../shared/protocol.ts";
 import { asksInBackground, deskKeeps, workBlockers } from "../shared/attention.ts";
+import { NOT_IDLE } from "../shared/controls.ts";
 import { cacheMisses, reduceSessionUsage, SESSION_USAGE_CHANGED } from "../../../pi-session-usage/index.ts";
 import { resourceSettings, runtimePin, stablePath } from "./runtime-resources.ts";
 import { packageCopies } from "./package-updates.ts";
@@ -941,7 +942,7 @@ export class DeskEngine {
 				|| session.agent.hasQueuedMessages() || session.pendingMessageCount || this.queueGuards.get(session)?.pending
 				|| ui.interactions.some(item => keep ? !item.settings && !deskKeeps(item) : !asksInBackground(item.form))
 				|| workBlockers(undefined, ui.views).length)
-				return Promise.reject(new Error("This conversation is no longer idle."));
+				return Promise.reject(new Error(NOT_IDLE));
 		}
 		this.closed = true;
 		this.presentation.closing = keep ? "sleep" : "end";

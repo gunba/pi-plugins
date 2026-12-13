@@ -300,7 +300,9 @@ export function App({ account }: { account?: BrowserAccount }) {
       // The moved conversation is shown if the one it moved from still is, or was until it stopped there (which leaves
       // nothing selected); not if Jordan went elsewhere meanwhile.
       if (selectedRef.current === from || !selectedRef.current) { setSelected(sessionKey(target, result.key)); setPanel(undefined); setSidebar(false); }
-    }, failure => setMoving({ ...request, target, folder, error: errorText(failure) }))
+    }, failure => setMoving({ ...request, target, folder, error: failure instanceof ApiError && failure.status === 404
+      ? "Update Desk on that computer first: its version cannot do this."
+      : `${request.copy ? "It was not recovered" : "It did not move"}: ${errorText(failure)}` }))
       .finally(() => setMoves(list => list.filter(item => item.id !== id)));
   };
   const briefSlot = (reply: string) => `${selected}\n${reply}`;

@@ -207,7 +207,7 @@ function CopiesRow({ teleport, computer, connected }: { teleport?: { hold: boole
 		setBusy(true); setError("");
 		void api("/teleport/settings", change, computer).catch(failure => setError(failure instanceof Error ? failure.message : String(failure))).finally(() => setBusy(false));
 	};
-	return <Row label="Copies & search" hint="Recovery copies let conversations move while a computer is off; they expire after 30 inactive days. Updated hosts also share searchable history with these switches. Search text follows the original files' retention, including older and secondary histories. Hosting search downloads a 288 MB local CPU model; no paid embedding API is used.">
+	return <Row label="Copies & search" hint="Recovery copies let you open a separate copy of a conversation while its computer is off; they expire after 30 inactive days. Updated hosts also share searchable history with these switches. Search text follows the original files' retention, including older and secondary histories. Hosting search downloads a 288 MB local CPU model; no paid embedding API is used.">
 		{teleport ? <>
 			<label className="settings-check"><input type="checkbox" checked={teleport.send} disabled={!connected || busy} onChange={event => set({ send: event.target.checked })} />Send this computer's conversations</label>
 			<label className="settings-check"><input type="checkbox" checked={teleport.hold} disabled={!connected || busy} onChange={event => set({ hold: event.target.checked })} />Keep copies and host search{teleport.hold ? ` (${teleport.copies.length} recovery copies)` : ""}</label>

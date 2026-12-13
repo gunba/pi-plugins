@@ -135,5 +135,8 @@ jobs:
           AUTH_VERSION: ${{ steps.pi.outputs.auth_latest }}
           BRANCH: ${{ steps.pi.outputs.branch }}
         run: |
-          gh issue create --title "Pi $PI_VERSION / Claude sign-in $AUTH_VERSION need attention before Desk can use them" \
+          title="Pi $PI_VERSION / Claude sign-in $AUTH_VERSION need attention before Desk can use them"
+          # A failure before the branch is pushed recurs on every hourly run; one open issue per version pair is enough.
+          if gh issue list --state open --search "\"$title\" in:title" --json title -q '.[].title' | grep -qxF "$title"; then exit 0; fi
+          gh issue create --title "$title" \
             --body "Candidate checks failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Check $BRANCH if pushed. Fix and rerun CI there, or delete the abandoned branch before retrying. Nothing was released."

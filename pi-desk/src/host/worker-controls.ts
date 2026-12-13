@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { CloseCommand, ControlCommand, ControlStatus } from "../shared/controls.ts";
+import { NOT_IDLE, type CloseCommand, type ControlCommand, type ControlStatus } from "../shared/controls.ts";
 import { ReceiptConflict, StaleGeneration, WorkerConnectionError } from "./worker-errors.ts";
 
 type Command = ControlCommand | CloseCommand;
@@ -26,7 +26,7 @@ export class WorkerControls {
 		if (this.closing) throw new WorkerConnectionError("The worker is closing.");
 		if (command.kind !== "close" && generation !== this.generation()) throw new StaleGeneration();
 		const pending = [...this.controls.values()].filter(item => item.status.state === "running");
-		if (command.kind === "close" && command.idleGeneration !== undefined && pending.length) throw new Error("A control is already running.");
+		if (command.kind === "close" && command.idleGeneration !== undefined && pending.length) throw new Error(NOT_IDLE);
 		if (command.kind !== "close" && pending.some(item => command.kind !== "abort" || item.status.kind === "abort" || item.status.kind === "close"))
 			throw new Error("A control is already running. Stop it or wait for its outcome before starting another.");
 		if (command.kind === "close") this.closing = true;

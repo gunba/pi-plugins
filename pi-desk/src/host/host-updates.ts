@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { type FSWatcher, watch } from "node:fs";
 import { RELEASE } from "../shared/release.ts";
+import { NOT_IDLE } from "../shared/controls.ts";
 import type { RuntimeUpdateState } from "../shared/updates.ts";
 import { CACHE_COMPACTION_LEAD_MS, QUIET_MS, mcpServerCommands, readAutomatic, readCacheCompaction, restartBlockers, workerHasRunningCommands, writeAutomatic,
 	writeCacheCompaction, type AutomaticUpdates } from "./automatic-updates.ts";
@@ -227,7 +228,10 @@ export class HostUpdates {
 			await this.core.replaceWorker(managed, true);
 			await this.core.waitForSession(key);
 		} catch (error) {
-			console.error(`Desk could not restart ${managed.view.title ?? key} onto ${RELEASE.version}: ${error instanceof Error ? error.message : String(error)}`);
+			const message = error instanceof Error ? error.message : String(error);
+			// Work started just before the close, which closed nothing: try again once the conversation is quiet.
+			if (message.includes(NOT_IDLE)) this.restartAttempts.delete(key);
+			console.error(`Desk could not restart ${managed.view.title ?? key} onto ${RELEASE.version}: ${message}`);
 		} finally {
 			const current = this.core.sessions.get(key);
 			if (current?.view.updating) { current.view = { ...current.view, updating: undefined }; this.core.emit({ type: "session", session: current.view }); }

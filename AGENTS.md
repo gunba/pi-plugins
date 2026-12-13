@@ -57,17 +57,18 @@ broken: stop and tell Jordan what failed in one plain sentence.
 
 # Following Pi
 
-`.github/workflows/pi-update.yml` proposes Pi and Claude sign-in pins on one
-`updates/pi-…-auth-…` branch per version pair. It runs CI and opens a review
-issue, never pushes to main or releases. Open the PR from the issue. If CI fails
-after the push, fix it on that branch and dispatch CI there; scheduled checks
-leave existing branches alone. Delete an abandoned branch to regenerate it.
-GitHub runs its hourly
-schedule only a few times a day, so the Pi Desk Developer conversation on Jordan's
-desktop runs `~/.local/share/pi-desk-dev/tools/pi-follow.sh` every 15 minutes in a
-watch; it starts the workflow once for each new release and wakes the conversation
-when the versions change. Passing tests do not show that Desk supports a release.
-For each one, read Pi's CHANGELOG entry and check every change that touches
+Jordan decided (13 Dec 2026) that each new Pi and Claude sign-in release is
+reviewed before Desk is released with it. `.github/workflows/pi-update.yml`
+proposes the pins on one `updates/pi-<pi>-auth-<auth>` branch per version pair,
+runs CI there and opens a review issue; it never pushes to main or releases.
+Open the PR from the issue (the workflow's token cannot). If CI fails after the
+push, fix it on that branch and dispatch CI there; scheduled checks leave
+existing branches alone. Delete an abandoned branch to regenerate it.
+GitHub runs the hourly schedule only a few times a day, so the Pi Desk Developer
+conversation on Jordan's desktop runs `~/.local/share/pi-desk-dev/tools/pi-follow.sh`
+every 15 minutes in a watch; it starts the workflow once for each new pair and
+wakes the conversation when the proposal or a failure issue appears. Passing
+tests do not show that Desk supports a release. For each one, read Pi's CHANGELOG entry and check every change that touches
 codemode, the extension API, tools, providers or models against the plugins; add
 new models to `pi-context-window/config.ts` and support their features; have a
 Gemini Neon helper review the update. Check private Pi hooks, queue handling,
