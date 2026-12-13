@@ -59,19 +59,20 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
   newConversation: (computer?: string) => void; resume: () => void; openSettings: (section: string, key?: string) => void;
   move: (request: MoveRequest) => void; report: (error: string) => void;
   /** Conversations on their way to a computer, by that computer's id. */
-  moves: { id: string; title: string; computer: string }[];
+  moves: { id: string; title: string; computer: string; recovery: boolean }[];
   /** A conversation was closed from its row. */
   closed: (key: string) => void;
 }) {
   const homeSelected = selected === "home", appUpdate = useAppUpdate();
   /** The conversation being renamed. */
   const [renaming, setRenaming] = useState("");
-  /** An off computer's conversations that another computer keeps copies of, to move elsewhere. */
+  /** An off computer's conversations that another computer keeps copies of, for recovery. */
   const keptFor = (computer: { id?: string; connected?: boolean; loaded?: boolean; presence?: { online: boolean } }) => {
     // Only once it is known to be off: a computer reconnecting for a moment still has its own list.
     if (!computer.id || computer.loaded || computer.connected || !isOffline(computer)) return [];
     const seen = new Set<string>();
-    return (host.computers ?? []).flatMap(holder => holder.teleport?.copies ?? [])
+    return (host.computers ?? []).flatMap(holder => holder.connected ? (holder.teleport?.copies ?? []).map(copy => ({ ...copy, holder: holder.id })) : [])
+      .sort((a, b) => b.updated - a.updated || b.size - a.size)
       .filter(copy => copy.computer === computer.id && !copy.moved && !seen.has(copy.session) && !!seen.add(copy.session))
       .sort((a, b) => Number(!!b.open) - Number(!!a.open) || b.updated - a.updated);
   };
@@ -179,7 +180,7 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
         return <>
           {rows.filter(item => sidebarGroup(item) === 0).map(item => sessionRow(item, computer))}
           {moves.filter(item => item.computer === computer.id).map(item => <div className="session-row kept-copy" key={item.id} role="status">
-            <span className="kept-copy-name"><strong>{item.title}</strong><small>Moving here…</small></span></div>)}
+            <span className="kept-copy-name"><strong>{item.title}</strong><small>{item.recovery ? "Recovering a copy…" : "Moving here…"}</small></span></div>)}
           {group(1, waitingShown.has(id), () => toggleWaiting(id), "Waiting", "conversations a watch or timer will wake")}
           {group(2, closedRowsShown.has(id), () => toggleClosedRows(id), "Closed", "closed conversations")}
         </>;
@@ -188,7 +189,7 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
         (keptFor(computer).length > 0 ? <>{keptFor(computer).filter(copy => copy.open || closedShown.has(computer.id!)).map(copy => <div className="session-row kept-copy" key={copy.session}>
           <span className="kept-copy-name" title={`${copy.cwd} · last active ${localDateTime(copy.updated)}`}>
             <strong>{copy.title || folderName(copy.cwd)}</strong><small>{folderName(copy.cwd)} · {new Date(copy.updated).toLocaleDateString([], { day: "numeric", month: "short" })}</small></span>
-          <button type="button" className="quiet-action" onClick={() => move({ source: computer as Computer, session: copy.session, title: copy.title || folderName(copy.cwd), cwd: copy.cwd })}>Move…</button>
+          <button type="button" className="quiet-action" onClick={() => move({ source: computer as Computer, session: copy.session, title: copy.title || folderName(copy.cwd), cwd: copy.cwd, copy: { holder: copy.holder, updated: copy.updated } })}>Recover a copy…</button>
         </div>)}
         {/* Only what was open there is listed; the rest of what is kept, on asking. */}
         {keptFor(computer).some(copy => !copy.open) && <button type="button" className="quiet-action kept-more"

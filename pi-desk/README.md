@@ -8,6 +8,12 @@ or a sandbox.
 A desktop and mobile client for Pi. The local host runs Pi's normal SDK and
 extensions in session workers; browser connections do not own agent lifetimes.
 
+**Move** requires the original computer to be online and release the conversation.
+If it is offline, **Recover a copy** opens a separate conversation with a new ID.
+A backup can lack recent work. The original may still be running. Extension
+records (including plans, helper state and watches) are not restored. Neither
+operation copies project files. Update the destination host before using these controls.
+
 The shared website supports conversations, streaming, tool output, model
 controls, questions and Work summaries. Sign into the same Google-owned
 workspace on each computer and browser; enrolled computers appear automatically.
