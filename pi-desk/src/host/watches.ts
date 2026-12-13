@@ -6,7 +6,7 @@ import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { describeWatch, DESK_FOLDER, errorText, interval, judged, judgement, launchRunner, MAX_COMMANDS, message, pickClassifier, runnerFolder, shellFor, stopCommand, subject,
 	sweep, watchEvent, type Verdict, type WatchEvent, type WatchSpec } from "../../../pi-watch/common.ts";
 import { WatchEngine } from "../../../pi-watch/engine.ts";
-import { WATCH_SIGNAL, WatchStore, type EventRow, type KnownComputer, type WatchRow } from "../../../pi-watch/store.ts";
+import { WATCH_SIGNAL, WatchStore, type KnownComputer, type WatchRow } from "../../../pi-watch/store.ts";
 import { ServiceUsage } from "../../../pi-service-usage/index.ts";
 import { trackServiceModels } from "../../../pi-service-usage/models.ts";
 import type { WatchSummary } from "../shared/watches.ts";
@@ -491,7 +491,7 @@ export class WatchService {
 			await reply({ type: "watch-acks", ids });
 		} else if (packet.type === "watch-acks") {
 			if (!Array.isArray(packet.ids) || packet.ids.length > 64) throw new Error("Invalid watch acknowledgements.");
-			this.store.deleteEvents(packet.ids.map(uuid));
+			this.store.acknowledgeEvents(computer, packet.ids.map(uuid));
 		} else throw new Error("Unknown watch packet.");
 	}
 
@@ -567,35 +567,49 @@ export class WatchService {
 		this.touched(row.agent);
 	}
 
-	/**
-	 * accept, except that an event this computer can't read is acknowledged and dropped, and logged: refused, it would
-	 * drop the link to that computer, and come back each time the link did. One without a readable id can't be.
-	 */
+	/** An unreadable address cannot be routed. A readable receipt still stops the peer resending it. */
 	private acceptReadable(computer: string, value: unknown): string[] {
-		try { return [this.accept(computer, value)]; }
-		catch (error) {
+		let id: string | undefined, watch: string, agent: string, input: Record<string, unknown>;
+		try {
+			input = record(value);
+			id = uuid(input.id);
+			watch = uuid(input.watch);
+			agent = uuid(input.agent);
+		} catch (error) {
 			if (!(error instanceof InvalidWatchPacket)) throw error;
-			const id = value && typeof value === "object" && "id" in value && typeof value.id === "string" && UUID.test(value.id) ? value.id : undefined;
-			const name = this.host.computers().find(known => known.id === computer)?.name ?? computer;
-			console.error(`A watch event from ${name} could not be read, so it was dropped: ${error.message}`);
+			console.error("A watch event had an unreadable address:", error.message);
 			return id ? [id] : [];
 		}
-	}
-	/** An event from the computer running an agent's watch; its id, to acknowledge, whether it is kept or not. */
-	private accept(computer: string, value: unknown): string {
-		const input = record(value), id = uuid(input.id), watch = uuid(input.watch), agent = uuid(input.agent);
-		const row = this.store.get(watch), body = text(input.text, 1_000_000), reason = optional(input.ended, Number.MAX_SAFE_INTEGER), ended = reason && fit(reason, 2_000);
-		// Only news of watches agents here asked for, while they want it, and the news that one ended.
-		if (!row || row.runs !== computer || row.agent !== agent) return id;
-		// News of one this computer had given up on: it is still running there, so it is stopped.
-		if (row.state === "ended" && !ended) { this.store.setState(watch, "stopping", row.reason, ["ended"]); this.host.flush(); return id; }
-		if (body && (row.state === "running" || row.state === "new" || row.state === "stopping" && ended))
-			this.store.addEvent({ id, watch, agent, home: "", name: row.name, text: body, ...(wireEvent(input.event) ? { event: wireEvent(input.event) } : {}),
-				...(ended ? { ended } : {}), created: whole(input.created), state: "pending" } satisfies EventRow);
+		const row = this.store.get(watch);
+		if (!row || row.runs !== computer || row.agent !== agent) return [id];
+
+		let body: string, ended: string | undefined, event: WatchEvent | undefined, created: number;
+		try {
+			const reason = optional(input.ended, Number.MAX_SAFE_INTEGER);
+			ended = reason && fit(reason, 2_000);
+			body = text(input.text, 1_000_000);
+			event = wireEvent(input.event);
+			created = whole(input.created);
+		} catch (error) {
+			if (!(error instanceof InvalidWatchPacket)) throw error;
+			// Keep the receipt ID so a retry cannot wake the agent twice. Only a valid end reason stops the watch.
+			body = `Watch ${row.name} on ${row.spec.computer ?? computer}: an update could not be read. ${ended ? "The watch ended." : "Check its status before relying on it."}`;
+			event = undefined;
+			created = Date.now();
+		}
+
+		if (row.state === "ended" && !ended) {
+			this.store.setState(watch, "stopping", row.reason, ["ended"]);
+			this.host.flush();
+			return [id];
+		}
+		const wanted = row.state === "running" || row.state === "new" || row.state === "stopping" && ended;
+		const added = body && wanted && this.store.addEvent({ id, watch, agent, home: "", name: row.name, text: body,
+			...(event ? { event } : {}), ...(ended ? { ended } : {}), created, state: "pending" });
 		if (ended && row.state !== "ended") this.store.setState(watch, "ended", ended);
 		this.store.signal();
-		if (body) this.deliver(agent);
+		if (added) this.deliver(agent);
 		this.touched(agent);
-		return id;
+		return [id];
 	}
 }

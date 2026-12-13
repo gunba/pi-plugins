@@ -195,9 +195,9 @@ export class WatchStore {
 		const update = from ? this.db.prepare("UPDATE watch_events SET state=? WHERE id=? AND state=?") : this.db.prepare("UPDATE watch_events SET state=? WHERE id=?");
 		for (const id of ids) from ? update.run(state, id, from) : update.run(state, id);
 	}
-	deleteEvents(ids: readonly string[]): void {
-		const remove = this.db.prepare("DELETE FROM watch_events WHERE id=?");
-		for (const id of ids) remove.run(id);
+	acknowledgeEvents(home: string, ids: readonly string[]): void {
+		const remove = this.db.prepare("DELETE FROM watch_events WHERE id=? AND home=? AND home<>''");
+		for (const id of ids) remove.run(id, home);
 	}
 	/**
 	 * Forgets delivered events after a day, and any after a week, as for a computer that left the workspace; ended
