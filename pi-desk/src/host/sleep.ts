@@ -2,7 +2,7 @@ import { statSync } from "node:fs";
 import { uptime } from "node:os";
 import type { SessionView } from "../shared/protocol.ts";
 import type { UiDetails, UiQuestion } from "../../../pi-ui/index.ts";
-import { deskKeeps } from "../shared/attention.ts";
+import { deskKeeps, workBlockers } from "../shared/attention.ts";
 
 /**
  * Conversations that sleep: closed and kept in the sidebar with no process running, reopened when one of their watches
@@ -67,6 +67,6 @@ export const WAITING_SLEEP_AFTER_MS = 15 * 60_000;
 export function atRest(view: SessionView, pendingInputs: number): boolean {
 	return view.state === "ready" && view.snapshot?.activity === "idle" && !view.reconnecting && !view.updating && !pendingInputs
 		&& !view.controls?.some(control => control.state === "running")
-		&& !view.ui?.interactions.some(item => !item.settings && !deskKeeps(item))
-		&& !view.ui?.views.some(item => item.kind === "conversation" && (item.data as { active?: boolean } | null)?.active);
+		&& !view.ui?.interactions?.some(item => !item.settings && !deskKeeps(item))
+		&& !!view.ui?.views && !workBlockers(view.snapshot.queue, view.ui.views).length;
 }

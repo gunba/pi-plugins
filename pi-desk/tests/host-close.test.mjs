@@ -41,3 +41,27 @@ test("SSE reconnects during worker shutdown cannot keep the host lease alive", a
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+test("waiting for a watch must not disarm automatic continuation or discard native input", async () => {
+	const { atRest } = await import("../src/host/sleep.ts");
+	const { restartBlockers } = await import("../src/host/automatic-updates.ts");
+	const { planPresentation } = await import("../../pi-plan/src/presentation.ts");
+	const plan = { objective: "finish", phase: "active", autoContinue: true, activation: "armed", steps: [], roundsStarted: 0, maxRounds: 5, revision: 1 };
+	const view = { state: "ready", cwd: process.cwd(), wakes: Date.now() + 3_600_000,
+		snapshot: { activity: "idle", queue: { steering: { count: 0 }, followUp: { count: 0 } } },
+		ui: { interactions: [], views: [{ id: "plan", ...planPresentation(plan) }] } };
+	assert.equal(atRest(view, 0), false);
+	assert.deepEqual(restartBlockers(view, false), ["has an automatic plan running"]);
+	const legacy = structuredClone(view);
+	delete legacy.ui.views[0].plan;
+	assert.equal(atRest(legacy, 0), false, "a worker from the previous release has only the plan fields");
+	view.ui.views[0].data.fields = [];
+	assert.equal(atRest(view, 0), false, "the labels are not the source of truth");
+	view.ui.views = [{ id: "plan", ...planPresentation({ ...plan, activation: "disarmed" }) }];
+	assert.equal(atRest(view, 0), true);
+	for (const group of Object.values(view.snapshot.queue)) {
+		group.count = 1;
+		assert.equal(atRest(view, 0), false);
+		group.count = 0;
+	}
+});

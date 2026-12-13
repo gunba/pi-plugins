@@ -66,7 +66,7 @@ export interface HostCore {
 	createSession(cwd: string, sessionFile?: string, existing?: ManagedSession, takeover?: boolean, adopt?: string): string;
 	waitForSession(key: string, timeoutMs?: number): Promise<ManagedSession>;
 	/** Close an idle conversation's worker and reopen it on this host's current runtime. */
-	replaceWorker(managed: ManagedSession): Promise<string>;
+	replaceWorker(managed: ManagedSession, idleOnly?: boolean): Promise<string>;
 	/** Says on a conversation that `worker`, its process, has left a read unanswered since `since`; `answered` takes that back. */
 	unanswered(key: string, worker: object, since: number): void;
 	answered(key: string, worker: object): void;
