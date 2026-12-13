@@ -40,7 +40,7 @@ import { materializeSession } from "./session-storage.ts";
 import { attachOwnership, releaseOwnership, SessionLease, sessionPath } from "../../../pi-session-ownership/lease.ts";
 import { resumeLease } from "../../../pi-session-ownership/handoff.ts";
 import type { SessionSnapshot, WorkerCommand, WorkerInit, WorkerMessage } from "../shared/protocol.ts";
-import { asksInBackground } from "../shared/attention.ts";
+import { asksInBackground, deskKeeps, workBlockers } from "../shared/attention.ts";
 import { cacheMisses, reduceSessionUsage, SESSION_USAGE_CHANGED } from "../../../pi-session-usage/index.ts";
 import { resourceSettings, runtimePin, stablePath } from "./runtime-resources.ts";
 import { packageCopies } from "./package-updates.ts";
@@ -940,8 +940,17 @@ export class DeskEngine {
 	}
 
 	/** keep: the conversation stays listed and sleeps (sleep.ts), which extensions read as Presentation.closing. */
-	close(keep = false): Promise<void> {
+	close(keep = false, idleGeneration?: string): Promise<void> {
 		if (this.closeJob) return this.closeJob;
+		// The host saw an earlier snapshot. Check again here without yielding before marking the worker closed.
+		if (idleGeneration !== undefined) {
+			const session = this.runtime?.session, ui = this.presentation.snapshot();
+			if (idleGeneration !== ui.generation || !session?.isIdle || this.running || this.transition || this.replacing
+				|| session.agent.hasQueuedMessages() || session.pendingMessageCount || this.queueGuards.get(session)?.pending
+				|| ui.interactions.some(item => keep ? !item.settings && !deskKeeps(item) : !asksInBackground(item.form))
+				|| workBlockers(undefined, ui.views).length)
+				return Promise.reject(new Error("This conversation is no longer idle."));
+		}
 		this.closed = true;
 		this.presentation.closing = keep ? "sleep" : "end";
 		this.starting.abort();

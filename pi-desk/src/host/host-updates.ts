@@ -224,7 +224,7 @@ export class HostUpdates {
 		managed.view = { ...managed.view, updating: true };
 		this.core.emit({ type: "session", session: managed.view });
 		try {
-			await this.core.replaceWorker(managed);
+			await this.core.replaceWorker(managed, true);
 			await this.core.waitForSession(key);
 		} catch (error) {
 			console.error(`Desk could not restart ${managed.view.title ?? key} onto ${RELEASE.version}: ${error instanceof Error ? error.message : String(error)}`);

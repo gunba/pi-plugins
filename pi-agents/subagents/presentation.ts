@@ -87,7 +87,7 @@ export class SubagentPresentation {
 		if (child.canStop) add({ id: "stop", label: "Stop agent", destructive: true }, () => this.runtime.interrupt(this.runtime.rootAuthority, child.id));
 		const data: UiConversation = {
 			transcript: this.transcripts.get(child.id)?.id, scope: child.id,
-			active, status: child.state, activity: active ? child.activity?.slice(0, 300) : undefined,
+			active, queued: child.queued ?? 0, status: child.state, activity: active ? child.activity?.slice(0, 300) : undefined,
 			subtitle: `${child.model} · ${child.thinkingLevel} · depth ${child.depth}`,
 			error: (child.errorMessage ?? child.diagnosticReason)?.slice(0, 2000),
 			fields: [

@@ -50,13 +50,13 @@ export async function serveWorker(directory: string, factory: (send: (message: W
 		if (engine && initialized && !nativeClosed) { try { snapshot = engine.snapshot(); } catch { /* Keep the last valid snapshot during a transition. */ } }
 		return { ...(snapshot ? { snapshot } : {}), runtime: { version: RELEASE.version, plugins: plugins.version, engine: RELEASE.engine, runtime: bootstrap.options.runtimeDirectory, unattended: true, sendNow: true, queueNow: true, queueCancel: true, queueEdit: true, brief: true, briefReply: true, learn: true }, controls: controls.snapshot(), ...(historyReady ? { historyReady } : {}), ...(initialGeneration ? { initialGeneration } : {}) };
 	};
-	const closeNative = async (keep = false) => {
+	const closeNative = async (keep = false, idleGeneration?: string) => {
 		if (!engineJob) { nativeClosed = true; return; }
-		await (await engineJob).close(keep);
+		await (await engineJob).close(keep, idleGeneration);
 		nativeClosed = true;
 	};
 	const controls = new WorkerControls(() => ui?.generation ?? snapshot?.ui.generation ?? "", async (command, _id, generation) => {
-		if (command.kind === "close") return closeNative(command.keep === true);
+		if (command.kind === "close") return closeNative(command.keep === true, command.idleGeneration);
 		const current = await loadEngine();
 		const result = await current.command(generation, command);
 		endpoint?.publish({ type: "snapshot", snapshot: current.snapshot() });

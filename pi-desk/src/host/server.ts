@@ -145,7 +145,7 @@ export class DeskHost {
 			persistEvent: immediate => this.persistEvent(immediate),
 			createSession: (cwd, sessionFile, existing, takeover, adopt) => this.createSession(cwd, sessionFile, existing, takeover, adopt),
 			waitForSession: (key, timeoutMs) => this.waitForSession(key, timeoutMs),
-			replaceWorker: managed => this.replaceWorker(managed),
+			replaceWorker: (managed, idleOnly) => this.replaceWorker(managed, idleOnly),
 			unanswered: (key, worker, since) => this.unanswered(key, worker, since),
 			answered: (key, worker) => this.answered(key, worker),
 			stopUnanswered: managed => this.stopUnanswered(managed),
@@ -427,10 +427,11 @@ export class DeskHost {
 				// The close failed, so the conversation goes on in its old process and the restart is over.
 				if (message.control.state !== "completed") managed.replacing = undefined;
 			}
+			if (message.control.kind === "close" && message.control.state === "failed") managed.keepOnClose = undefined;
 			const closed = managed.worker;
 			if (message.control.kind === "close" && message.control.state === "completed") {
 				this.inputs?.interrupt(key, "The conversation closed");
-				managed.worker = undefined;
+				managed.worker = undefined; managed.sleepWhenIdle = undefined;
 				// Kept, it sleeps: Desk reopens it when a file its watches write changes.
 				const kept = managed.keepOnClose && !managed.replacing, sleeping = kept ? asleep(managed.view.ui) : undefined;
 				managed.view = { ...managed.view, state: managed.replacing ? "starting" : "closed", interrupted: false, snapshot: undefined, ui: undefined, historyReady: false, error: undefined,
@@ -582,8 +583,8 @@ export class DeskHost {
 			if (!worker || !(asked || waits) || !atRest(view, this.inputs?.pending(view.key).length ?? 0)) { managed.idleSince = undefined; continue; }
 			managed.idleSince ??= now;
 			if (now - managed.idleSince < (asked ? SLEEP_AFTER_MS : WAITING_SLEEP_AFTER_MS)) continue;
-			managed.idleSince = undefined; managed.sleepWhenIdle = undefined; managed.keepOnClose = true;
-			void worker.submitControl({ kind: "close", keep: true }, worker.generation, randomUUID()).catch(error => {
+			managed.idleSince = undefined; managed.keepOnClose = true;
+			void worker.submitControl({ kind: "close", keep: true, idleGeneration: worker.generation }, worker.generation, randomUUID()).catch(error => {
 				managed.keepOnClose = undefined;
 				console.error(`Could not close ${view.title ?? view.key} to sleep:`, error instanceof Error ? error.message : String(error));
 			});
@@ -900,7 +901,7 @@ export class DeskHost {
 		return this.createSession(view.cwd, view.file, managed, true);
 	}
 
-	private async replaceWorker(managed: ManagedSession): Promise<string> {
+	private async replaceWorker(managed: ManagedSession, idleOnly = false): Promise<string> {
 		const view = managed.view, worker = managed.worker!, snapshot = view.snapshot;
 		if (this.closing || this.checkpoints?.held || this.restoringUpdate) throw new Error("Desk is updating or shutting down.");
 		if (view.state !== "ready" || !view.file || !snapshot) throw new Error("Only a started, saved conversation can be restarted.");
@@ -915,7 +916,7 @@ export class DeskHost {
 		managed.replacing = true;
 		managed.view = { ...managed.view, updating: true }; this.events.emit({ type: "session", session: managed.view });
 		try {
-			await worker.submitControl({ kind: "close" }, worker.generation, id);
+			await worker.submitControl({ kind: "close", ...(idleOnly ? { idleGeneration: worker.generation } : {}) }, worker.generation, id);
 			await this.waitForControl(view.key, id);
 			await worker.close(true);
 		} catch (error) {

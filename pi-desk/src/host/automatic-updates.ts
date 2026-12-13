@@ -3,8 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { SessionView } from "../shared/protocol.ts";
-import { asksInBackground } from "../shared/attention.ts";
-import type { UiConversation } from "../../../pi-ui/index.ts";
+import { asksInBackground, workBlockers } from "../shared/attention.ts";
 import { atomicJson } from "../../manage/store.ts";
 
 const run = promisify(execFile);
@@ -43,13 +42,8 @@ export function restartBlockers(view: SessionView, pendingInputs: boolean): stri
 	if (snapshot.activity !== "idle") reasons.push(snapshot.activity === "waiting" ? "waiting for an answer" : snapshot.activity === "error" ? "needs attention" : "working");
 	// A question asked without waiting is asked again after the restart.
 	if (ui?.interactions.some(item => !asksInBackground(item.form))) reasons.push("has an open question");
-	if (snapshot.queue.steering.count || snapshot.queue.followUp.count || pendingInputs) reasons.push("has messages waiting");
+	reasons.push(...workBlockers(snapshot.queue, ui?.views ?? [], pendingInputs));
 	if (view.controls?.some(control => control.state === "running")) reasons.push("is changing a setting");
-	// Child agents run inside the parent's worker.
-	if (ui?.views.some(item => item.kind === "conversation" && (item.data as UiConversation | undefined)?.active)) reasons.push("has agents working");
-	// An automatic plan is disarmed by a restart, which would stop its next round.
-	if (ui?.views.some(item => item.id === "plan" && /"Continuation","value":"[^"]*\barmed\b/.test(JSON.stringify(item.data ?? ""))))
-		reasons.push("has an automatic plan running");
 	if (!existsSync(view.cwd)) reasons.push("its folder is missing");
 	return reasons;
 }

@@ -1,4 +1,4 @@
-import type { UiConversation, UiInteraction } from "../../../pi-ui/index.ts";
+import type { UiConversation, UiDetails, UiInteraction } from "../../../pi-ui/index.ts";
 import type { InteractionSnapshot, SessionView, ViewSnapshot } from "./protocol.ts";
 
 /** A question asked without waiting (ask_user wait: false): the agent works on, so it doesn't hold the conversation. */
@@ -24,13 +24,31 @@ export function openQuestions(view: Pick<SessionView, "ui" | "questions">): Inte
 	return view.ui ? (view.ui.interactions ?? []).filter(item => !item.settings) : (view.questions ?? []).filter(item => item.answer === undefined);
 }
 
+/** Workers pinned to older releases publish only the fields displayed on the plan card. */
+export function planStatus(view: ViewSnapshot) {
+	if (view.plan) return view.plan;
+	if (view.kind !== "details" || !(view.id === "plan" || view.id.endsWith("/plan"))) return;
+	const fields = (view.data as UiDetails | null)?.fields;
+	return { phase: fields?.find(item => item.label === "State")?.value,
+		armed: /\barmed\b/.test(fields?.find(item => item.label === "Continuation")?.value ?? "") };
+}
+
 /** Agents a conversation started that are still working or have tasks queued; it wakes when they report. */
 export function workingAgents(views: readonly ViewSnapshot[]): ViewSnapshot[] {
 	return views.filter(view => {
 		if (view.kind !== "conversation") return false;
 		const data = view.data as UiConversation;
-		return !!data.active || Number(data.fields?.find(field => field.label === "Queued tasks")?.value ?? 0) > 0;
+		return !!data.active || (data.queued ?? Number(data.fields?.find(field => field.label === "Queued tasks")?.value ?? 0)) > 0;
 	});
+}
+
+/** Work that would be interrupted by either automatic sleep or an update restart. */
+export function workBlockers(queue: NonNullable<SessionView["snapshot"]>["queue"] | undefined, views: readonly ViewSnapshot[], pendingInputs = false): string[] {
+	const reasons: string[] = [];
+	if (pendingInputs || queue?.steering.count || queue?.followUp.count) reasons.push("has messages waiting");
+	if (workingAgents(views).length) reasons.push("has agents working");
+	if (views.some(view => planStatus(view)?.armed)) reasons.push("has an automatic plan running");
+	return reasons;
 }
 
 /**
@@ -40,7 +58,7 @@ export function workingAgents(views: readonly ViewSnapshot[]): ViewSnapshot[] {
 export function waitsForUser(view: SessionView): boolean {
 	const activity = view.snapshot?.activity;
 	return view.state === "ready" && !view.createdBy && (activity === "idle" || activity === "error")
-		&& !view.ui?.interactions.some(item => !item.settings) && !view.watching && !view.wakes && !workingAgents(view.ui?.views ?? []).length;
+		&& !view.ui?.interactions.some(item => !item.settings) && !view.watching && !view.wakes && !workBlockers(view.snapshot!.queue, view.ui?.views ?? []).length;
 }
 
 /**

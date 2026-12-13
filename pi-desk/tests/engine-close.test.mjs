@@ -200,3 +200,14 @@ export default async function(){writeFileSync(${JSON.stringify(entered)},"ready"
 		rmSync(root, { recursive: true, force: true });
 	}
 });
+
+test("an automatic close cannot interrupt work that started after the host's idle check", async () => {
+	const engine = new DeskEngine(() => {});
+	let aborted = false;
+	engine.runtime = { session: { isIdle: false, abortCompaction() {}, abortBranchSummary() {}, async abort() { aborted = true; } },
+		async dispose() {} };
+	await assert.rejects(engine.close(true, engine.presentation.generation), /no longer idle/);
+	assert.equal(aborted, false);
+	await engine.close();
+	assert.equal(aborted, true, "explicit shutdown still works");
+});
