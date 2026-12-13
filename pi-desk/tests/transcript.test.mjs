@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { ClosedHistory } from "../src/host/closed-history.ts";
 import { TranscriptFeed } from "../src/host/transcript-feed.ts";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { FEEDBACK_ENTRY } from "../src/shared/feedback.ts";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sessionMemory from "../../pi-session-memory/extensions/session-memory.ts";
@@ -38,6 +39,22 @@ test("compacted history is released from memory under Desk too, and shown from t
 		const later = manager.appendMessage({ role: "user", content: "Later request", timestamp: 4 });
 		assert.equal(archive.entry(later).message.content, "Later request");
 	} finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("live and closed history index split headers and skip long payloads on another branch", async t => {
+	const dir = mkdtempSync(join(tmpdir(), "desk-long-line-")), file = join(dir, "session.jsonl");
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const message = (id, parentId, content) => JSON.stringify({ type: "message", id, parentId, message: { role: "user", content, timestamp: 1 } });
+	const skipped = message("other", null, "x".repeat(3 * 1024 * 1024));
+	const first = message("first", null, "日本語"), tail = message("tail", "first", "last");
+	writeFileSync(file, skipped.padEnd(4 * 1024 * 1024 - 12) + "\n" + first + "\n" + tail);
+	const archive = new SessionArchive(file);
+	assert.equal(archive.entry("first").message.content, "日本語");
+	assert.equal(archive.entry("tail"), undefined);
+	const page = await new ClosedHistory().history(file, undefined, dir, {});
+	assert.deepEqual(page.messages.map(item => item.entryId), ["first", "tail"]);
+	appendFileSync(file, "\n");
+	assert.equal(archive.entry("tail").message.content, "last");
 });
 
 test("archived UI notices remain in native records but do not reappear in chat", () => {

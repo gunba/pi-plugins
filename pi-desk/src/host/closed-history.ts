@@ -2,11 +2,11 @@ import { Buffer } from "node:buffer";
 import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { open } from "node:fs/promises";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
+import { INDEX_CHUNK, LineHeads } from "../../../pi-session-memory/extensions/line-heads.ts";
 import type { HistoryPage } from "../shared/protocol.ts";
 import type { HistoryPosition } from "../shared/history.ts";
 import { Transcript } from "./transcript.ts";
 
-const CHUNK = 1 << 20;
 /** Most entry lines start with their type, ID and parent, and a message's role soon after. */
 const HEAD = /^\{"type":"([a-z_]+)","id":"([^"]+)","parentId":(?:null|"([^"]+)")/;
 const ROLE = /"message":\{"role":"([A-Za-z]+)"/;
@@ -68,25 +68,26 @@ export class ClosedHistory {
 		let last: string | undefined;
 		const handle = await open(file, "r");
 		try {
-			const buffer = Buffer.alloc(CHUNK);
-			let start = 0, carry = Buffer.alloc(0);
-			while (start + carry.length < size) {
-				const { bytesRead } = await handle.read(buffer, 0, Math.min(CHUNK, size - start - carry.length), start + carry.length);
+			const buffer = Buffer.alloc(INDEX_CHUNK), scan = new LineHeads();
+			while (scan.position < size) {
+				const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, size - scan.position), scan.position);
 				if (!bytesRead) break;
-				const data = carry.length ? Buffer.concat([carry, buffer.subarray(0, bytesRead)]) : buffer.subarray(0, bytesRead);
-				let from = 0;
-				for (let end = data.indexOf(10); end >= 0; from = end + 1, end = data.indexOf(10, from)) {
-					const entry = light(data.subarray(from, end));
+				for (const { head, offset, length } of scan.scan(buffer.subarray(0, bytesRead), scan.position + bytesRead === size)) {
+					let entry = fromHead(head);
+					if (!entry) {
+						// Extension metadata or a different field order can require the whole record.
+						const line = length === head.length ? head : Buffer.alloc(length);
+						for (let at = head.length; at < length;) {
+							const { bytesRead } = await handle.read(line, at, length - at, offset + at);
+							if (!bytesRead) throw new Error("The saved history changed while it was being read.");
+							at += bytesRead;
+						}
+						if (line !== head) head.copy(line);
+						entry = fromRecord(line);
+					}
 					if (!entry) continue;
-					entries.set(entry.id, entry); lines.set(entry.id, { offset: start + from, length: end - from }); last = entry.id;
+					entries.set(entry.id, entry); lines.set(entry.id, { offset, length }); last = entry.id;
 				}
-				start += from;
-				carry = Buffer.from(data.subarray(from));
-			}
-			// The last line may lack its newline.
-			if (carry.length) {
-				const entry = light(carry);
-				if (entry) { entries.set(entry.id, entry); lines.set(entry.id, { offset: start, length: carry.length }); last = entry.id; }
 			}
 		} finally { await handle.close(); }
 		const branch: SessionEntry[] = [];
@@ -112,17 +113,17 @@ export class ClosedHistory {
 	}
 }
 
-/**
- * An entry with only what places it on the branch and decides whether it is shown. A message line is read from its
- * start; other entries are small and parsed whole.
- */
-function light(line: Buffer): SessionEntry | undefined {
+/** Only the fields that place an entry on the branch and decide whether it is shown. */
+function fromHead(line: Buffer): SessionEntry | undefined {
 	const head = HEAD.exec(line.subarray(0, 300).toString("utf8"));
 	if (head && head[1] === "message") {
 		const role = ROLE.exec(line.subarray(0, 600).toString("utf8"))?.[1];
 		if (role && role !== "custom") return { type: "message", id: head[2]!, parentId: head[3] ?? null, message: { role, content: [] } } as unknown as SessionEntry;
 	}
 	if (head && !["message", "custom", "custom_message"].includes(head[1]!)) return { type: head[1], id: head[2]!, parentId: head[3] ?? null } as unknown as SessionEntry;
+}
+
+function fromRecord(line: Buffer): SessionEntry | undefined {
 	try {
 		const entry = JSON.parse(line.toString("utf8")) as SessionEntry & { message?: { role?: string; display?: boolean } };
 		if (typeof entry.id !== "string") return;
