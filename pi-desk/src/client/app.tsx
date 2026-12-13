@@ -37,7 +37,7 @@ import { InteractionForm, type InteractionDraft } from "./interaction-form.tsx";
 import { Loading } from "./loading.tsx";
 import type { Recall } from "./message-history.ts";
 import { useMessageSending } from "./message-sending.tsx";
-import { BriefContext, MessageView as Message, RewindContext } from "./message-view.tsx";
+import { BriefContext, MessageView as Message, RewindContext, rowProps } from "./message-view.tsx";
 import { MoveConversation, type MoveRequest } from "./move-conversation.tsx";
 import { NativeQueue } from "./native-queue.tsx";
 import { useNewConversation } from "./new-conversation.tsx";
@@ -696,11 +696,11 @@ export function App({ account }: { account?: BrowserAccount }) {
           connected={connected && (session?.state === "ready" || session?.state === "starting" && !!session.historyReady
             // Not running, its saved messages are read from its file.
             || (session?.state === "closed" || session?.state === "failed") && !!session.file && readsStopped(currentComputer ?? host))} epoch={epoch + recoveries}
-          messages={messages} onLatest={storeHistory} latestRequest={latestRequest}
+          messages={messages} onLatest={storeHistory} latestRequest={latestRequest} contextFrom={contextFrom}
           overlay={session && compacting && <CompactionOverlay key={`${selected}:${compacting.started}`} compacting={compacting} context={session.snapshot?.context}
             stopping={stoppingCompaction || !connected} stop={() => { setStoppingCompaction(true); void commandPromise({ kind: "abort" }).finally(() => setStoppingCompaction(false)); }} />}
-          renderMessage={(message, results, thinking, traceContinues) => <Message message={message} results={results} thinking={thinking} traceContinues={traceContinues} sessionKey={selected}
-            summarised={contextFrom !== undefined && message.order < contextFrom} contextStart={message.order === contextFrom} />}
+          renderMessage={row => <Message {...rowProps(row)} sessionKey={selected}
+            summarised={contextFrom !== undefined && row.message.order < contextFrom} contextStart={row.message.order === contextFrom && !(row.run?.[0] ?? row).part?.[0]} />}
           empty={waiting ??
               <div className="welcome">
                 <div className="welcome-mark">π</div>
@@ -805,7 +805,7 @@ export function App({ account }: { account?: BrowserAccount }) {
             history={agentHistory}
             context={`${currentComputer?.name ?? host.name} · ${conversationTitle(session)}`}
             focused={focusedAgent} choose={chooseAgent} connected={connected && !closing} epoch={epoch} messages={state.messages}
-            onLatest={storeHistory} renderMessage={(message, source, results, thinking, traceContinues) => <Message message={message} results={results} thinking={thinking} traceContinues={traceContinues} sessionKey={selected} source={source} />}
+            onLatest={storeHistory} renderMessage={(row, source) => <Message {...rowProps(row)} sessionKey={selected} source={source} />}
             answer={id => { setActiveQuestion(id); setDismissedQuestion(""); }}
             openView={id => { setFocusedView(id); setPanel("view"); }} />}
           {panel === "view" &&

@@ -18,6 +18,7 @@ import { PhoneNotifications } from "./phone-notifications.tsx";
 import type { UiAction, UiDetails } from "../../../pi-ui/index.ts";
 import { DetailsView } from "./details-view.tsx";
 import { chooseTextFont, TEXT_FONTS, textFont } from "./fonts.ts";
+import { chooseToolUse, useToolUse, type ToolUse } from "./tool-use.ts";
 import type { ViewSnapshot } from "../shared/protocol.ts";
 
 /** Desk's own pages, addressable with /settings <id>. Extension pages come from the conversation's views. */
@@ -84,6 +85,7 @@ export function SettingsContent({ section: requested, host, account, session, co
 }) {
 	const [theme, setTheme] = useState(document.documentElement.dataset.theme ?? "dark");
 	const [font, setFont] = useState(textFont);
+	const tools = useToolUse();
 	const [error, setError] = useState("");
 	const run = (work: Promise<unknown>) => { setError(""); void work.catch(error => setError(String(error))); };
 	const ui = session?.ui;
@@ -113,6 +115,9 @@ export function SettingsContent({ section: requested, host, account, session, co
 				<Row label="Text font" hint={`${font.note} Applies to this device.`}><select value={font.id} aria-label="Text font"
 					onChange={event => setFont(chooseTextFont(event.target.value))}>
 					{TEXT_FONTS.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Row>
+				<Row label="Tool use" hint="One line per run: the tool calls and thinking between an agent's messages show as one line with the latest call, which opens to show them all. Applies to this device.">
+					<select value={tools} aria-label="Tool use" onChange={event => chooseToolUse(event.target.value as ToolUse)}>
+						<option value="each">Every call</option><option value="runs">One line per run</option></select></Row>
 				<Row label="Notifications" hint="While you're away (no use of Desk on any device for 15 minutes), during your working hours, agents' questions and finished work come here. On Android, yes/no and two-choice questions can be answered from the notification.">
 					<PhoneNotifications account={account} /></Row>
 				<Row label="Version"><span>App {RELEASE.version}{(computer?.release ?? (!host.computers ? host.release : undefined))

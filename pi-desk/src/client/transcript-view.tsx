@@ -5,10 +5,12 @@ import { HISTORY_CHARACTERS, HISTORY_COUNT, type HistoryPosition } from "../shar
 import { api } from "./connection.ts";
 import { reportDeskError } from "./desk-status.ts";
 import { mergeMessages, placedMessages, recentMessages, transcriptKey, type CachedMessage } from "./state.ts";
-import { transcriptRows } from "./transcript-rows.ts";
+import { transcriptRows, type TranscriptRow } from "./transcript-rows.ts";
+import { useToolUse } from "./tool-use.ts";
 import { DisclosureStates } from "./disclosure.tsx";
 interface ReadingPosition {
-	from?: string; anchor?: string; offset: number; follow: boolean; sizes?: Record<string, number>;
+	/** anchorKey: the row's own key, which tells apart the parts of a split reply sharing its entry. */
+	from?: string; anchor?: string; anchorKey?: string; offset: number; follow: boolean; sizes?: Record<string, number>;
 }
 const readingPositions = new Map<string, ReadingPosition>();
 function rememberPosition(key: string, position: ReadingPosition): void {
@@ -17,10 +19,12 @@ function rememberPosition(key: string, position: ReadingPosition): void {
 }
 
 /** One native history window and a measured viewport, shared by root and child conversations. */
-export function TranscriptView({ session, source, generation, connected, epoch, messages, onLatest, renderMessage, empty, footer, latestRequest, overlay }: {
+export function TranscriptView({ session, source, generation, connected, epoch, messages, onLatest, renderMessage, empty, footer, latestRequest, overlay, contextFrom }: {
 	session: string; source?: string; generation: string; connected: boolean; epoch: number;
+	/** The order of the first message the model still sees after a compaction; no run of tool calls spans it. */
+	contextFrom?: number;
 	messages: CachedMessage[]; onLatest: (source: string | undefined, page: HistoryPage) => void;
-	renderMessage: (message: ChatMessage, results: Record<string, ChatMessage>, thinking?: ChatMessage[], traceContinues?: boolean) => ReactNode; empty?: ReactNode; footer?: ReactNode; latestRequest?: number;
+	renderMessage: (row: TranscriptRow) => ReactNode; empty?: ReactNode; footer?: ReactNode; latestRequest?: number;
 	/** Shown over the messages only, leaving the composer and banners usable. */
 	overlay?: ReactNode;
 }) {
@@ -55,17 +59,25 @@ export function TranscriptView({ session, source, generation, connected, epoch, 
 	const nativeMessages = useMemo(() => live
 		? recentMessages(placedMessages(mergeMessages(placedMessages(page?.messages ?? []), messages)), HISTORY_COUNT, HISTORY_CHARACTERS)
 		: placedMessages(page?.messages ?? []), [page, messages, live]);
-	const rows = useMemo(() => transcriptRows(nativeMessages), [nativeMessages]);
+	const runs = useToolUse() === "runs";
+	const rows = useMemo(() => transcriptRows(nativeMessages, runs, contextFrom), [nativeMessages, runs, contextFrom]);
 	const visible = useMemo(() => rows.map(row => row.message), [rows]);
 	const newest = messages.at(-1);
 	const moreRecent = page?.after ?? (newest && nativeMessages.at(-1) && newest.order > nativeMessages.at(-1)!.order
 		? nativeMessages.slice().reverse().find(message => message.entryId)?.entryId : undefined);
 	const older = page?.before || live && messages.length > nativeMessages.length ? nativeMessages.find(message => message.entryId)?.entryId : undefined;
-	const pinnedIndex = visible.findIndex(message => message.id === pinned);
+	const pinnedIndex = rows.findIndex(row => row.key === pinned);
+	// The row holding a saved entry, which may be inside a run or a group of thinking.
+	const rowOf = ({ anchor, anchorKey }: ReadingPosition) => {
+		const keyed = anchorKey ? rows.findIndex(row => row.key === anchorKey) : -1;
+		return keyed >= 0 ? keyed : Math.max(0, rows.findIndex(function holds(row): boolean {
+			return row.message.entryId === anchor || !!row.thinking?.some(message => message.entryId === anchor) || !!row.run?.some(holds);
+		}));
+	};
 	const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
 		count: visible.length + 1, getScrollElement: () => scroller.current,
-		getItemKey: useCallback((index: number) => visible[index]?.id ?? "end", [visible]),
-		estimateSize: index => saved.current?.sizes?.[visible[index]?.id ?? ""] ?? (index === visible.length ? 60 : 220),
+		getItemKey: useCallback((index: number) => rows[index]?.key ?? "end", [rows]),
+		estimateSize: index => saved.current?.sizes?.[rows[index]?.key ?? ""] ?? (index === visible.length ? 60 : 220),
 		overscan: 3, paddingStart: source ? 8 : 28, anchorTo: live ? "end" : "start", followOnAppend: live,
 		scrollEndThreshold: 80,
 		rangeExtractor: useCallback((range: Range) => {
@@ -83,9 +95,11 @@ export function TranscriptView({ session, source, generation, connected, epoch, 
 		const top = scroller.current.scrollTop;
 		const row = virtualizer.getVirtualItemForOffset(top);
 		const index = Math.min(row?.index ?? 0, visible.length - 1);
+		// A page read from `from` holds a fixed number of messages, and a run row can hold dozens: step back by messages.
+		const at = Math.max(0, nativeMessages.indexOf(rows[index]!.message));
 		return {
-			from: visible.slice(Math.max(0, index - 10)).find(message => message.entryId)?.entryId,
-			anchor: visible[index]?.entryId, offset: Math.max(0, top - (row?.start ?? 0)), follow: following.current && !moreRecent,
+			from: nativeMessages.slice(Math.max(0, at - 10)).find(message => message.entryId)?.entryId,
+			anchor: visible[index]?.entryId, anchorKey: rows[index]?.key, offset: Math.max(0, top - (row?.start ?? 0)), follow: following.current && !moreRecent,
 			sizes: Object.fromEntries(virtualizer.takeSnapshot().slice(-HISTORY_COUNT - 1).map(item => [String(item.key), item.size])),
 		};
 	};
@@ -165,15 +179,19 @@ export function TranscriptView({ session, source, generation, connected, epoch, 
 			void load();
 		}
 	}, [latestRequest, connected]);
+	// Changing the tool-use setting regroups the rows under a reader scrolled back; return to the message they were at.
+	const grouping = useRef(runs);
+	useLayoutEffect(() => {
+		if (grouping.current === runs) return;
+		grouping.current = runs;
+		if (!following.current && !target.current && saved.current) { target.current = saved.current; restoring.current = true; }
+	}, [runs]);
 	useLayoutEffect(() => {
 		const position = target.current;
 		if (!position || !page) return;
 		if (position === "end") virtualizer.scrollToEnd();
 		else if (position === "start") virtualizer.scrollToOffset(0);
-		else {
-			const index = Math.max(0, rows.findIndex(row => row.message.entryId === position.anchor || row.thinking?.some(message => message.entryId === position.anchor)));
-			virtualizer.scrollToIndex(index, { align: "start" });
-		}
+		else virtualizer.scrollToIndex(rowOf(position), { align: "start" });
 		// Row heights can settle slowly or flip as text rewraps; after about half a second reveal the messages anyway.
 		let lastOffset: number | undefined, lastTop: number | undefined, frames = 0;
 		const reveal = () => {
@@ -183,7 +201,7 @@ export function TranscriptView({ session, source, generation, connected, epoch, 
 			const maximum = Math.max(0, virtualizer.getTotalSize() - viewport.clientHeight);
 			let offset = position === "end" ? maximum : 0;
 			if (typeof position === "object") {
-				const index = Math.max(0, rows.findIndex(row => row.message.entryId === position.anchor || row.thinking?.some(message => message.entryId === position.anchor)));
+				const index = rowOf(position);
 				const start = virtualizer.getOffsetForIndex(index, "start")?.[0] ?? 0;
 				offset = Math.min(maximum, start + Math.min(position.offset, virtualizer.measurementsCache[index]?.size ?? position.offset));
 			}
@@ -328,26 +346,26 @@ export function TranscriptView({ session, source, generation, connected, epoch, 
 			}}>
 			<div className={`virtual-window ${source ? "" : "conversation"}`} style={{ height: virtualizer.getTotalSize(), position: "relative", padding: 0, visibility: positioned ? "visible" : "hidden" }}>
 				{virtualizer.getVirtualItems().map(row => {
-					const message = visible[row.index];
-					return <div className="virtual-row" key={row.key} data-index={row.index} data-chat-entry={message?.entryId} data-chat-id={message?.id}
+					const message = visible[row.index], item = rows[row.index];
+					return <div className="virtual-row" key={row.key} data-index={row.index} data-chat-entry={message?.entryId} data-chat-id={item?.key}
 						ref={element => {
 							if (element && message && !mountedRows.current.has(element)) {
 								mountedRows.current.add(element);
-								const states = details.current.get(message.id);
+								const states = details.current.get(item!.key);
 								if (states) element.querySelectorAll<HTMLDetailsElement>("details:not([data-disclosure])").forEach((node, index) => {
 									if (states[index] !== undefined && node.open !== states[index]) node.open = states[index]!;
 								});
 							}
 							virtualizer.measureElement(element);
 						}}
-						onFocusCapture={() => { if (message) setPinned(message.id); }}
+						onFocusCapture={() => { if (item) setPinned(item.key); }}
 						onClickCapture={event => {
-							if (message && (event.target as HTMLElement).closest(".file-link,.artifact-link,summary")) {
-								userScroll.current = false; setPinned(message.id);
+							if (item && (event.target as HTMLElement).closest(".file-link,.artifact-link,summary")) {
+								userScroll.current = false; setPinned(item.key);
 							}
 						}}
 						style={{ position: "absolute", width: "100%", top: 0, left: 0, transform: `translateY(${row.start}px)` }}>
-						{message ? renderMessage(message, rows[row.index]!.results, rows[row.index]!.thinking, rows[row.index]!.traceContinues) : <>
+						{item ? renderMessage(item) : <>
 							{!visible.length && !loading && (empty ?? <p className="muted">No messages yet.</p>)}
 							{footer}<div style={{ height: 28 }} />
 						</>}

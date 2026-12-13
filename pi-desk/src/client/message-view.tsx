@@ -11,7 +11,8 @@ import { ChangeGroup, ShownSummary, WorkChip, diffStats, type WorkItem } from ".
 import { CodeBlock, Elapsed, LiveOutput } from "./transcript-parts.tsx";
 import { LedgerCard } from "./ledger-card.tsx";
 import { Icon } from "./icons.tsx";
-import { Disclosure } from "./disclosure.tsx";
+import { Disclosure, useDisclosure } from "./disclosure.tsx";
+import type { TranscriptRow } from "./transcript-rows.ts";
 import { planRoundNotice } from "./plan-round.ts";
 import { readSkills } from "../shared/skill-activity.ts";
 import { isActivityOnly, isEmptyText } from "./state.ts";
@@ -188,6 +189,71 @@ function ToolPill({ owner, call, result, sessionKey, source }: {
 	const nested = result?.nested?.calls.length ? <NestedCalls id={call?.id ?? result!.toolCallId ?? result!.id} nested={result.nested} /> : null;
 	return items.length || nested ? <>{pill}{nested}{items.length > 0 && changeRows()}</> : pill;
 }
+type ToolCallBlock = Extract<ChatBlock, { type: "toolCall" }>;
+/** Reasoning as shown: without the SGR formatting and "Thinking:" label pi-tool-display saves for its terminal view. */
+const readableThinking = (text: string) => text.replace(/(?:\u001b\[|\u009b)[\d;:]*m/g, "").replace(/\u001b(?:\[[\d;:]*)?$|\u009b[\d;:]*$/, "")
+	.replace(/^(?:\s*thinking:)+\s*/i, "");
+/**
+ * A run of tool calls and thinking as one line: the call under way, or else the latest (or the thinking under way), how
+ * many calls the run made and how many failed. It opens to show every row of the run. What an agent chose to show stays
+ * in view.
+ */
+function ToolRun({ id, rows, sessionKey, source }: { id: string; rows: TranscriptRow[]; sessionKey: string; source?: string }) {
+	const [open, remember] = useDisclosure(id);
+	type Line = { owner: ChatMessage; call?: ToolCallBlock; result?: ChatMessage };
+	let latest: Line | undefined, active: Line | undefined, thinking: { message: ChatMessage; texts: string[] } | undefined;
+	let calls = 0, failed = 0;
+	const shown: ReactNode[] = [];
+	const count = (line: Line, key: string) => {
+		calls++; if (line.result?.isError) failed++;
+		latest = line; thinking = undefined;
+		// Of parallel calls, a slow one still running is what the run is doing, not a quick one that finished after it.
+		if (line.result?.tool?.state === "running") active = line;
+		if (line.result?.blocks.some(item => item?.type === "shown"))
+			shown.push(<ToolPill key={key} owner={line.owner} call={line.call} result={line.result} sessionKey={sessionKey} source={source} />);
+	};
+	for (const row of rows) {
+		if (row.thinking) {
+			thinking = { message: row.thinking.at(-1)!, texts: row.thinking.flatMap(message => message.blocks.flatMap(block => block?.type === "thinking" ? [block.text] : [])) };
+			continue;
+		}
+		if (row.message.role === "tool") { count({ owner: row.message, result: row.message }, row.key); continue; }
+		const [start, end] = row.part ?? [0, row.message.blocks.length];
+		for (let index = start; index < end; index++) {
+			const block = row.message.blocks[index];
+			if (block?.type === "thinking") {
+				const current: { message: ChatMessage; texts: string[] } | undefined = thinking;
+				thinking = current?.message === row.message && row.message.blocks[index - 1]?.type === "thinking" ? current : { message: row.message, texts: [] };
+				thinking.texts.push(block.text);
+			} else if (block?.type === "toolCall") count({ owner: row.message, call: block, result: row.results[block.id] }, block.id);
+		}
+	}
+	// Thinking shows while it is under way; a run that ended on thinking shows its latest call.
+	const thinkingNow = thinking && (thinking.message.complete === false || !latest) ? thinking : undefined;
+	const line: Line | undefined = active ?? latest;
+	const name = line?.call?.name ?? line?.result?.toolName ?? "Tool";
+	const skills = readSkills(name, line?.call?.arguments);
+	// A running program's operation under way, or its latest, which is what it is doing.
+	const nestedCalls = line?.result?.tool?.state === "running" ? line.result.nested?.calls ?? [] : [];
+	const nested = [...nestedCalls].reverse().find(call => call.status === "running") ?? nestedCalls.at(-1);
+	const said = line?.call?.description ?? (skills.length ? skills.join(", ") : toolArgumentPreview(name, line?.call?.arguments));
+	const summary = thinkingNow ? <><Icon name="thinking" /><strong>Thinking</strong>{" "}
+		<span className="tool-argument-preview">{thinkingPreview(readableThinking(thinkingNow.texts.join(" ")))}</span></>
+		: <><span className="tool-icon" aria-hidden="true">⌘</span><strong>{skills.length ? skills.length === 1 ? "Read skill" : "Read skills" : name}</strong>{" "}
+			<span className="tool-argument-preview"><span className={line?.call?.description ? "tool-description" : undefined}>{said}</span>
+				{nested && <span className="muted"><span aria-hidden="true"> › </span>{nested.description ?? nested.name}</span>}</span></>;
+	return <>
+		<details className={`tool-card tool-pill tool-run${failed ? " tool-run-failed" : ""}`} data-disclosure={id} open={open} onToggle={event => remember(event.currentTarget.open)}>
+			<summary>{summary}{" "}
+				<span className="run-count" title="Tool calls in this run">{calls} call{calls === 1 ? "" : "s"}{failed ? <span className="run-failed">, {failed} failed</span> : null}</span>
+				{thinkingNow?.message.complete === false ? <span className="tool-status"><span>Elapsed</span><Elapsed started={thinkingNow.message.timestamp} /></span>
+					// A finished call's time would read as the whole run's.
+					: !thinkingNow && line?.result?.tool && line.result.tool.state !== "done" && <ToolStatus message={line.result} />}</summary>
+			{open && <div className="tool-run-rows">{rows.map(row => <MessageView key={row.key} {...rowProps(row)} sessionKey={sessionKey} source={source} />)}</div>}
+		</details>
+		{!open && shown}
+	</>;
+}
 type TextBlock = Extract<ChatBlock, { type: "text" | "thinking" }>;
 /**
  * A text block as Markdown. It is parsed again only when the block, its links or the conversation change, and its
@@ -224,8 +290,7 @@ function ThinkingGroup({ parts, sessionKey, source }: {
 	const readable = parts.flatMap(part => {
 		// Presentation only: retain native reasoning/signatures and join streamed text before removing SGR formatting
 		// and the "Thinking:" label pi-tool-display saves into messages for its terminal view.
-		const text = part.block.text.replace(/(?:\u001b\[|\u009b)[\d;:]*m/g, "").replace(/\u001b(?:\[[\d;:]*)?$|\u009b[\d;:]*$/, "")
-			.replace(/^(?:\s*thinking:)+\s*/i, "");
+		const text = readableThinking(part.block.text);
 		return text.trim() || part.block.full || part.block.truncated ? [{ ...part, block: { ...part.block, text } }] : [];
 	});
 	return <Disclosure id={`thinking:${parts[0]?.message.id}:${parts[0]?.index}`} className="tool-card thinking-pill"
@@ -242,14 +307,16 @@ function ThinkingGroup({ parts, sessionKey, source }: {
 function thinkingParts(messages: ChatMessage[]) {
 	return messages.flatMap(message => message.blocks.flatMap((block, index) => block?.type === "thinking" ? [{ message, block, index }] : []));
 }
-function MessageBody({ message, sessionKey, source, results, omitFile, omitChanges }: {
+function MessageBody({ message, sessionKey, source, results, omitFile, omitChanges, part }: {
 	message: ChatMessage; sessionKey: string; source?: string; results?: Record<string, ChatMessage>; omitFile?: string;
 	/** Changes shown beside the tool call rather than in its output. */
 	omitChanges?: boolean;
+	/** The blocks to show, from the first index to before the second. */
+	part?: [number, number];
 }) {
 	return <div className="message-body">
 		{message.blocks.map((block, index) => {
-			if (!block || isEmptyText(block)) return null;
+			if (!block || isEmptyText(block) || part && (index < part[0] || index >= part[1])) return null;
 			if (block.type === "file") return block.file.id === omitFile ? null : <FileLink key={index} session={sessionKey} file={block.file} />;
 			if (block.type === "artifact") return <ArtifactLink key={index} session={sessionKey} id={block.id} label={block.label} />;
 			if (block.type === "diff" || block.type === "document" || block.type === "shown")
@@ -286,21 +353,53 @@ function SummaryCard({ message, sessionKey, source, faded }: { message: ChatMess
 		</Disclosure>
 	</article></ReferenceContext>;
 }
-export const MessageView = memo(function MessageView({ contextStart, ...props }: Parameters<typeof MessageRow>[0] & {
+/** A transcript row's props for MessageView. A part is passed as text, so an unchanged row needn't render again. */
+export function rowProps(row: TranscriptRow) {
+	return { message: row.message, results: row.results, thinking: row.thinking, traceContinues: row.traceContinues,
+		part: row.part?.join(":"), run: row.run, rowKey: row.key };
+}
+/**
+ * Rows are rebuilt on every update, with new arrays and result maps, so they are compared by what they hold: an
+ * unchanged row, or run of rows, doesn't render again while a reply streams.
+ */
+const sameList = <T,>(a: readonly T[] | undefined, b: readonly T[] | undefined) => a === b || !!a && !!b && a.length === b.length && a.every((item, index) => item === b[index]);
+const sameResults = (a?: Record<string, ChatMessage>, b?: Record<string, ChatMessage>) => a === b || !!a && !!b
+	&& Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(key => a[key] === b[key]);
+const sameRow = (a: TranscriptRow, b: TranscriptRow) => a.key === b.key && a.message === b.message && sameResults(a.results, b.results)
+	&& sameList(a.thinking, b.thinking) && a.part?.join(":") === b.part?.join(":") && a.traceContinues === b.traceContinues;
+type MessageViewProps = Parameters<typeof MessageRow>[0] & {
 	/** The first message the model still sees word for word after the latest compaction. */
 	contextStart?: boolean;
-}) {
+};
+export const MessageView = memo(function MessageView({ contextStart, ...props }: MessageViewProps) {
 	const row = <MessageRow {...props} />;
 	return contextStart ? <><div className="context-start" role="separator">Model context starts here</div>{row}</> : row;
+}, (before, after) => {
+	const keys = new Set([...Object.keys(before), ...Object.keys(after)]) as Set<keyof MessageViewProps>;
+	for (const key of keys) {
+		const a = before[key], b = after[key];
+		if (key === "results" ? !sameResults(a as never, b as never) : key === "thinking" ? !sameList(a as never, b as never)
+			: key === "run" ? !sameList(a as TranscriptRow[] | undefined, b as TranscriptRow[] | undefined) && !(a && b && (a as TranscriptRow[]).length === (b as TranscriptRow[]).length
+				&& (a as TranscriptRow[]).every((row, index) => sameRow(row, (b as TranscriptRow[])[index]!))) : a !== b) return false;
+	}
+	return true;
 });
-function MessageRow({ message, sessionKey, source, results, thinking, traceContinues, summarised }: {
+function MessageRow({ message, sessionKey, source, results, thinking, traceContinues, summarised, part: partText, run, rowKey }: {
 	message: ChatMessage; sessionKey: string; source?: string; results?: Record<string, ChatMessage>; thinking?: ChatMessage[];
 	traceContinues?: boolean;
 	/** The model no longer sees this message verbatim, only through a compaction summary. */
 	summarised?: boolean;
+	/** The blocks this row shows, as "start:end" (TranscriptRow.part). */
+	part?: string;
+	/** A run of tool calls and thinking shown as one line. */
+	run?: TranscriptRow[];
+	rowKey?: string;
 }) {
 	const time = <Time timestamp={message.timestamp} />, round = planRoundNotice(message), faded = summarised ? " message-summarised" : "";
 	if (message.feedback) return null;
+	if (run) return <article className={`message message-assistant message-activity message-run${faded}`} aria-label="Tool calls">
+		<ToolRun id={rowKey ?? message.id} rows={run} sessionKey={sessionKey} source={source} /></article>;
+	const part = partText?.split(":").map(Number) as [number, number] | undefined;
 	if (message.summary) return <SummaryCard message={message} sessionKey={sessionKey} source={source} faded={faded} />;
 	if (round) return <article className={`message message-plan-round${faded}`}><div className="plan-round-heading"><Icon name="plan" /><strong>Plan</strong>
 		<span>Round {round.round} of {round.maxRounds}</span>{time}</div><p>{round.objective}</p></article>;
@@ -318,7 +417,10 @@ function MessageRow({ message, sessionKey, source, results, thinking, traceConti
 			</Disclosure>
 		</article></ReferenceContext>;
 	}
-	const activityOnly = message.role === "tool" || isActivityOnly(message);
+	const activityOnly = message.role === "tool" || isActivityOnly(part ? { ...message, blocks: message.blocks.slice(...part) } : message);
+	// A reply split into parts keeps its actions on the part with the last of what it says or shows.
+	const lastText = message.blocks.reduce((last, block, index) => block && !isEmptyText(block) && block.type !== "toolCall" && block.type !== "thinking" ? index : last, -1);
+	const actions = !activityOnly && !thinking && (!part || lastText >= part[0] && lastText < part[1]);
 	const dictated = withoutDictationNote(message);
 	if (dictated) message = dictated;
 	return <ReferenceContext value={{ message: message.id, source }}>
@@ -329,8 +431,8 @@ function MessageRow({ message, sessionKey, source, results, thinking, traceConti
 				{dictated && <span className="dictated-badge" title="Dictated. The agent was told speech recognition may have misheard some words."><Icon name="mic" />Dictated</span>}</div>}
 			{thinking ? <div className="message-body"><ThinkingGroup parts={thinkingParts(thinking)} sessionKey={sessionKey} source={source} /></div>
 				: message.role === "tool" ? <ToolPill owner={message} result={message} sessionKey={sessionKey} source={source} />
-				: <MessageBody message={message} sessionKey={sessionKey} source={source} results={results} />}
-			{!activityOnly && !thinking && <div className="message-actions"><CopyMarkdown message={message} sessionKey={sessionKey} />
+				: <MessageBody message={message} sessionKey={sessionKey} source={source} results={results} part={part} />}
+			{actions && <div className="message-actions"><CopyMarkdown message={message} sessionKey={sessionKey} />
 				{!source && message.entryId && (message.role === "user" || message.role === "assistant") && message.complete !== false && <RewindButton message={message} />}
 				{!source && message.role === "assistant" && <TurnTools id={message.id} />}</div>}
 		</article>

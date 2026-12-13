@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { UiAction, UiConversation } from "../../../pi-ui/index.ts";
 import type { ChatMessage, HistoryPage, SessionView, ViewSnapshot, WorkerCommand } from "../shared/protocol.ts";
+import type { TranscriptRow } from "./transcript-rows.ts";
 import { api } from "./connection.ts";
 import { useConfirmation } from "./confirmation.tsx";
 import { composerKey, deliveryPreferenceKey, readDelivery, type Delivery } from "./composer-keys.ts";
@@ -27,7 +28,7 @@ export function AgentPane({ session, context, views, history, focused, choose, c
 	session: SessionView; views: ViewSnapshot[]; history?: ViewSnapshot;
 	focused: string; choose: (id: string) => void; connected: boolean; epoch: number;
 	messages: Record<string, CachedMessage[]>; onLatest: (source: string | undefined, page: HistoryPage) => void;
-	renderMessage: (message: ChatMessage, source: string, results: Record<string, ChatMessage>, thinking?: ChatMessage[], traceContinues?: boolean) => ReactNode; answer: (id: string) => void;
+	renderMessage: (row: TranscriptRow, source: string) => ReactNode; answer: (id: string) => void;
 	openView: (id: string) => void;
 }) {
 	const [search, setSearch] = useState(""), [failed, setFailed] = useState("");
@@ -126,7 +127,7 @@ function AgentList({ rows, label, empty, open, activity = false }: {
 function AgentConversation({ session, context, view, connected, epoch, messages, onLatest, renderMessage, answer, back, openView }: {
 	context: string;
 	session: SessionView; view: ViewSnapshot; connected: boolean; epoch: number; messages: Record<string, CachedMessage[]>;
-	onLatest: (source: string | undefined, page: HistoryPage) => void; renderMessage: (message: ChatMessage, source: string, results: Record<string, ChatMessage>, thinking?: ChatMessage[], traceContinues?: boolean) => ReactNode;
+	onLatest: (source: string | undefined, page: HistoryPage) => void; renderMessage: (row: TranscriptRow, source: string) => ReactNode;
 	answer: (id: string) => void;
 	back: () => void;
 	openView: (id: string) => void;
@@ -208,7 +209,7 @@ function AgentConversation({ session, context, view, connected, epoch, messages,
 		</button>)}
 		{source ? <TranscriptView key={source} session={session.key} source={source} generation={session.ui!.generation}
 			connected={connected && session.state === "ready"} epoch={epoch} messages={messages[transcriptKey(session.key, source)] ?? empty}
-			onLatest={onLatest} renderMessage={(message, results, thinking, traceContinues) => renderMessage(message, source, results, thinking, traceContinues)} latestRequest={latest} />
+			onLatest={onLatest} renderMessage={row => renderMessage(row, source)} latestRequest={latest} />
 			: <p className="muted">This agent has no available transcript.</p>}
 		{receipt && <div className="agent-receipt" role="status">
 			<p>{sending ? "Confirming message admission…" : "Delivery is not confirmed. The draft is retained; check the transcript before sending again."}</p>

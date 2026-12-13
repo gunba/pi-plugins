@@ -3,7 +3,7 @@ import type { ChatMessage, HistoryPage, ViewSnapshot, WorkerCommand } from "../s
 import { Configuration } from "./configuration.tsx";
 import { DetailsView } from "./details-view.tsx";
 import { HandbookView } from "./handbook-view.tsx";
-import { MessageView as Message } from "./message-view.tsx";
+import { MessageView as Message, rowProps } from "./message-view.tsx";
 import { PlanView } from "./plan-view.tsx";
 import { transcriptKey } from "./state.ts";
 import { TranscriptView } from "./transcript-view.tsx";
@@ -42,7 +42,7 @@ export function ViewCard({ view, session, generation, connected, closing, epoch,
         source={(view.data as UiDetails).transcript!} session={session} generation={generation}
         connected={connected} epoch={epoch}
         messages={messages[transcriptKey(session, (view.data as UiDetails).transcript!)] ?? emptyMessages}
-        onLatest={onLatest} renderMessage={(message, results, thinking, traceContinues) => <Message message={message} results={results} thinking={thinking} traceContinues={traceContinues} sessionKey={session} source={(view.data as UiDetails).transcript} />} />}
+        onLatest={onLatest} renderMessage={row => <Message {...rowProps(row)} sessionKey={session} source={(view.data as UiDetails).transcript} />} />}
     </> : (
       <pre>
         {typeof view.data === "string"

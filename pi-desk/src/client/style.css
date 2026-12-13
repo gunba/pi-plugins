@@ -760,6 +760,13 @@ details[open] > summary:before {
 .thinking-count { display:inline-flex; align-items:center; line-height:1; color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; }
 .thinking-pill .tool-status { margin:0; align-items:center; flex-wrap:nowrap; gap:6px; line-height:1; }
 .thinking-output { padding:0 14px 12px; }
+/* A run of tool calls as one line (Settings → Tool use): its rows open under it without their own indent. */
+.message-run { display:grid; grid-template-columns:minmax(0, 1fr); gap:8px; }
+.tool-run > summary > .ui-icon { color:var(--muted); }
+.run-count { flex:none; color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.run-failed { color:var(--danger); }
+.tool-run-rows { display:grid; grid-template-columns:minmax(0, 1fr); gap:8px; padding:4px 10px 10px; }
+.tool-run-rows > .message-activity { margin:0; }
 .thinking-output > .markdown + .markdown { border-top:1px solid var(--border); padding-top:8px; margin-top:8px; }
 .message-received { margin:0 0 8px 34px; }
 .received-notice { border:1px solid var(--border); border-radius:9px; overflow:hidden; background:var(--surface); font-size:12px; }
