@@ -1,134 +1,194 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { BrowserAccount } from "./account.ts";
-import { Computers, SoftwareUpdate } from "./computers.tsx";
-
-import { Devices } from "./devices.tsx";
-
-import type { Computer, WorkspaceState } from "./workspace.ts";
-import type { SessionView, WorkerCommand } from "../shared/protocol.ts";
-import { RELEASE } from "../shared/release.ts";
-import { Icon, SectionIcon } from "./icons.tsx";
-
-import { LoginsPanel } from "./logins.tsx";
-
-import { EfficiencyPanel } from "./efficiency.tsx";
-import { ComputerPage, ConversationPage, Row } from "./settings-pages.tsx";
-import { ServiceAccounts } from "./service-accounts.tsx";
-import { PhoneNotifications } from "./phone-notifications.tsx";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { UiAction, UiDetails } from "../../../pi-ui/index.ts";
+import { asksInBackground, openQuestions } from "../shared/attention.ts";
+import type { ViewSnapshot, WorkerCommand } from "../shared/protocol.ts";
+import { RELEASE } from "../shared/release.ts";
+import type { BrowserAccount } from "./account.ts";
+import { Appearance } from "./appearance.tsx";
+import { BrowserAccess, Computers, SoftwareUpdate } from "./computers.tsx";
 import { DetailsView } from "./details-view.tsx";
-import { chooseTextFont, TEXT_FONTS, textFont } from "./fonts.ts";
-import { chooseToolUse, useToolUse, type ToolUse } from "./tool-use.ts";
-import type { ViewSnapshot } from "../shared/protocol.ts";
+import { Devices } from "./devices.tsx";
+import { DictationKey } from "./dictation.tsx";
+import { EfficiencyPanel } from "./efficiency.tsx";
+import { Icon } from "./icons.tsx";
+import { LoginsPanel } from "./logins.tsx";
+import type { MoveRequest } from "./move-conversation.tsx";
+import { PhoneNotifications } from "./phone-notifications.tsx";
+import { ServiceAccounts } from "./service-accounts.tsx";
+import { aliases, pages, perComputer, SettingsNav } from "./settings-navigation.tsx";
+import { CodexSettings, Connections, ConversationPage, Presence, Row, SyncSettings, WatchList } from "./settings-pages.tsx";
+import { Inspector, useMedia } from "./surfaces.tsx";
+import { conversationTitle, folderName, type WorkspaceSession, type WorkspaceState } from "./workspace.ts";
 
-/** Desk's own pages, addressable with /settings <id>. Extension pages come from the conversation's views. */
-export const settingsSections = [
-	{ id: "conversation", title: "Conversation" }, { id: "computer", title: "This computer" }, { id: "efficiency", title: "Efficiency" }, { id: "general", title: "Pi Desk" },
-	// Older page names, still accepted by /settings.
-	{ id: "context", title: "Conversation" }, { id: "tools", title: "Conversation" }, { id: "activity", title: "Conversation" }, { id: "usage", title: "Conversation" },
-	{ id: "web-search", title: "This computer" }, { id: "accounts", title: "This computer" }, { id: "dictation", title: "This computer" }, { id: "availability", title: "This computer" }, { id: "computers", title: "Pi Desk" },
+export interface SettingsRequest { section: string; session?: string; provider?: string }
+const tabs = [
+	{ id: "conversation", title: "General" }, { id: "context", title: "Context" }, { id: "activity", title: "Activity" },
 ];
-const ALIASES: Record<string, string> = { context: "conversation", tools: "conversation", activity: "conversation", usage: "conversation",
-	accounts: "computer", dictation: "computer", "web-search": "computer", availability: "computer", computers: "general" };
-export const settingsPage = (id: string) => ALIASES[id] ?? id;
-const page = (id: string) => settingsSections.find(section => section.id === id)!;
-/** Extension views shown inside a Desk page rather than as their own. */
-export const MERGED_VIEWS = new Set(["context-window", "pi-usage", "desk-browser", "desk-mcp", "agent-limit", "web-search"]);
-const VIEW_TITLES: Record<string, string> = { "pi-usage": "Usage", config: "Pi settings", "desk-mcp": "MCP servers", "codex-wire": "Codex", "desk-browser": "Chrome" };
-export interface SettingsGroup { label: string; detail?: string; items: { id: string; title: string }[] }
 
-/** Settings grouped by what they apply to: this conversation, this computer, or Desk on every computer. */
-export function settingsGroups({ session, computer, views }: { session?: string; computer: string; views: { id: string; title: string }[] }): SettingsGroup[] {
-	const pages = views.filter(view => !MERGED_VIEWS.has(view.id)).map(view => ({ id: view.id, title: VIEW_TITLES[view.id] ?? view.title }));
-	return [
-		...(session ? [{ label: "This conversation", detail: session, items: [page("conversation")] }] : []),
-		{ label: computer, detail: "Shared by conversations on this computer", items: [{ id: "computer", title: "Accounts & connections" }, page("efficiency"), ...pages] },
-		{ label: "Pi Desk", detail: "This app, on every computer", items: [page("general")] },
-	];
-}
-
-export function SettingsLayout({ active, groups, choose, children, enabled = true }: {
-	active: string; groups: SettingsGroup[]; choose: (id: string) => void; children: ReactNode; enabled?: boolean;
-}) {
-	const tabs = useRef<HTMLElement>(null);
-	// The phone tab row scrolls sideways; keep the open page's tab in view, as when settings open on a later page.
-	useEffect(() => {
-		const row = tabs.current, tab = row?.querySelector<HTMLElement>("[aria-current]");
-		if (!row || !tab) return;
-		const left = tab.getBoundingClientRect().left - row.getBoundingClientRect().left + row.scrollLeft;
-		row.scrollLeft = left - (row.clientWidth - tab.offsetWidth) / 2;
-	}, [active, enabled]);
-	if (!enabled) return <>{children}</>;
-	const group = groups.find(group => group.items.some(item => item.id === active)), item = group?.items.find(item => item.id === active);
-	return <div className="settings-layout">
-		<nav className="settings-nav" aria-label="Settings sections">
-			{groups.map(group => <div className="settings-nav-group" key={group.label}>
-				<h3 title={group.detail}>{group.label}</h3>
-				{group.items.map(section => <button key={section.id} aria-current={active === section.id ? "page" : undefined}
-					onClick={() => choose(section.id)}><SectionIcon id={section.id} /><span>{section.title}</span></button>)}
-			</div>)}
-		</nav>
-		<nav ref={tabs} className="settings-mobile-nav" aria-label="Settings sections">{groups.flatMap(group => group.items).map(section =>
-			<button key={section.id} type="button" aria-current={active === section.id ? "page" : undefined} onClick={() => choose(section.id)}>{section.title}</button>)}</nav>
-		<div className="settings-content">
-			{item && <header className="settings-page-heading"><span>{group!.label === "This conversation" ? group!.detail : group!.label}</span><h2>{item.title}</h2></header>}
-			{children}
-		</div>
+function Conversations({ host, current, inspect }: { host: WorkspaceState; current?: string; inspect: (key: string) => void }) {
+	const [filter, setFilter] = useState("");
+	const list = host.sessions.filter(item => !item.home && `${conversationTitle(item)} ${item.cwd}`.toLowerCase().includes(filter.trim().toLowerCase()));
+	const row = (item: WorkspaceSession) => <button key={item.key} className="settings-link" onClick={() => inspect(item.key)}>
+		<Icon name="chat" /><span>{conversationTitle(item)}
+			<small>{[folderName(item.cwd), item.snapshot?.model?.name, item.key === current ? "Current" : item.state === "closed" ? "Closed" : ""].filter(Boolean).join(" · ")}</small>
+		</span><Icon name="chevron" /></button>;
+	return <div className="settings-page">
+		<input type="search" placeholder="Find a conversation or folder" aria-label="Find a conversation or folder" value={filter} onChange={event => setFilter(event.target.value)} />
+		{(host.computers ?? [undefined]).map(computer => {
+			const rows = list.filter(item => item.computer === computer?.id)
+				.sort((a, b) => Number(b.key === current) - Number(a.key === current) || Number(a.state === "closed") - Number(b.state === "closed") || b.created - a.created);
+			return rows.length > 0 && <section key={computer?.id ?? "local"}>
+				<h3 className="settings-list-heading">{computer?.name ?? host.name}</h3>
+				<div className="settings-group">{rows.filter(item => item.state !== "closed" || item.key === current || filter).map(row)}
+					{!filter && rows.some(item => item.state === "closed" && item.key !== current) && <details className="settings-disclosure closed-conversations">
+						<summary>Closed conversations</summary>
+						<div>{rows.filter(item => item.state === "closed" && item.key !== current).map(row)}</div>
+					</details>}
+				</div>
+			</section>;
+		})}
+		{!list.length && <p className="muted">{filter ? "No matching conversations." : "No conversations yet."}</p>}
 	</div>;
 }
-export function SettingsContent({ section: requested, host, account, session, computer, connected, busy, settingBusy, invoke, restore, providerHint, move }: {
-	section: string; host: WorkspaceState; account?: BrowserAccount; session?: SessionView; computer?: Computer; providerHint?: string;
-	connected: boolean; busy: boolean; settingBusy: boolean; invoke: (command: WorkerCommand) => Promise<unknown>;
-	restore: (target: string, text: string) => void;
-	/** Opens "Move to another computer" for this conversation, where it can move. */
-	move?: () => void;
+
+export function Settings({ request, host, account, online, sending, close, invoke, move, restore, renderView }: {
+	request: SettingsRequest; host: WorkspaceState; account?: BrowserAccount; online: boolean; sending?: string;
+	close: () => void; invoke: (session: WorkspaceSession, command: WorkerCommand) => Promise<unknown>;
+	move: (request: MoveRequest) => void; restore: (target: string, text: string) => void;
+	renderView: (view: ViewSnapshot, session: WorkspaceSession, connected: boolean, run: (command: WorkerCommand) => void) => ReactNode;
 }) {
-	const [theme, setTheme] = useState(document.documentElement.dataset.theme ?? "dark");
-	const [font, setFont] = useState(textFont);
-	const tools = useToolUse();
+	const phone = useMedia("(max-width: 760px)");
+
+	const [section, setSection] = useState(() => aliases[request.section] ?? request.section);
+	const [index, setIndex] = useState(request.section === "index");
+	const [target, setTarget] = useState(request.session);
+	const [fromDirectory, setFromDirectory] = useState(false);
+	const [machine, setMachine] = useState(() => host.sessions.find(item => item.key === request.session)?.computer ?? host.computers?.find(item => item.connected)?.id ?? host.computers?.[0]?.id);
+	const [worker, setWorker] = useState<string>();
 	const [error, setError] = useState("");
-	const run = (work: Promise<unknown>) => { setError(""); void work.catch(error => setError(String(error))); };
-	const ui = session?.ui;
-	const section = settingsPage(requested), views = ui?.views ?? [];
-	const webSearch = views.find(view => view.id === "web-search" && !view.scope && view.kind === "details");
-	const act = (view: ViewSnapshot, action: UiAction | string, value?: unknown) =>
-		invoke({ kind: "action", view: view.id, revision: view.revision, action: typeof action === "string" ? action : action.id, value: value as never });
-	return <>
-		{error && <p className="error-text" role="alert">{error}</p>}
-		{section === "conversation" && (session ? <ConversationPage session={session} computer={computer} host={host} views={views} connected={connected} busy={busy}
-			settingBusy={settingBusy} invoke={invoke} act={act} available={host.sessions.map(item => item.key)} restore={restore} move={move} />
-			: <p className="muted">Select a conversation to see its settings.</p>)}
-		{section === "computer" && <ComputerPage host={host} computer={computer} connected={connected} views={views} act={act}>
-			{{ accounts: <LoginsPanel key={computer?.id ?? "local"} computer={computer?.id} connected={connected} provider={providerHint} />,
-				services: <ServiceAccounts key={computer?.id ?? "local"} computer={computer?.id} name={computer?.name ?? host.name} connected={connected}
-					legacy={webSearch && <><DetailsView data={webSearch.data as UiDetails} disabled={!connected || !!webSearch.working} invoke={(action, value) => run(act(webSearch, action, value))} />
-						{webSearch.actions?.map(action => <button key={action.id} disabled={!connected || !!webSearch.working} onClick={() => run(act(webSearch, action))}>{action.label}</button>)}</>} />,
-				updates: !account && host.updates ? <Row label="Updates"><SoftwareUpdate computer={{ name: host.name, connected, updates: host.updates }} /></Row> : undefined }}
-		</ComputerPage>}
-		{section === "efficiency" && <EfficiencyPanel host={host} computer={computer} connected={connected} />}
-		{section === "general" && <div className="settings-page">
-			<section className="settings-group">
-				<Row label="Theme"><select value={theme} aria-label="Theme" onChange={event => {
-					setTheme(event.target.value); document.documentElement.dataset.theme = event.target.value;
-					localStorage.setItem("pi-desk:theme", event.target.value);
-				}}><option value="dark">Dark</option><option value="light">Light</option></select></Row>
-				<Row label="Text font" hint={`${font.note} Applies to this device.`}><select value={font.id} aria-label="Text font"
-					onChange={event => setFont(chooseTextFont(event.target.value))}>
-					{TEXT_FONTS.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Row>
-				<Row label="Tool use" hint="One line per run: the tool calls and thinking between an agent's messages show as one line with the latest call, which opens to show them all. Applies to this device.">
-					<select value={tools} aria-label="Tool use" onChange={event => chooseToolUse(event.target.value as ToolUse)}>
-						<option value="each">Every call</option><option value="runs">One line per run</option></select></Row>
-				<Row label="Notifications" hint="While you're away (no use of Desk on any device for 15 minutes), during your working hours, agents' questions and finished work come here. On Android, yes/no and two-choice questions can be answered from the notification.">
-					<PhoneNotifications account={account} /></Row>
-				<Row label="Version"><span>App {RELEASE.version}{(computer?.release ?? (!host.computers ? host.release : undefined))
-					? <span className="muted"> · {computer?.name ?? host.name}: Desk {(computer?.release ?? host.release).version}, Pi {(computer?.release ?? host.release).engine}</span> : null}</span>
-					<button className="quiet-action" onClick={() => location.reload()}><Icon name="refresh" />Reload app</button></Row>
-			</section>
-			<h3 className="settings-subheading">Computers & devices</h3>
-			{account ? <Computers computers={host.computers ?? []} account={account} /> : <>
-				{host.updates && <section className="panel-card"><SoftwareUpdate computer={{ name: host.name, connected, updates: host.updates }} /></section>}
-				<Devices />
-			</>}
-		</div>}
-	</>;
+	const heading = useRef<HTMLHeadingElement>(null);
+	const pane = useRef<HTMLDivElement>(null);
+	const page = pages.find(item => item.id === (section === "index" ? "general" : section));
+	const id = page?.id ?? section;
+	const conversation = !page;
+	const tab = tabs.find(item => item.id === id);
+	const inspected = conversation ? host.sessions.find(item => item.key === target) : undefined;
+	const computer = host.computers?.find(item => item.id === (conversation ? inspected?.computer : machine));
+	const connected = host.computers ? !!computer?.connected : online;
+	const name = computer?.name ?? host.name;
+	const workers = id === "connections" || id === "services"
+		? host.sessions.filter(item => !item.home && item.computer === machine && item.state === "ready" && item.ui) : [];
+	const session = conversation ? inspected
+		: worker && id === "connections" ? workers.find(item => item.key === worker)
+		: workers.find(item => item.key === request.session) ?? workers[0];
+	const views = session?.ui?.views ?? [];
+	const view = views.find(item => item.id === id && item.surface === "settings");
+	const scoped = perComputer(id);
+	const wide = id === "config";
+	const title = conversation ? wide ? "Pi settings & files" : tab ? "Conversation settings" : view?.title ?? "Extension settings" : "Settings";
+	const choose = (next: string) => { setIndex(false); setSection(next); setError(""); };
+	const inspect = (key: string) => { setTarget(key); setFromDirectory(true); choose("conversation"); };
+	const back = conversation ? !tab ? () => choose(id === "context-window" ? "context" : "conversation") : fromDirectory ? () => choose("conversations") : undefined
+		: phone && !index ? () => setIndex(true) : undefined;
+	useLayoutEffect(() => {
+		pane.current?.scrollTo(0, 0);
+		if (!tab || !pane.current?.contains(document.activeElement)) heading.current?.focus({ preventScroll: true });
+	}, [id, target, index]);
+
+	const command = (value: WorkerCommand) => session ? invoke(session, value) : Promise.reject(Error("Choose a conversation first."));
+	const run = (work: Promise<unknown>) => { setError(""); void work.catch(failure => setError(failure instanceof Error ? failure.message : String(failure))); };
+	const act = (item: ViewSnapshot, action: UiAction | string, value?: unknown) =>
+		command({ kind: "action", view: item.id, revision: item.revision, action: typeof action === "string" ? action : action.id, value: value as never });
+	const web = views.find(item => item.id === "web-search" && !item.scope && item.kind === "details");
+	const closing = session?.controls?.some(control => control.state === "running" && control.kind === "close");
+	const working = !!session && (session.key === sending || session.controls?.some(control => control.state === "running")
+		|| session.snapshot?.activity === "waiting" || !!session.inputs?.some(input => input.state === "sending")
+		|| openQuestions(session).some(item => !asksInBackground(item.form)));
+	const agent = session?.agentId ?? session?.snapshot?.id;
+	const closeButton = <button type="button" className="icon-button" aria-label="Close settings" onClick={close}><Icon name="close" /></button>;
+	const backButton = back && <button type="button" className="icon-button" aria-label="Back" onClick={back}><Icon name="back" /></button>;
+	const alert = error && <p role="alert" className="error-text">{error}</p>;
+	if (conversation) return <Inspector title={title} settings={wide} className="conversation-settings" close={close} back={back}>
+		<div className="panel-title">{backButton}<h2 ref={heading} data-surface-heading tabIndex={-1}>{title}</h2>{closeButton}</div>
+		<div className="settings-content" ref={pane} key={`${target}:${session?.ui?.generation}`}>
+			{session ? <>
+				<button className="conversation-target" title="Choose another conversation" aria-label={`Choose another conversation. Settings for ${conversationTitle(session)} on ${name}`} onClick={() => choose("conversations")}>
+					<Icon name="chat" /><span><strong>{conversationTitle(session)}</strong><small>{name} · {folderName(session.cwd)}</small></span><Icon name="switch" />
+				</button>
+				{tab && <nav className="conversation-tabs" aria-label="Conversation settings">{tabs.map(item =>
+					<button key={item.id} aria-current={item === tab ? "page" : undefined} onClick={() => choose(item.id)}>{item.title}</button>)}</nav>}
+				{!connected && <p className="muted" role="status">{name} is disconnected.</p>}
+				{alert}
+				{tab ? <ConversationPage key={id} session={session} section={id} choose={choose} computer={computer} host={host} views={views}
+					connected={connected && !closing} busy={working || session.snapshot?.activity === "running"}
+					settingBusy={working || !!session.ui?.interactions.some(item => item.settings) || views.some(item => !item.scope && !!item.working)}
+					invoke={command} act={act} available={host.sessions.map(item => item.key)} restore={restore}
+					move={computer?.teleport && agent ? () => move({ source: computer, session: agent, title: conversationTitle(session), cwd: session.cwd }) : undefined} />
+					: view?.id === "codex-wire" && view.kind === "details"
+						? <CodexSettings view={view} name={name} connected={connected && !closing} act={(item, action, value) => run(act(item, action, value))} />
+					: view ? renderView(view, session, connected && !closing, value => run(command(value)))
+					: <p className="muted">This conversation doesn’t provide these settings.</p>}
+			</> : <button onClick={() => choose("conversations")}>Choose a conversation</button>}
+		</div>
+	</Inspector>;
+
+	return <Inspector title="Settings" settings close={close} back={back}>
+		<div className="settings-layout">
+			{(!phone || index) && <div className="settings-rail">
+				<header><h2 data-surface-heading tabIndex={-1}>Settings</h2>{phone && closeButton}</header>
+				<SettingsNav active={phone ? "" : id} choose={choose} host={host} inspect={inspect} />
+			</div>}
+			{(!phone || !index) && <div className="settings-content" ref={pane}>
+				<header className="settings-page-heading">{backButton}<h2 ref={heading} data-surface-heading tabIndex={-1}>{page.title}</h2>{closeButton}</header>
+				{scoped && <div className="settings-scope"><Icon name="computer" />Computer
+					{host.computers ? <select aria-label="Computer" value={computer?.id ?? ""} onChange={event => {
+						setMachine(event.target.value); setWorker(undefined); setError("");
+					}}>
+						{!computer && <option value="" disabled>Choose a computer</option>}
+						{host.computers.map(item => <option key={item.id} value={item.id}>{item.name}{item.connected ? "" : " · Offline"}</option>)}
+					</select> : <b>{host.name}</b>}
+				</div>}
+				{alert}
+				{scoped && !connected ? <p className="muted" role="status">{computer || !host.computers ? `${name} is disconnected.` : "Choose a connected computer."}</p>
+					: <div className="settings-page" key={`${machine}:${id}`}>
+						{id === "general" && <Appearance />}
+						{id === "notifications" && <>
+							<section className="settings-group">
+								<Row label="Push notifications"><PhoneNotifications account={account} /></Row>
+								<Presence operator={host.computers?.find(item => item.connected && item.operator)?.operator ?? host.operator} />
+							</section>
+							<p className="settings-note">During working hours, Desk sends questions and finished work here after 15 minutes away on all devices. On Android you can answer two-choice questions in the notification.</p>
+						</>}
+						{id === "conversations" && <Conversations host={host} current={request.session} inspect={inspect} />}
+						{id === "computers" && <>
+							<section className="settings-group"><Row label="This app"><span>Desk {RELEASE.version}</span>
+								<button className="quiet-action" onClick={() => location.reload()}><Icon name="refresh" />Reload app</button></Row></section>
+							{account ? <Computers computers={host.computers ?? []} /> : <section className="panel-card">
+								<h3>{host.name} · Desk {host.release.version} · Pi {host.release.engine}</h3>
+								<SoftwareUpdate computer={{ name: host.name, connected, updates: host.updates }} /></section>}
+						</>}
+						{id === "access" && (account ? <BrowserAccess account={account} /> : <Devices />)}
+						{id === "accounts" && <>
+							<LoginsPanel computer={machine} connected={connected} provider={request.provider} />
+							<p className="settings-note">All conversations on {name} and Pi in the terminal share these accounts.</p>
+						</>}
+						{id === "services" && <ServiceAccounts computer={machine} name={name} connected={connected}
+							legacy={web && <><DetailsView data={web.data as UiDetails} disabled={!connected || !!web.working} invoke={(action, value) => run(act(web, action, value))} />
+								{web.actions?.map(action => <button key={action.id} disabled={!connected || !!web.working} onClick={() => run(act(web, action))}>{action.label}</button>)}</>} />}
+						{id === "dictation" && <DictationKey computer={machine} name={name} connected={connected} />}
+						{id === "connections" && <>
+							<label className="settings-scope"><Icon name="chat" />Run commands in
+								<select aria-label="Run commands in" value={session?.key ?? ""} onChange={event => setWorker(event.target.value)}>
+									{!session && <option value="" disabled>Choose a conversation</option>}
+									{workers.map(item => <option key={item.key} value={item.key}>{conversationTitle(item)}</option>)}
+								</select></label>
+							<Connections key={session?.key} views={views} connected={connected && !closing} act={(item, action) => run(act(item, action))} />
+						</>}
+						{id === "sync" && <SyncSettings host={host} computer={computer} connected={connected} />}
+						{id === "watches" && <WatchList sources={host.computers ?? [{ name: host.name, connected, watches: host.watches }]} />}
+						{id === "efficiency" && <EfficiencyPanel computer={computer} connected={connected} />}
+					</div>}
+			</div>}
+		</div>
+	</Inspector>;
 }

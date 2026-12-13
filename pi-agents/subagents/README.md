@@ -151,7 +151,7 @@ codemode calls; that label is not proof that the model followed the skill.
 Defaults are depth 3, **32 live child activations per root conversation** and a
 30-second opening deadline.
 
-Set the **Live agent limit** in Desk's **Settings & tools → Conversation**, or in
+Set the **Live agent limit** in Desk's **Conversation settings → General**, or in
 **Agents → Browse agents**. The terminal equivalent is `/subagents limit 64`;
 `/subagents limit` shows the current value and occupied slots. Limits must be
 positive whole numbers. The limit is shared by every secondary agent and

@@ -5,20 +5,24 @@ import type { BrowserAccount, AccountDirectory } from "./account.ts";
 import { useConfirmation } from "./confirmation.tsx";
 import { connectionLabel, connectionTone } from "./connection-state.ts";
 
-export function Computers({ computers, account }: { computers: Computer[]; account: BrowserAccount }) {
+export function BrowserAccess({ account }: { account: BrowserAccount }) {
 	const [error, setError] = useState(""), [busy, setBusy] = useState(false);
 	return <>
 		<section className="panel-card computers">
 			<h3>Account workspace</h3><p>{new URL(account.config.origin).host}</p>
-			<p className="muted">Sessions stay on their computer. Closing this app does not stop their work.</p>
+			<p className="muted">Signing out leaves conversations running.</p>
 			<button disabled={busy} onClick={() => {
 				setBusy(true); setError("");
 				void account.signOut().catch(error => setError(String(error))).finally(() => setBusy(false));
 			}}>Sign out of this browser</button>
 			{error && <p role="alert" className="error-text">{error}</p>}
 		</section>
-		<section className="panel-card computers">
-			<h3>Computers</h3>
+		<AccountBrowsers account={account} />
+	</>;
+}
+export function Computers({ computers }: { computers: Computer[] }) {
+	return <section className="panel-card computers">
+			<h3>Workspace computers</h3>
 			{computers.map(computer => <ComputerCard key={computer.id} computer={computer} />)}
 			{!computers.length && <p>No computers are enrolled yet.</p>}
 			<details><summary>Add a computer</summary>
@@ -26,9 +30,7 @@ export function Computers({ computers, account }: { computers: Computer[]; accou
 				<pre><code>pi-desk signin --workspace {location.origin}{"\n"}pi-desk start</code></pre>
 				<p className="muted">It will appear automatically on every signed-in device.</p>
 			</details>
-		</section>
-		<AccountBrowsers account={account} />
-	</>;
+		</section>;
 }
 function ComputerCard({ computer }: { computer: Computer }) {
 	const [name, setName] = useState(computer.name), [error, setError] = useState(""), [busy, setBusy] = useState(false);
@@ -135,10 +137,10 @@ export function SoftwareUpdate({ computer }: { computer: Pick<Computer, "name" |
 		{updates.checkError && <p className="error-text">Couldn't check for updates: {updates.checkError}</p>}
 		{offer && !working && updates.automatic?.host && updates.waiting && <p className="muted">Updating automatically when possible: {updates.waiting.charAt(0).toLowerCase() + updates.waiting.slice(1)}.</p>}
 		{updates.automatic && <div className="automatic-updates">
-			<label className="setting-control"><span>Update Desk automatically<small>Within an hour of each release. Running conversations carry on undisturbed.</small></span>
+			<label className="setting-control"><span>Update Desk automatically<small>Within an hour of release, without stopping conversations.</small></span>
 				<input type="checkbox" role="switch" checked={updates.automatic.host} disabled={busy || !computer.connected}
 					onChange={event => void run("/runtime/automatic", { host: event.target.checked }).catch(() => {})} /></label>
-			<label className="setting-control"><span>Move idle conversations to the new version<small>Each restarts once it has been idle for 10 minutes and its prompt cache has expired, so the move costs no cache, with no agents, plans or commands still running. History is kept, and messages sent meanwhile wait for it.</small></span>
+			<label className="setting-control"><span>Move idle conversations to the new version<small>After 10 idle minutes, once the cache expires and all work stops. Desk keeps the history and queues new messages.</small></span>
 				<input type="checkbox" role="switch" checked={updates.automatic.conversations} disabled={busy || !computer.connected}
 					onChange={event => void run("/runtime/automatic", { conversations: event.target.checked }).catch(() => {})} /></label>
 		</div>}
@@ -160,12 +162,15 @@ export function SoftwareUpdate({ computer }: { computer: Pick<Computer, "name" |
 function AccountBrowsers({ account }: { account: BrowserAccount }) {
 	const [devices, setDevices] = useState<AccountDirectory["devices"]>([]), [error, setError] = useState(""), [busy, setBusy] = useState(false);
 	const confirmation = useConfirmation(account.config.origin);
+	const [current, setCurrent] = useState<string>();
 	const refresh = async () => { setDevices((await account.directory()).devices.filter(device => device.kind === "browser")); };
-	useEffect(() => { void refresh().catch(error => setError(String(error))); }, [account]);
+	useEffect(() => {
+		void Promise.all([refresh(), account.deviceId().then(setCurrent)]).catch(error => setError(String(error)));
+	}, [account]);
 	return <section className="panel-card">
 		<h3>Browser access</h3>
 		{devices.map(device => <div className="device-row" key={device.id}>
-			<div><strong>{device.name}</strong><small>Enrolled {new Date(device.created).toLocaleDateString()} · {device.id.slice(0, 8)}</small></div>
+			<div><strong>{device.name}{device.id === current && " · This browser"}</strong><small>Enrolled {new Date(device.created).toLocaleDateString()} · {device.id.slice(0, 8)}</small></div>
 			<button disabled={busy} onClick={() => {
 				void confirmation.request({ title: "Remove browser access?", context: device.name, accept: "Remove access",
 					body: <p>This browser loses access to all computers within one minute. Existing Pi work continues.</p>,

@@ -46,7 +46,7 @@ does not delete native history or sign out of the workspace.
 
 ## Routine updates
 
-Open **Settings & tools → Computers**, expand a connected computer and choose
+Open **Settings → Computers & updates**, expand a connected computer and choose
 **Update now**. Confirmation selects that computer and captures the published
 version or prepared runtime. Desk prepares verified code before replacing the
 host; a changed published version needs a new selection. No maintenance

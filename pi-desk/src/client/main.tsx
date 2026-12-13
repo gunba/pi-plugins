@@ -8,6 +8,7 @@ import { deployment, type Deployment } from "./bootstrap.ts";
 import { ApiError, initialize, dispose, reportCrash } from "./connection.ts";
 import { startUpdateChecks } from "./app-update.ts";
 import "./style.css";
+import "./settings.css";
 
 function Workspace({ account }: { account?: BrowserAccount }) {
 	const [ready, setReady] = useState(false), [error, setError] = useState(""), [attempt, setAttempt] = useState(0);

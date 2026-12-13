@@ -2,7 +2,7 @@
 
 `ask_model` gives programs free-text answers from one model: summaries, drafts, extractions and judgements that
 need more than `models.classify`'s typed answers. The model, its effort and the API key are chosen per computer in
-Desk, under Settings → Accounts & connections → Model calls; agents can't pick another.
+Desk, under Settings → API services → Model calls; agents can't pick another.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|

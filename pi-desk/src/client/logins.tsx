@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { LoginsSnapshot, ProviderAuthType, SignIn } from "../shared/logins.ts";
 import { api } from "./connection.ts";
+import { Icon, ProviderIcon } from "./icons.tsx";
 import { Row } from "./settings-pages.tsx";
 
 const pending = (operation: SignIn) => ["starting", "waiting"].includes(operation.state);
@@ -38,18 +39,26 @@ export function LoginsPanel({ computer, connected, provider: hint }: { computer?
 	});
 	const signedIn = snapshot?.providers.filter(provider => provider.signedIn) ?? [];
 	const others = snapshot?.providers.filter(provider => !provider.signedIn) ?? [];
-	const chosen = snapshot?.providers.find(provider => provider.id === choice) ?? others[0];
+	const chosen = others.find(provider => provider.id === choice) ?? others[0];
 	const type = chosen?.types.includes(method) ? method : chosen?.types[0];
 	const locked = !connected || working || !!current || !!started;
 	return <section className="settings-group">
 		{!snapshot ? <Row label="Logins"><span className="muted">{!connected ? "Disconnected" : error || "Loading…"}</span></Row> : <>
-			{signedIn.map(provider => <Row key={provider.id} label={provider.name}
-				hint="Every conversation on this computer, and terminal Pi, uses this login.">
-				<span className="grow">{provider.signedIn!.identity?.replace(/ · Account [0-9a-f-]{36}$/, "") ?? (provider.signedIn!.type === "api_key" ? "API key" : "Signed in")}</span>
-				{provider.types.includes(provider.signedIn!.type) && <button className="quiet-action" disabled={locked} onClick={() => void signIn(provider.id, provider.signedIn!.type)}>{provider.signedIn!.type === "api_key" ? "Replace API key" : "Sign in again"}</button>}
-				<button className="quiet-action" disabled={locked} onClick={() => void run(() => api("/logins/sign-out", { provider: provider.id }, computer))}>{provider.signedIn!.type === "api_key" ? "Remove API key" : "Sign out"}</button>
-			</Row>)}
-			{!!others.length && <Row label={signedIn.length ? "Another provider" : "Add provider"}>
+			{signedIn.map(provider => <details className="login-provider" key={provider.id} open={hint === provider.id}>
+				<summary>
+					<ProviderIcon id={provider.id} title={provider.name} />
+					<span><strong>{provider.name}</strong>
+						<small>{provider.signedIn!.identity?.replace(/ · Account [0-9a-f-]{36}$/, "") ?? (provider.signedIn!.type === "api_key" ? "API key" : "Signed in")}</small></span>
+					<Icon name="chevron" />
+				</summary>
+				<div className="settings-actions">
+					{provider.types.includes(provider.signedIn!.type) && <button disabled={locked} onClick={() => void signIn(provider.id, provider.signedIn!.type)}>
+						{provider.signedIn!.type === "api_key" ? "Replace API key" : "Sign in again"}</button>}
+					<button className="danger-action" disabled={locked} onClick={() => void run(() => api("/logins/sign-out", { provider: provider.id }, computer))}>
+						{provider.signedIn!.type === "api_key" ? "Remove API key" : "Sign out"}</button>
+				</div>
+			</details>)}
+			{!!others.length && <Row label={"Add provider"}>
 				<form className="settings-inline-form" onSubmit={event => { event.preventDefault(); if (chosen && type) void signIn(chosen.id, type); }}>
 					<select aria-label="Provider" value={chosen?.id ?? ""} disabled={locked} onChange={event => { setChoice(event.target.value); setMethod("oauth"); }}>
 						{others.map(provider => <option key={provider.id} value={provider.id}>{provider.name}</option>)}

@@ -10,7 +10,7 @@ const effortLabel = (effort: string) => effort === "off" ? "no reasoning" : effo
 const preferredEffort = (efforts: string[]) => efforts.includes("medium") ? "medium" : efforts[0] ?? "off";
 
 /**
- * Settings → Accounts & connections: the model, effort, API key and daily limit for ask_model on one computer.
+ * Settings → API services: the model, effort, API key and daily limit for ask_model on one computer.
  * Providers load when choosing starts and each provider's models when it is picked, because the whole catalog is large.
  */
 export function ModelCalls({ computer, name, connected, view, saved }: {

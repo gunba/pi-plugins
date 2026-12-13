@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "./connection.ts";
-import type { Computer, WorkspaceState } from "./workspace.ts";
+import type { Computer } from "./workspace.ts";
 import type { Cause, EfficiencyReport, Period } from "../host/efficiency.ts";
 
 const money = (value: number) => `$${value < 10 ? value.toFixed(2) : Math.round(value).toLocaleString()}`;
@@ -26,10 +26,8 @@ function rows(period: Period) {
 	] as const;
 }
 
-export function EfficiencyPanel({ host, computer, connected }: { host: WorkspaceState; computer?: Computer; connected: boolean }) {
-	const computers = host.computers;
-	const [chosen, setChosen] = useState("");
-	const id = chosen || computer?.id || computers?.find(item => item.connected)?.id;
+export function EfficiencyPanel({ computer, connected }: { computer?: Computer; connected: boolean }) {
+	const id = computer?.id;
 	const [state, setState] = useState<{ report: EfficiencyReport | null; refreshing: boolean }>(), [error, setError] = useState("");
 	useEffect(() => {
 		if (!connected) return;
@@ -44,9 +42,6 @@ export function EfficiencyPanel({ host, computer, connected }: { host: Workspace
 	}, [id, connected]);
 	const report = state?.report;
 	return <>
-		{computers && computers.length > 1 && <label className="setting-control">Computer<select aria-label="Report computer" value={id ?? ""} onChange={event => setChosen(event.target.value)}>
-			{computers.map(item => <option key={item.id} value={item.id}>{item.name}{item.connected ? "" : " — disconnected"}</option>)}
-		</select></label>}
 		{error && <p className="error-text" role="alert">{error}</p>}
 		{!report && <p className="muted" role="status">{state?.refreshing ? "Reading this computer's sessions… The first report takes about half a minute." : connected ? "Loading…" : "This computer is disconnected."}</p>}
 		{report && <>

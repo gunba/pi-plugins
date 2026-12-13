@@ -47,7 +47,7 @@ diagnostics rather than a passage budget.
 ## Hosting and sharing
 
 Sign the computers into the same owner-controlled Desk workspace. In
-**Settings → Accounts & connections**, under the selected computer:
+**Settings → Sync & cache**, under the selected computer:
 
 - **Send this computer's conversations** publishes its retained searchable text.
 - **Keep copies and host conversation search** makes that computer a search host.

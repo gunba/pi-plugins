@@ -31,15 +31,13 @@ export function PhoneNotifications({ account }: { account?: BrowserAccount }) {
 		return test ? (result.sent ? "Sent a test notification." : "The test notification could not be delivered.") : "This device gets notifications.";
 	});
 	return <>
-		<span className="muted">{on ? "This device gets them." : "This device doesn't get them."}</span>
-		{on ? <>
-			<button className="quiet-action" disabled={busy} onClick={() => enable(true)}>Send a test</button>
-			<button className="quiet-action" disabled={busy} onClick={() => run(async () => {
+		{on && <button className="quiet-action" disabled={busy} onClick={() => enable(true)}>Send a test</button>}
+		<input type="checkbox" role="switch" aria-label="Push notifications on this device" checked={!!on} disabled={busy}
+			onChange={event => event.target.checked ? enable(true) : run(async () => {
 				const registration = await navigator.serviceWorker.ready;
 				await (await registration.pushManager.getSubscription())?.unsubscribe();
-				await account.push(null); setOn(false); return "This device no longer gets notifications.";
-			})}>Turn off</button>
-		</> : <button className="quiet-action" disabled={busy} onClick={() => enable(true)}>Send notifications here</button>}
+				await account.push(null); setOn(false); return "Notifications are off.";
+			})} />
 		{message && <span className="muted" role="status">{message}</span>}
 	</>;
 }

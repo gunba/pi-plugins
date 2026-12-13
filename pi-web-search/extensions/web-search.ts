@@ -11,7 +11,7 @@ export { parallelKey } from "./settings.ts";
 
 /**
  * Web search and page reading for every model, through Parallel's MCP server. Without a key it is free and
- * rate-limited; with an API key, saved from Desk's Accounts & connections into web-search.json in Pi's agent folder or
+ * rate-limited; with an API key, saved from Desk's API services into web-search.json in Pi's agent folder or
  * set as PARALLEL_API_KEY, the account is billed at the Search and Extract APIs' prices and the limits are higher.
  * Pages the service could not read, and local network addresses it cannot reach, are read from this computer.
  */
@@ -100,10 +100,10 @@ export class McpClient {
 			return this.call(tool, args, signal, true);
 		}
 		if (this.key && (response.status === 401 || response.status === 403))
-			throw new Error(`Parallel refused this computer's API key (HTTP ${response.status}). Check it in Settings → Accounts & connections.`);
+			throw new Error(`Parallel refused this computer's API key (HTTP ${response.status}). Check it in Settings → API services.`);
 		if (this.key && response.status === 402) throw new Error("Parallel says the account is out of credit (HTTP 402). Add credit at platform.parallel.ai.");
 		if (response.status === 429) throw new Error(this.key ? "Parallel is rate-limiting requests right now. Try again shortly."
-			: "Parallel's free search is rate-limited right now. Try again shortly; a Parallel API key in Settings → Accounts & connections raises the limit.");
+			: "Parallel's free search is rate-limited right now. Try again shortly; a Parallel API key in Settings → API services raises the limit.");
 		// A refused request (4xx) is not charged; any other reply without a reported cost may have been.
 		if (this.key && !response.ok && response.status >= 500) this.record(tool);
 		if (!response.ok) throw new Error(`Parallel search failed: HTTP ${response.status} ${body.slice(0, 300)}`);
@@ -236,7 +236,7 @@ export async function fetchPages(params: FetchParams, signal: AbortSignal | unde
 	return fetchText(found);
 }
 
-/** The Parallel key for terminal and older Desk clients; current Desk merges it into Accounts & connections. */
+/** The Parallel key for terminal and older Desk clients; current Desk merges it into API services. */
 function publishSettings(pi: ExtensionAPI): void {
 	const remote = getPresentation(pi);
 	if (!remote?.capabilities.includes("details") || remote.suspended) return;

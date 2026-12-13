@@ -1,5 +1,5 @@
 import { restorePaneWidths } from "./pane-width.ts";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { UiAnswer, UiConversation, UiDetails } from "../../../pi-ui/index.ts";
 import { isControl } from "../shared/controls.ts";
 import { asksInBackground, openQuestions, questionKey } from "../shared/attention.ts";
@@ -48,7 +48,7 @@ import { trackUse } from "./presence.ts";
 import { useFinishedBadge, useSeen } from "./finished.ts";
 import { useNoticeLinks, useSharedTask } from "./notice-links.ts";
 import { ResumeConversation } from "./resume.tsx";
-import { SettingsLayout, SettingsContent, settingsGroups, settingsPage, MERGED_VIEWS } from "./settings.tsx";
+import { Settings, type SettingsRequest } from "./settings.tsx";
 import { Sidebar } from "./sidebar.tsx";
 import { cacheTranscript, trimCaches, reconcileHistory, reduceEvents, transcriptKey, type ClientState } from "./state.ts";
 import { Inspector, Modal, useMedia } from "./surfaces.tsx";
@@ -114,7 +114,8 @@ export function App({ account }: { account?: BrowserAccount }) {
   useEffect(restorePaneWidths, []);
   const [resumeOpen, setResumeOpen] = useState<boolean | "switch">(false);
   const [focusedView, setFocusedView] = useState("");
-  const [settingsSection, setSettingsSection] = useState("general");
+  const [settingsRequest, setSettingsRequest] = useState<SettingsRequest & { serial: number }>({ section: "general", serial: 0 });
+  const [settingsOwner, setSettingsOwner] = useState<string>();
   const [focusedAgent, setFocusedAgent] = useState("");
   const autoAgents = useRef("");
   const [draft, setDraft] = useState("");
@@ -133,7 +134,6 @@ export function App({ account }: { account?: BrowserAccount }) {
   const attachments = useAttachments(selected, setError);
   const titleControl = useRef<{ edit: () => void }>(null);
   const [commandOutput, setCommandOutput] = useState<{ title: string; text: string }>();
-  const [providerHint, setProviderHint] = useState<string>();
   const [latestRequest, setLatestRequest] = useState(0);
   const [dismissedQuestion, setDismissedQuestion] = useState("");
   const [activeQuestion, setActiveQuestion] = useState("");
@@ -199,11 +199,11 @@ export function App({ account }: { account?: BrowserAccount }) {
   }, [session?.key, session?.state, unanswered]);
   const confirmationContext = session ? `${currentComputer?.name ?? "This computer"} · ${conversationTitle(session)}` : "";
   const visibleViews = panelViews(ui?.views ?? [], focusedView);
-  const settings = panel === "settings" || panel === "view" && visibleViews[0]?.surface === "settings";
+  const settings = panel === "settings";
+  const settingsView = panel === "view" && visibleViews[0]?.surface === "settings" ? visibleViews[0].id : undefined;
   const planView = (ui?.views ?? []).find(view => view.id === "plan" && view.kind === "details" && !view.scope);
   const headerPlan = !phone && !!planView && !!(planView.data as UiDetails).items?.length ? planView : undefined;
   const messagesView = (ui?.views ?? []).find(view => view.id === "messages" && !view.scope && (view.data as UiDetails | null)?.items?.length);
-  const settingsViews = (ui?.views ?? []).filter(view => view.surface === "settings" && !view.scope);
   const agentViews = (ui?.views ?? []).filter(view => view.kind === "conversation");
   const activeAgents = agentViews.filter(view => (view.data as UiConversation).active).length;
   const { historyView: agentHistory, total: totalAgents } = agentInventory(ui?.views ?? []);
@@ -214,7 +214,10 @@ export function App({ account }: { account?: BrowserAccount }) {
   const settingsForms = (ui?.interactions ?? []).filter(interaction => interaction.settings);
   // Those Desk keeps while the conversation sleeps included: answering one reopens it.
   const questions = session ? openQuestions(session) : [];
-  const settingsForm = settingsForms[0];
+  // An extension can ask a follow-up question in a conversation other than the one in the transcript.
+  const owner = state.host?.sessions.find(item => item.key === settingsOwner);
+  const formSession = owner?.ui?.interactions.some(item => item.settings) ? owner : session;
+  const settingsForm = formSession?.ui?.interactions.find(item => item.settings);
   const question = questions.find(question => question.id === activeQuestion) ?? questions[0];
   // A question asked without waiting leaves the agent working and the composer free (ask_user wait: false).
   const blockingQuestion = questions.find(item => !asksInBackground(item.form));
@@ -235,9 +238,17 @@ export function App({ account }: { account?: BrowserAccount }) {
   useQuestionAlerts(state.host?.sessions, selected, conversationTitle);
   useNoticeLinks(state.host?.sessions, key => { setSelected(key); setSidebar(false); setPanel(undefined); });
   useSharedTask(state.host, workspaceServer, key => { setSelected(key); setSidebar(false); setPanel(undefined); });
-  const accountPanel = (args: string) => { setProviderHint(args || undefined); setSettingsSection("accounts"); setPanel("settings"); };
+  const openSettings = (section: string, key = session?.key, provider?: string) => {
+    setSettingsRequest(previous => ({ section, session: key, provider, serial: previous.serial + 1 }));
+    setPanel("settings"); setSidebar(false);
+  };
+  // A worker may publish and open its settings in the same batch. Once open, navigation must outlive that view.
+  useLayoutEffect(() => {
+    if (settingsView) openSettings(settingsView, selected);
+  }, [settingsView, selected]);
+  const accountPanel = (args: string) => openSettings("accounts", session?.key, args || undefined);
   const commandHandlers = deskCommandHandlers({ session, key: selected, command, delivery: deliveryMode,
-    openSettings: section => { setSettingsSection(section); setPanel("settings"); },
+    openSettings,
     // /new from a conversation starts the next one with its model and reasoning.
     newConversation: folder => newConversation.open(undefined, folder, session?.snapshot?.model
       ? { model: `${session.snapshot.model.provider}/${session.snapshot.model.id}`, reasoning: session.snapshot.thinking ?? "" } : undefined), resume: setResumeOpen,
@@ -366,7 +377,7 @@ export function App({ account }: { account?: BrowserAccount }) {
       if (newest.block.type === "shown" && newest.at > seen.opened - 5000) hideWork(false);
     }
   }, [selected, loadedWork]);
-  const showWorkPane = !homeSelected && (wideWorkspace || mobileWorkOpen) && !!session && !workHidden && paneItems.length + loadedLinks.length > 0 && (!panel || settings);
+  const showWorkPane = !homeSelected && (wideWorkspace || mobileWorkOpen) && !!session && !workHidden && paneItems.length + loadedLinks.length > 0 && !panel;
   useEffect(() => {
     if (panel === "view" && focusedView === "subagents") openAgentPane();
     if (panel === "view" && agentViews.some(view => view.id === focusedView)) { chooseAgent(focusedView); setPanel("agents"); }
@@ -388,13 +399,13 @@ export function App({ account }: { account?: BrowserAccount }) {
       // A brief is listed from its own state, which a copy here would leave behind.
       if (item.block.type !== "brief" && !loadedWork.some(known => known.id === item.id)) setWorkExtra(item);
       setWorkSelected(item.id); hideWork(false);
-      if (panel && !settings) setPanel(undefined);
+      if (panel) setPanel(undefined);
     } else setWorkModal(item);
   };
-  const storeHistory = useCallback((source: string | undefined, page: HistoryPage) => {
+  const storeHistory = useCallback((source: string | undefined, page: HistoryPage, target = selected) => {
     setState(previous => {
-      if (previous.host?.sessions.find(session => session.key === selected)?.ui?.generation !== page.generation) return previous;
-      const messages = { ...previous.messages }, key = transcriptKey(selected, source);
+      if (previous.host?.sessions.find(session => session.key === target)?.ui?.generation !== page.generation) return previous;
+      const messages = { ...previous.messages }, key = transcriptKey(target, source);
       cacheTranscript(messages, key, reconcileHistory(messages[key] ?? [], page));
       const focused = source ? [selected, key] : previous.focused ?? [selected];
       trimCaches(messages, focused);
@@ -486,6 +497,11 @@ export function App({ account }: { account?: BrowserAccount }) {
   function answerQuestion(id: string, answer: UiAnswer | null) {
     return api(`/sessions/${selected}/command`, { id: crypto.randomUUID(), generation: session?.ui?.generation, command: { kind: "answer", id, answer } });
   }
+  function answerSettings(answer: UiAnswer | null) {
+    if (!formSession?.ui || !settingsForm) throw Error("This settings prompt has closed.");
+    return api(`/sessions/${formSession.key}/command`, { id: crypto.randomUUID(), generation: formSession.ui.generation,
+      command: { kind: "answer", id: settingsForm.id, answer } });
+  }
   const run = (command: WorkerCommand) => {
     void commandPromise(command);
   };
@@ -501,7 +517,7 @@ export function App({ account }: { account?: BrowserAccount }) {
     try {
       await command(value);
     } catch (error) {
-      setError(`${errorText(error)}${isControl(value) ? " Check Recent operations in Settings before trying again." : ""}`);
+      setError(`${errorText(error)}${isControl(value) ? " Check Recent operations in Conversation settings → Activity before trying again." : ""}`);
     }
   }
   /** Rewind to a message in place: before your message (back in the composer to edit), or to a reply. History is kept as a branch. */
@@ -583,7 +599,7 @@ export function App({ account }: { account?: BrowserAccount }) {
       <Sidebar open={sidebar} close={() => setSidebar(false)} host={host} connected={connected} transportConnected={transportConnected}
         selected={selected} sending={sending} select={key => { setSelected(key); setSidebar(false); setPanel(undefined); }}
         newConversation={newConversation.open} resume={() => { setResumeOpen(true); setSidebar(false); }}
-        openSettings={section => { setSettingsSection(section); setPanel("settings"); setSidebar(false); }}
+        openSettings={openSettings}
         move={setMoving} moves={moves} report={setError} closed={key => { if (selectedRef.current === key) setPanel(undefined); }} />
       <main className={`main${homeSelected ? " main-home" : ""}`} data-primary-focus tabIndex={-1}>
         {homeSelected ? <Home host={host} connected={connected} openNavigation={() => setSidebar(true)}
@@ -626,14 +642,11 @@ export function App({ account }: { account?: BrowserAccount }) {
               <Icon name="party" />{!phone && "Messages "}<b>{(messagesView.data as UiDetails).items!.length}</b></button>}
             {paneItems.length + loadedLinks.length > 0 && !homeSelected && <button type="button" className="icon-button"
               title={showWorkPane ? "Hide Work" : "Show Work"} aria-label="Work" aria-pressed={showWorkPane}
-              onClick={() => { const hidden = showWorkPane; setMobileWorkOpen(!hidden); hideWork(hidden); if (!hidden && panel && !settings) setPanel(undefined); }}>
+              onClick={() => { const hidden = showWorkPane; setMobileWorkOpen(!hidden); hideWork(hidden); if (!hidden && panel) setPanel(undefined); }}>
               <Icon name="panel-right" /></button>}
-            <button type="button" className="icon-button" title="Conversation settings" aria-label="Conversation settings" aria-pressed={settings}
-              onClick={() => {
-                if (settings) { setPanel(undefined); return; }
-                if (session && !["conversation", "context", "tools", "activity"].includes(settingsSection)) setSettingsSection("conversation");
-                setPanel("settings");
-              }}><Icon name="settings" /></button>
+            <button type="button" className="icon-button" title={session ? "Conversation settings" : "Settings"}
+              aria-label={session ? "Conversation settings" : "Settings"} aria-pressed={settings}
+              onClick={() => settings ? setPanel(undefined) : openSettings(session ? "conversation" : "index")}><Icon name="settings" /></button>
             {phone && session?.activation && <CloseConversationButton icon session={session} name={conversationTitle(session)}
               computer={currentComputer?.name ?? host.name} connected={connected} disabled={sending} report={setError}
               confirmed={() => setPanel(undefined)} />}
@@ -768,8 +781,11 @@ export function App({ account }: { account?: BrowserAccount }) {
               send={send} command={command} run={run} commandPromise={commandPromise} busy={busy} controlBusy={controlBusy} settingBusy={settingBusy}
               connected={connected} closing={closing} sending={sending} controls={controls} extensionErrors={extensionErrors}
               computer={currentComputer?.name ?? state.host.name} dictation={dictationComputer(state.host?.computers, session?.computer, state.host?.dictation)}
-              accounts={accountPanel} history={() => { setSettingsSection("conversation"); setPanel("settings"); }}
-              openView={view => { setPanel("view"); setFocusedView(view.id); }} report={setError} />
+              accounts={accountPanel} history={() => openSettings("activity")}
+              openView={view => {
+                if (view.surface === "settings") openSettings(view.id === "context-window" ? "context" : view.id);
+                else { setPanel("view"); setFocusedView(view.id); }
+              }} report={setError} />
 
           </div>
         )}
@@ -778,29 +794,27 @@ export function App({ account }: { account?: BrowserAccount }) {
 
       {showWorkPane && <WorkPane items={paneItems} links={loadedLinks} selected={workSelected} select={setWorkSelected} expand={setWorkModal} session={selected}
         close={() => { setMobileWorkOpen(false); hideWork(true); }} />}
-      {panel && (
-        <Inspector settings={settings} className={panel === "agents" ? "agents-panel" : panel === "view" && focusedView === "plan" ? "plan-panel" : ""} title={settings ? "Settings" : panel === "agents" ? "Agents" : visibleViews[0]?.title ?? "Details"}
+      {settings ? <Settings key={settingsRequest.serial} request={settingsRequest}
+        host={host} account={account} online={transportConnected} sending={sending ? selected : undefined}
+        close={() => setPanel(undefined)} move={setMoving}
+        invoke={(target, value) => {
+          if (!target.ui) return Promise.reject(Error("This conversation is still starting."));
+          setSettingsOwner(target.key);
+          return api(`/sessions/${target.key}/command`, { id: crypto.randomUUID(), generation: target.ui.generation, command: value });
+        }}
+        restore={(target, text) => { if (selectedRef.current === target) setDraft(text); }}
+        renderView={(view, target, online, execute) => <ViewCard view={view} session={target.key} generation={target.ui!.generation}
+          connected={online} closing={!online} epoch={host.computers?.find(item => item.id === target.computer)?.epoch ?? localEpoch}
+          messages={state.messages} onLatest={(source, page) => storeHistory(source, page, target.key)} run={execute}
+          openAgents={() => { setSelected(target.key); openAgentPane(); }} />} />
+        : panel && !settingsView && (
+        <Inspector className={panel === "agents" ? "agents-panel" : focusedView === "plan" ? "plan-panel" : ""}
+          title={panel === "agents" ? "Agents" : visibleViews[0]?.title ?? "Details"}
           close={() => setPanel(undefined)} back={panel === "agents" && focusedAgent ? () => setFocusedAgent("") : undefined}>
           <div className="panel-title">
-            <h2 data-surface-heading tabIndex={-1}>
-              {settings ? "Settings" : panel === "agents" ? "Agents" : visibleViews[0]?.title ?? "Details"}
-            </h2>
-            <button
-              className="icon-button"
-              aria-label="Close panel"
-              onClick={() => setPanel(undefined)}
-            >
-              ×
-            </button>
+            <h2 data-surface-heading tabIndex={-1}>{panel === "agents" ? "Agents" : visibleViews[0]?.title ?? "Details"}</h2>
+            <button className="icon-button" aria-label="Close panel" onClick={() => setPanel(undefined)}>×</button>
           </div>
-          <SettingsLayout enabled={settings} active={panel === "view" ? focusedView : settingsPage(settingsSection)}
-            groups={settingsGroups({ session: session ? conversationTitle(session) : undefined, computer: currentComputer?.name ?? host.name,
-              views: settingsViews.map(view => ({ id: view.id, title: view.title })) })}
-            choose={id => {
-              if (settingsViews.some(view => view.id === id && !MERGED_VIEWS.has(view.id))) { setFocusedView(id); setPanel("view"); }
-              else { setSettingsSection(id); setPanel("settings"); }
-            }}>
-
           {panel === "agents" && session && <AgentPane key={`${selected}:agents`} session={session} views={agentViews}
             history={agentHistory}
             context={`${currentComputer?.name ?? host.name} · ${conversationTitle(session)}`}
@@ -815,13 +829,6 @@ export function App({ account }: { account?: BrowserAccount }) {
             ) : (
               <p className="muted">This view is unavailable. Reopen it from this session's controls.</p>
             ))}
-          {panel === "settings" && <SettingsContent section={settingsSection} host={host} account={account}
-            session={session} computer={currentComputer} connected={connected} busy={busy || sending || controlBusy} settingBusy={settingBusy} providerHint={providerHint}
-            invoke={command}
-            move={session && currentComputer?.teleport && (session.agentId ?? session.snapshot?.id)
-              ? () => setMoving({ source: currentComputer, session: (session.agentId ?? session.snapshot?.id)!, title: conversationTitle(session), cwd: session.cwd }) : undefined}
-            restore={(target, text) => { if (selectedRef.current === target) setDraft(text); }} />}
-          </SettingsLayout>
         </Inspector>
       )}
       {resumeOpen && <ResumeConversation computers={host.computers} sessions={host.sessions} connected={transportConnected} cwd={host.cwd}
@@ -829,10 +836,11 @@ export function App({ account }: { account?: BrowserAccount }) {
           setSelected(key); setResumeOpen(false); setPanel(undefined); setSidebar(false);
         }} switchTo={resumeOpen === "switch" ? async file => { await command({ kind: "switch", file }); setResumeOpen(false); } : undefined} />}
       {/* A settings control's follow-up form (an extension's menu or prompt). Pi waits for it, so closing the dialog cancels it. */}
-      {settingsForm && <InteractionForm key={`${selected}/${settingsForm.id}`} interaction={settingsForm} draftKey={`${selected}/${settingsForm.id}`}
-        drafts={questionDrafts.current} disabled={!connected || closing}
-        close={() => { void command({ kind: "answer", id: settingsForm.id, answer: null }).catch(() => undefined); }}
-        answer={answer => command({ kind: "answer", id: settingsForm.id, answer })} />}
+      {settingsForm && formSession?.ui && <InteractionForm key={`${formSession.key}/${settingsForm.id}`} interaction={settingsForm} draftKey={`${formSession.key}/${settingsForm.id}`}
+        drafts={questionDrafts.current} owner={`${host.computers?.find(item => item.id === formSession.computer)?.name ?? host.name} · ${conversationTitle(formSession)}`}
+        disabled={formSession.controls?.some(control => control.kind === "close" && control.state === "running")
+          || (host.computers ? !host.computers.find(item => item.id === formSession.computer)?.connected : !transportConnected)}
+        close={() => { void answerSettings(null).catch(error => setError(errorText(error))); }} answer={answerSettings} />}
       {moving && <MoveConversation request={moving} computers={state.host?.computers ?? []} close={() => setMoving(undefined)}
         start={(target, folder) => startMove(moving, target, folder)} />}
       {commandOutput && <Modal title={commandOutput.title} close={() => setCommandOutput(undefined)}>

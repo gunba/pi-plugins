@@ -68,7 +68,7 @@ export function ContextPanel({ session, disabled, invoke }: { session: SessionVi
 	return <section className="context-panel" aria-busy={pending}>
 		<header className="context-heading"><h3><Icon name="context" />Opening context</h3>
 			<button className="icon-action" type="button" aria-label="Refresh context" disabled={pending} onClick={() => void refresh()}><Icon name="refresh" /></button></header>
-		<p className="muted">Conversation choices apply to future requests. Removing an advertisement does not erase content already read into history.</p>
+		<p className="muted">Changes apply to future requests. They don’t erase what the agent has already read.</p>
 		{error && <p className="error-text" role="alert">{error}</p>}
 		{!data ? <p className="muted">{pending ? "Reading native Pi context…" : "Context could not be loaded."}</p> : <>
 			<div className="context-summary"><span>≈ {data.estimatedTokens.toLocaleString()} tokens</span><span>{data.instructions.filter(item => item.included).length} instruction files</span>

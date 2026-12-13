@@ -1,6 +1,11 @@
 import { type ReactNode, useId } from "react";
 
 const paths: Record<string, ReactNode> = {
+	search: <><circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" /></>,
+	bell: <path d="M6 10a6 6 0 0 1 12 0c0 4 2 5 2 7H4c0-2 2-3 2-7m4 10a3 3 0 0 0 4 0" />,
+	appearance: <><circle cx="12" cy="12" r="9" /><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18Z" /></>,
+	key: <><circle cx="16" cy="8" r="5" /><path d="M12 12 3 21m4-4 3 3m-6-1 2 2" /></>,
+	back: <path d="M20 12H4m7-7-7 7 7 7" />,
 	// Lucide "settings" (ISC licence).
 	settings: <><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" /><circle cx="12" cy="12" r="3" /></>,
 	chat: <path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3V6a2 2 0 0 1 1-2Z" />,
@@ -61,13 +66,6 @@ export function Icon({ name, className = "" }: { name: string; className?: strin
 	return <svg className={`ui-icon ${className}`} viewBox="0 0 24 24" aria-hidden="true"
 		fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{paths[name] ?? paths.settings}</svg>;
 }
-const sections: Record<string, string> = {
-	general: "settings", conversation: "chat", accounts: "account", computers: "computer", context: "context", tools: "tools", activity: "activity", availability: "clock", dictation: "mic", efficiency: "usage",
-	"desk-mcp": "plug", "pi-usage": "usage", "codex-wire": "code", config: "sliders",
-	"context-window": "context", "desk-browser": "globe", "web-search": "globe", plan: "plan", handbook: "book", "pi-party": "chat", messages: "chat", subagents: "layers",
-};
-export function SectionIcon({ id }: { id: string }) { return <Icon name={sections[id] ?? "settings"} />; }
-
 /** Gemini's sparkle as Google draws it since 2025 (shape and colours after Lobe Icons' "gemini-color", MIT licence). */
 const SPARKLE = "M20.6 10.8a14.1 14.1 0 0 1-4.4-3 14.1 14.1 0 0 1-3.7-6.4.5.5 0 0 0-1 0 14.1 14.1 0 0 1-3.7 6.4 14.2 14.2 0 0 1-4.4 3c-.7.3-1.3.5-2 .7a.5.5 0 0 0 0 1c.7.2 1.3.4 2 .7a14.1 14.1 0 0 1 4.4 3 14.1 14.1 0 0 1 3.7 6.4.5.5 0 0 0 1 0c.2-.7.4-1.4.7-2a14.1 14.1 0 0 1 3-4.4 14.1 14.1 0 0 1 6.4-3.7.5.5 0 0 0 0-1c-.7-.2-1.3-.4-2-.7Z";
 function GeminiMark() {

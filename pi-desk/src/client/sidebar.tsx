@@ -56,7 +56,7 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
   selected: string; sending: boolean;
   /** Shows a conversation or Home. */
   select: (key: string) => void;
-  newConversation: (computer?: string) => void; resume: () => void; openSettings: (section: string) => void;
+  newConversation: (computer?: string) => void; resume: () => void; openSettings: (section: string, key?: string) => void;
   move: (request: MoveRequest) => void; report: (error: string) => void;
   /** Conversations on their way to a computer, by that computer's id. */
   moves: { id: string; title: string; computer: string }[];
@@ -108,6 +108,8 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
               <ProviderIcon id={model.provider} title={model.name} />
               <span>{model.provider === "anthropic" ? model.name.replace(/^Claude\s+/i, "") : model.name}</span></span>}</span></small></span>
       </button>
+      <button type="button" className="icon-button session-settings" aria-label={`Settings for ${conversationTitle(item)}`} title="Conversation settings"
+        onClick={() => openSettings("conversation", item.key)}><Icon name="sliders" /></button>
       {renamable && <button type="button" className="icon-button session-rename" aria-label={`Rename ${conversationTitle(item)}`} title="Rename (or double-click the name)"
         onClick={() => setRenaming(item.key)}><Icon name="edit" /></button>}
       <CloseConversationButton icon session={item} name={conversationTitle(item)} computer={computer.name} connected={computer.connected}
@@ -202,7 +204,7 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
     <div className="sidebar-bottom">
       {appUpdate && <button className="sidebar-update" title="It loads by itself when this tab has been out of sight for a few minutes."
         onClick={() => location.reload()}><Icon name="update" /><span>New version of Desk: reload</span></button>}
-      <button onClick={() => openSettings("general")}>
+      <button onClick={() => openSettings("index")}>
         <Icon name="settings" /><span>Settings</span>
       </button>
       <div className="host-label" title="Connections from this browser">

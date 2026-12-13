@@ -3,7 +3,7 @@ import type { Delivery } from "./composer-keys.ts";
 import { api } from "./connection.ts";
 import { deliveryModes } from "./delivery-control.tsx";
 import { deskCommandCatalog, type DeskCommandHandlers } from "./desk-commands.ts";
-import { settingsSections } from "./settings.tsx";
+import { settingsSections } from "./settings-navigation.tsx";
 
 const noArguments = (name: string, args: string) => { if (args) throw Error(`Use /${name} without arguments.`); };
 /** Opens the composer's model picker or reasoning select, as the command's choice. */
@@ -37,7 +37,7 @@ export function deskCommandHandlers({ session, key, command, delivery, openSetti
 	const handlers: DeskCommandHandlers = {
 		settings: { description: "Open Settings; optionally choose a section.", execute: args => {
 			const section = args || (session ? "conversation" : "general");
-			if (!settingsSections.some(item => item.id === section)) throw Error(`Choose a settings section: ${settingsSections.map(item => item.id).join(", ")}.`);
+			if (!settingsSections.includes(section)) throw Error(`Choose a settings section: ${settingsSections.join(", ")}.`);
 			openSettings(section);
 		} },
 		new: { description: "Start a fresh session in this conversation, or /new <folder> for a new conversation there.", execute: args => {
@@ -70,8 +70,8 @@ export function deskCommandHandlers({ session, key, command, delivery, openSetti
 			if (!args) { openPicker("Reasoning level"); return; }
 			return command({ kind: "thinking", level: args.toLowerCase() });
 		} },
-		login: { description: "Sign Pi in to a provider (Settings → Accounts & connections).", argumentHint: "<provider>", execute: accounts },
-		logout: { description: "Sign Pi out of a provider (Settings → Accounts & connections).", execute: args => { noArguments("logout", args); accounts(""); } },
+		login: { description: "Sign Pi in to a provider (Settings → Model accounts).", argumentHint: "<provider>", execute: accounts },
+		logout: { description: "Sign Pi out of a provider (Settings → Model accounts).", execute: args => { noArguments("logout", args); accounts(""); } },
 		copy: { description: "Copy the latest assistant text.", execute: async args => {
 			noArguments("copy", args);
 			if (!session?.snapshot?.commands.some(item => item.name === "copy" && item.execution === "read")) throw Error("This worker has no native clipboard-text adapter.");

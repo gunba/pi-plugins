@@ -19,7 +19,7 @@ browser tools.
 **Parallel** runs them, through its MCP server, `https://mcp.parallel.ai/mcp` (only its `web_search` and `web_fetch`
 tools). Without a key it is free and rate-limited; each call carries the model's name, and the session ID the server
 returned to the conversation's previous call, which it uses for rate limiting. With an API key, saved from Desk's
-Settings → Accounts & connections in `web-search.json` in Pi's agent folder (readable only by the user) or set as
+Settings → API services in `web-search.json` in Pi's agent folder (readable only by the user) or set as
 `PARALLEL_API_KEY`, calls are billed to the account at the Search and Extract APIs' prices (fast mode: $1 per 1,000
 searches, whatever the number of queries, and $1 per 1,000 pages read) at higher limits, and the cost each call
 reports is recorded in service usage. Removing the key returns the computer to the free service.

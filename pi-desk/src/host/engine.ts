@@ -104,7 +104,7 @@ async function checkModelChange(runtime: AgentSessionRuntime, model: { provider:
 	const constraint = modelSwitchConstraint(runtime.session, true);
 	if (constraint && constraint.provider !== model.provider) throw new Error(constraint.reason);
 	// Resolve credentials before interrupting healthy work.
-	if (!(await runtime.services.modelRuntime.checkAuth(model.provider))) throw new Error(`No usable credential for ${model.provider}/${model.id}. Sign in under Settings → Accounts & connections.`);
+	if (!(await runtime.services.modelRuntime.checkAuth(model.provider))) throw new Error(`No usable credential for ${model.provider}/${model.id}. Sign in under Settings → Model accounts.`);
 }
 
 /** The only app module that owns Pi engine/session lifecycle. */
@@ -744,7 +744,7 @@ export class DeskEngine {
 								throw Error("Finish current work and queued messages before switching providers.");
 						};
 						guard();
-						if (!(await this.runtime!.services.modelRuntime.checkAuth(model.provider))) throw Error("Sign in to the destination model's provider first, under Settings → Accounts & connections.");
+						if (!(await this.runtime!.services.modelRuntime.checkAuth(model.provider))) throw Error("Sign in to the destination model's provider first, under Settings → Model accounts.");
 						guard();
 						if (manager.getLeafId() !== command.context!.leaf) throw Error("The conversation changed. Review the model switch again.");
 						// Codex's checkpoint is encrypted for Codex alone. Rather than wait for a Codex turn to summarise it, the new

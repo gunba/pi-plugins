@@ -91,7 +91,7 @@ sessions and compaction requests. No Claude Code executable or wrapper is used;
 API-key requests and other providers keep their native transport.
 
 Gemini on a Google AI Ultra subscription uses Pi's own plan sign-in (provider `google-ai-ultra`). Sign in per
-computer from **Accounts & connections**; the sign-in lasts 7 days, and Google's notice beside its link says that plan
+computer from **Model accounts**; the sign-in lasts 7 days, and Google's notice beside its link says that plan
 requests fall under its Unpaid Services terms. Its models are listed in place of the same models on a Gemini API key,
 and a conversation saved on the retired Antigravity provider (`antigravity-acp`) resumes on the plan's copy of its
 model. Google offers no way to read the plan's remaining allowance, so Gemini has no allowance gauge.
@@ -214,9 +214,18 @@ enter the working agent's model context or compaction summaries. Turning the
 switch off cancels pending explanations. Each note shows its API-price cost,
 which also contributes to conversation spend.
 
-**Accounts & connections** groups native model logins and API keys with Parallel web search and ElevenLabs dictation. TypeSafe uses Pi's own credential store; API-key controls say Add, Replace, or Remove API key rather than Sign in. Older `/settings dictation` and `/settings web-search` links open this page.
+### Settings
 
-**Model calls** on that page chooses the model and effort that programs' `ask_model` calls use on that computer, the API key they are billed to and a daily spending limit. Choosing lists every provider that takes API keys and, for the chosen one, its models cheapest first, with their prices per million input and output tokens; the key is kept for the same provider when it isn't re-entered. See [pi-model-calls](../pi-model-calls/README.md).
+Use the gear in a conversation to change its model, reasoning, pin, banner or agent limit. **Context** has the budget and compaction controls. **Activity** shows spending, tools, notices, operations and saved drafts. Click the conversation name in the panel to choose another conversation without leaving the current chat. **Settings → Conversations** opens the same list.
+
+The sidebar’s **Settings** opens a searchable directory. On a phone, tap a page and use Back to return to the list.
+
+- **Appearance** sets the theme, font and how to show tool use on this device. **Notifications** also applies only to this device.
+- **Computers & updates** manages the workspace’s computers. **Browser access** manages signed-in browsers.
+- Choose a computer on **Model accounts**, **API services**, **Dictation**, **Chrome & MCP**, **Sync & cache** or **Efficiency**. **Watches** lists all computers’ watches together.
+- **Model accounts** manages provider logins and keys, including TypeSafe. Use **API services** for Parallel web search and **Dictation** for ElevenLabs. The commands `/settings web-search` and `/settings dictation` open those pages.
+
+**API services → Model calls** chooses the model and effort that programs' `ask_model` calls use on that computer, the API key they are billed to and a daily spending limit. Choosing lists every provider that takes API keys and, for the chosen one, its models cheapest first, with their prices per million input and output tokens; the key is kept for the same provider when it isn't re-entered. See [pi-model-calls](../pi-model-calls/README.md).
 
 **Service usage** on that page shows requests, estimated USD, and requests whose cost is unknown, per computer. Parallel's costs come from its responses; classifier and image costs come from native usage in new Desk workers and SDK children; `ask_model` calls are recorded under their provider. ElevenLabs estimates use full audio duration and editable hourly rates. Earlier or external usage is not reconstructed, and estimates are not provider invoices. Codemode model-service costs are already part of conversation totals; background classifier calls may appear only in this table. See [service accounting](../pi-service-usage/README.md) for coverage and storage.
 
@@ -486,7 +495,7 @@ tasks remain saved. `/subagents` manages launches and model permissions, and
 `/subagents <id>` opens that agent's pane. The terminal dashboard is unchanged.
 
 Secondary agents default to **32 live slots per conversation tree**. Change
-**Live agent limit** in **Settings & tools → Conversation** or **Agents → Browse
+**Live agent limit** in **Conversation settings → General** or **Agents → Browse
 agents**. The setting is saved in that conversation's native history and applies
 immediately, including to descendants. Raising it releases queued work; lowering
 it does not stop existing agents. Opening and cleanup use slots too. Separate
@@ -584,7 +593,7 @@ file paths remain messages, not commands.
 
 ### Opening context
 
-The context icon beside conversation settings, or Settings → Opening context,
+The context icon beside conversation settings, or Conversation settings → Context → Opening context,
 opens a lazy inspector of Pi’s system prompt, instruction files, skills and
 native tool loadout. Choices are stored on the native session branch and applied
 by Desk’s SDK resource loader; they survive resume and forks. They do not delete
@@ -624,7 +633,7 @@ the app does not replay an action after a worker restart.
 
 Compaction, branch changes, forks, resource reloads, model changes, stop and close
 also acknowledge admission separately from completion. Progress stays on the
-host; **Settings → Recent operations** shows the latest 16 outcomes. Duplicate
+host; **Conversation settings → Activity → Recent operations** shows the latest 16 outcomes. Duplicate
 receipts do not start another operation in the same worker. Failed or interrupted
 operations are not retried automatically. After a lost connection, check this
 history and the native conversation before repeating a control.
@@ -733,7 +742,7 @@ combined. Draft files stay in this browser's IndexedDB until sent or removed;
 message text stays in local storage. They survive a page reload, but unsent
 drafts are not shared between devices.
 
-**Settings → Saved drafts** lists drafts whose conversation is no longer
+**Conversation settings → Activity → Saved drafts** lists drafts whose conversation is no longer
 available in the current workspace. Copy text and attachments to an empty
 selected conversation, or download files directly. Originals remain, upload
 handles are reset and uncertain delivery still requires confirmation. Copying
@@ -817,7 +826,7 @@ MCP connections subscribes to the adapter's documented `status/v1` channel and
 uses its registered commands for connection refresh, OAuth, enable/disable and
 logout. A fully deferred adapter may publish no server inventory until Connect
 initializes it. No additional MCP client or credential store is created.
-Configuration uses **Pi settings & resources**: effective settings, scoped saved
+Configuration uses **Conversation settings → Pi settings & files**: effective settings, scoped saved
 values and native resource metadata, with protected previews and checked editing. The adapter's guided
 terminal-only setup screens remain host setup operations. A stdio server with
 its own credentials, such as a local Gmail wrapper, keeps that server's setup

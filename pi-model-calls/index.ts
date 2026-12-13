@@ -31,7 +31,7 @@ async function turn<T>(work: () => Promise<T>): Promise<T> {
 async function ask(params: Static<typeof PARAMETERS>, signal: AbortSignal | undefined, ctx: ExtensionContext): Promise<AgentToolResult<unknown>> {
 	const agentDir = getAgentDir(), settings = modelCalls(agentDir);
 	if (!settings.provider || !settings.model || !settings.effort || !settings.apiKey)
-		throw new Error("No model is set up for ask_model on this computer. The user can choose one, with an API key, in Desk: Settings → Accounts & connections → Model calls.");
+		throw new Error("No model is set up for ask_model on this computer. The user can choose one, with an API key, in Desk: Settings → API services → Model calls.");
 	const model = ctx.modelRegistry.find(settings.provider, settings.model);
 	if (!model) throw new Error("ask_model's model, " + settings.provider + "/" + settings.model + ", is not in Pi's catalog. The user can choose another in Settings.");
 	const limit = settings.dailyLimit!, spent = spentToday(agentDir);

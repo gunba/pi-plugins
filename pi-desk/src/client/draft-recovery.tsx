@@ -41,10 +41,11 @@ function Download({ file }: { file: DraftFile }) {
 	}, [file.blob]);
 	return <a href={url || undefined} download={file.name}>{file.name}</a>;
 }
-export function DraftRecovery({ available, target, busy, restored }: {
-	available: string[]; target?: string; busy: boolean; restored: (target: string, text: string) => void;
+export function DraftRecovery({ available, target, name, busy, restored }: {
+	available: string[]; target?: string; name: string; busy: boolean; restored: (target: string, text: string) => void;
 }) {
 	const [drafts, setDrafts] = useState<Draft[]>([]), [error, setError] = useState(""), [working, setWorking] = useState(false);
+	const [copied, setCopied] = useState("");
 	const scope = JSON.stringify(available);
 	useEffect(() => {
 		let active = true;
@@ -64,10 +65,11 @@ export function DraftRecovery({ available, target, busy, restored }: {
 			{draft.uncertain && <p className="muted">An earlier delivery was not confirmed. Check its conversation before sending again.</p>}
 			<button disabled={!target || busy || working} onClick={() => {
 				if (!target) return;
-				setWorking(true); setError("");
-				void restoreDraft(draft.id, target).then(text => restored(target, text))
+				setWorking(true); setError(""); setCopied("");
+				void restoreDraft(draft.id, target).then(text => { restored(target, text); setCopied(draft.id); })
 					.catch(error => setError(error instanceof Error ? error.message : String(error))).finally(() => setWorking(false));
-			}}>Copy to current conversation</button>
+			}}>Copy to {name}</button>
+			{copied === draft.id && <p role="status">Copied to {name}. Nothing was sent.</p>}
 		</details>)}
 		{!target && <p className="muted">Select a conversation to restore a draft, or download its files here.</p>}
 		{error && <p role="alert" className="error-text">{error}</p>}

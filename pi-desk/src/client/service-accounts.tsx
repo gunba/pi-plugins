@@ -1,7 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { ServicesSnapshot } from "../shared/services.ts";
 import { api, ApiError } from "./connection.ts";
-import { DictationKey } from "./dictation.tsx";
 import { ModelCalls } from "./model-calls.tsx";
 import { Row } from "./settings-pages.tsx";
 
@@ -34,6 +33,7 @@ export function ServiceAccounts({ computer, name, connected, legacy }: { compute
 	const parallel = snapshot?.parallel, locked = !connected || working || !parallel || parallel.environment;
 	const services = [...new Set(["parallel", "typesafe", "elevenlabs", ...snapshot?.usage.totals.map(item => item.service) ?? []])];
 	return <>
+		<h3 className="settings-subheading">Web search &amp; model calls</h3>
 		<section className="settings-group">
 			{!unsupported && <Row label="Parallel" hint="Web search and page reading. Free and rate-limited without a key; with one, billed to the account at higher limits. A saved key applies to running conversations immediately.">
 				<span className="muted">{parallel?.environment ? "PARALLEL_API_KEY environment variable" : parallel?.configured ? "API key saved" : parallel ? "No key · free search"
@@ -51,18 +51,17 @@ export function ServiceAccounts({ computer, name, connected, legacy }: { compute
 			{unsupported && legacy}
 			{error && <Row label=""><span className="error-text" role="alert">{error}</span></Row>}
 		</section>
-		<DictationKey computer={computer} name={name} connected={connected} />
 		<h3 className="settings-subheading">Service usage</h3>
 		{snapshot && <section className="settings-group service-usage">
 			<table className="efficiency-table"><caption>Recorded on {name}{snapshot.usage.since ? ` since ${new Date(snapshot.usage.since).toLocaleDateString()}` : " · no usage recorded yet"}</caption>
-				<thead><tr><th>Service</th><th>Requests</th><th>Estimated USD</th><th>Unpriced requests</th></tr></thead>
+				<thead><tr><th>Service</th><th>Requests</th><th>Estimated USD</th><th title="Unpriced requests">Unpriced</th></tr></thead>
 				<tbody>{services.map(service => {
 					const total = snapshot.usage.totals.find(item => item.service === service);
 					return <tr key={service}><th scope="row">{names[service] ?? service}</th><td>{total?.calls.toLocaleString() ?? "—"}</td>
 						<td>{total && total.calls > total.unknown ? `$${total.cost.toFixed(4)}` : "—"}</td><td>{total?.unknown || "—"}</td></tr>;
 				})}</tbody>
 			</table>
-			<p className="muted">Estimates at API prices, not invoices. Requests whose cost isn't known are counted separately, not as free. Classifier, image and ask_model calls made from a conversation also count in its cost.</p>
+			<p className="muted">API estimates only. Conversation totals also include classifier, image and ask_model calls.</p>
 		</section>}
 	</>;
 }

@@ -39,7 +39,7 @@ export function SettingControl({ control, invoke, disabled }: {
 					<span>{control.unit}</span><button disabled={locked || draft === String(control.value)}>{control.action.label}</button>
 				</div>
 			</form>}
-		{control.help && <p className="muted setting-help">{control.help}</p>}
+		{control.help && <details className="setting-help"><summary>About {control.label.toLowerCase()}</summary><p>{control.help}</p></details>}
 	</div>;
 }
 export function ContextMeter({ capacity, limit, used }: { capacity: number; limit: number; used?: number | null }) {
