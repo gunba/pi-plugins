@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useAnchoredPopover } from "./anchored-popover.ts";
 import type { SessionSnapshot, WorkerCommand } from "../shared/protocol.ts";
 import { Icon, ProviderIcon } from "./icons.tsx";
 import { useConfirmation } from "./confirmation.tsx";
+import { supersededModels } from "./model-families.ts";
 type ModelContext = Extract<WorkerCommand, { kind: "model" }>["context"];
 
 type Model = SessionSnapshot["models"][number];
@@ -33,7 +34,8 @@ export function ModelPicker({ snapshot, disabled, select, accounts, history, ref
 	/** Asks for newly released models when the menu opens; the list updates when they arrive. */
 	refresh?: () => void;
 }) {
-	const [query, setQuery] = useState(""), [active, setActive] = useState("");
+	const [query, setQuery] = useState(""), [active, setActive] = useState(""), [showOlder, setShowOlder] = useState(false);
+	const older = useMemo(() => supersededModels(snapshot.models), [snapshot.models]);
 	const selected = snapshot.model, constraint = snapshot.modelSwitchConstraint;
 	const popover = useAnchoredPopover(`${snapshot.id}/${selected?.provider}/${selected?.id}`, disabled);
 	const { id: menuId, trigger, panel: menu, open, close } = popover;
@@ -53,7 +55,11 @@ export function ModelPicker({ snapshot, disabled, select, accounts, history, ref
 		const copy = planCopy(snapshot.models, model);
 		return !copy || copy === model || (!!selected && modelKey(model) === modelKey(selected)) || (!!reason(copy) && !reason(model));
 	};
-	const filtered = open ? snapshot.models.filter(model => listed(model)).filter(model => `${model.name} ${model.id} ${providerNames[model.provider] ?? model.provider}`.toLowerCase().includes(query.trim().toLowerCase())) : [];
+	// Older models are found by searching, or shown on asking; the conversation's own model is always listed.
+	const searching = !!query.trim();
+	const shown = (model: Model) => showOlder || searching || !older.has(modelKey(model)) || (!!selected && modelKey(model) === modelKey(selected));
+	const olderCount = open ? snapshot.models.filter(model => listed(model) && older.has(modelKey(model)) && !(selected && modelKey(model) === modelKey(selected))).length : 0;
+	const filtered = open ? snapshot.models.filter(model => listed(model) && shown(model)).filter(model => `${model.name} ${model.id} ${providerNames[model.provider] ?? model.provider}`.toLowerCase().includes(query.trim().toLowerCase())) : [];
 	const groups = new Map<string, Model[]>();
 	for (const model of filtered) {
 		const group = groups.get(model.provider) ?? [];
@@ -97,7 +103,7 @@ export function ModelPicker({ snapshot, disabled, select, accounts, history, ref
 			<svg className="model-picker-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
 		</button>
 		<div ref={menu} id={menuId} popover="auto" className="model-menu" role="dialog" aria-label="Choose a model"
-			onBeforeToggle={event => { popover.beforeToggle(event); if (event.newState === "open") { setQuery(""); setActive(selected ? modelKey(selected) : ""); } }}
+			onBeforeToggle={event => { popover.beforeToggle(event); if (event.newState === "open") { setQuery(""); setShowOlder(false); setActive(selected ? modelKey(selected) : ""); } }}
 			onToggle={popover.toggle} onKeyDown={popover.keyDown}>
 			{open && <><div className="model-menu-search"><input data-autofocus type="search" form="" role="combobox" aria-label="Find a model" placeholder="Find a model…" value={query}
 				aria-expanded={open} aria-controls={`${menuId}-list`} aria-autocomplete="list" aria-activedescendant={open && current ? optionId(current) : undefined}
@@ -122,6 +128,10 @@ export function ModelPicker({ snapshot, disabled, select, accounts, history, ref
 				</div>)}
 				{!filtered.length && <p className="model-menu-empty">No matching models</p>}
 			</div>
+			{/* Outside the listbox, which holds only options; focus goes back to the search box so the arrow keys still work. */}
+			{olderCount > 0 && !searching && <button type="button" className="quiet-action model-menu-older" onClick={() => {
+				setShowOlder(!showOlder); setActive(""); menu.current?.querySelector<HTMLInputElement>(".model-menu-search input")?.focus();
+			}}>{showOlder ? "Hide older models" : `Show ${olderCount} older model${olderCount === 1 ? "" : "s"}`}</button>}
 			<div className="model-menu-footer">
 				<div className="model-menu-account"><span>{label}</span>
 					{accounts && <button type="button" disabled={!selected} onClick={() => { close(); accounts(provider); }}>Sign-in</button>}</div>

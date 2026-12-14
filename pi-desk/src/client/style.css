@@ -999,6 +999,7 @@ details[open] > summary:before {
 .model-menu-option[aria-disabled="true"] { color:var(--muted); opacity:.65; cursor:not-allowed; }
 .model-menu-option[aria-disabled="true"]:hover { background:transparent; }
 .model-menu-empty { padding:16px 10px; color:var(--muted); font-size:12px; }
+.model-menu-older { width:100%; justify-content:flex-start; margin-top:4px; }
 .model-menu-footer { flex:none; border-top:1px solid var(--border); padding:8px 12px; color:var(--muted); font-size:11px; line-height:1.45; }
 .model-menu-account { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .model-menu-account > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
