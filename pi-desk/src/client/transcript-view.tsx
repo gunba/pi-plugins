@@ -46,6 +46,8 @@ export function TranscriptView({ session, source, generation, connected, epoch, 
 	const [pinned, setPinned] = useState("");
 	const request = useRef(0), scroller = useRef<HTMLDivElement>(null);
 	const loadingRef = useRef(false), filledFrom = useRef<string | undefined>(undefined);
+	/** The fill under way, for the load it belongs to, and how to carry on placing the view if its page is not used. */
+	const filling = useRef<{ id: number; resume: () => void } | undefined>(undefined);
 	// A failed history read is shown and retried rather than leaving the pane blank.
 	const [failure, setFailure] = useState<string>();
 	const attempts = useRef(0), retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -178,6 +180,20 @@ export function TranscriptView({ session, source, generation, connected, epoch, 
 				setPage({ ...data, messages: window,
 					before: hasBefore ? window.find(message => message.entryId)?.entryId : undefined,
 					after: hasAfter ? window.slice().reverse().find(message => message.entryId)?.entryId : undefined });
+			} else if (!position.before && !position.after && !position.from && following.current && positioned && page?.generation === data.generation) {
+				// Read again while following (a reconnect or a send), the latest page joins the messages on screen when they
+				// meet, rather than replacing them: a short page would empty the screen and fill it again. Copies of earlier
+				// shown parts the page carries for the Work pane are not where they belong, so they don't show a meeting.
+				const incoming = placedMessages(data.messages);
+				const held = nativeMessages.filter(message => !message.id.startsWith("live:") || message.revision > data.revision
+					|| incoming.some(value => value.id === message.id));
+				const meets = incoming.some(message => message.entryId && held.some(known => known.entryId === message.entryId));
+				const merged = meets ? mergeMessages(held, incoming) : [];
+				const messages = recentMessages(merged, WINDOW_COUNT, WINDOW_CHARACTERS);
+				// Earlier messages exist if the window was trimmed, or else beyond whichever part starts it.
+				const heldFirst = held[0] && (!incoming[0] || held[0].order < incoming[0].order);
+				const earlier = messages.length < merged.length || (heldFirst ? !!older : !!data.before);
+				setPage(meets ? { ...data, messages, before: earlier ? messages.find(message => message.entryId)?.entryId : undefined } : data);
 			} else setPage(data);
 			target.current = restore; restoring.current = true;
 			const latest = !position.before && !position.after && !position.from;
@@ -198,25 +214,41 @@ export function TranscriptView({ session, source, generation, connected, epoch, 
 	loadLatest.current = () => void load();
 	/**
 	 * The latest page can be shorter than the screen (a page of merged tool calls is a few lines), which would leave a gap
-	 * above the composer: while following, older pages are added above it until the messages cover two screens. The
-	 * page each read starts from is remembered (filledFrom), so a window that cannot grow is not read again.
+	 * above the composer. While the view is being placed at the end, older pages are added above it until the messages
+	 * cover a screen and a half, so it is shown once, filled. True when a page was asked for: the new page places the view again,
+	 * or `resume` carries on if it is not used. The page each read starts from is remembered (filledFrom), so a window
+	 * that cannot grow is not read again.
 	 */
-	const totalSize = virtualizer.getTotalSize();
-	useEffect(() => {
+	const fillAbove = (resume: () => void): boolean => {
+		// Streaming output re-runs the placement while a page is on its way; wait for it rather than show the short view.
+		if (filling.current?.id === request.current) { filling.current.resume = resume; return true; }
 		const viewport = scroller.current, from = nativeMessages.find(message => message.entryId)?.entryId;
-		if (!live || !following.current || !positioned || !connected || loadingRef.current || !page?.before || !viewport || !from) return;
+		if (!live || !following.current || !connected || loadingRef.current || !page?.before || !viewport || !from) return false;
 		// A tail already cut to its size could not show an older page.
-		if (totalSize >= viewport.clientHeight * 2 || filledFrom.current === from || nativeMessages.length < (tail?.length ?? 0)) return;
+		if (virtualizer.getTotalSize() >= viewport.clientHeight * 1.5 || filledFrom.current === from || nativeMessages.length < (tail?.length ?? 0)) return false;
 		filledFrom.current = from;
 		const id = request.current, query = new URLSearchParams({ before: from });
 		if (source) query.set("source", source);
+		filling.current = { id, resume };
+		const settle = () => {
+			const waiting = filling.current?.id === id ? filling.current : undefined;
+			if (waiting) filling.current = undefined;
+			return waiting;
+		};
 		api<HistoryPage>(`/sessions/${session}/history?${query}`).then(data => {
-			if (id !== request.current || data.generation !== generation || !following.current) return;
-			// The latest page carries copies of earlier shown parts for the Work pane; the older page has them in place.
-			setPage(previous => previous && { ...previous, before: data.before,
-				messages: recentMessages(mergeMessages(placedMessages(previous.messages), placedMessages(data.messages)), WINDOW_COUNT, WINDOW_CHARACTERS) });
-		}, () => undefined);
-	}, [live, positioned, connected, page, totalSize]);
+			const waiting = settle();
+			if (id !== request.current || data.generation !== generation || !following.current) { waiting?.resume(); return; }
+			setPage(previous => {
+				if (!previous) return previous;
+				// The latest page carries copies of earlier shown parts for the Work pane; the older page has them in place.
+				const merged = mergeMessages(placedMessages(previous.messages), placedMessages(data.messages));
+				const messages = recentMessages(merged, WINDOW_COUNT, WINDOW_CHARACTERS);
+				return { ...previous, messages,
+					before: data.before || messages.length < merged.length ? messages.find(message => message.entryId)?.entryId : undefined };
+			});
+		}, () => settle()?.resume());
+		return true;
+	};
 	/** Show why the history is missing and try again a few times, backing off. */
 	const retry = (reason: string) => {
 		setFailure(reason);
@@ -258,7 +290,7 @@ export function TranscriptView({ session, source, generation, connected, epoch, 
 		else if (position === "start") virtualizer.scrollToOffset(0);
 		else virtualizer.scrollToIndex(rowOf(position), { align: "start" });
 		// Row heights can settle slowly or flip as text rewraps; after about half a second reveal the messages anyway.
-		let lastOffset: number | undefined, lastTop: number | undefined, frames = 0;
+		let lastOffset: number | undefined, lastTop: number | undefined, frames = 0, active = true;
 		const reveal = () => {
 			if (target.current !== position) return;
 			const viewport = scroller.current;
@@ -277,10 +309,11 @@ export function TranscriptView({ session, source, generation, connected, epoch, 
 				lastOffset = offset; lastTop = viewport.scrollTop; virtualizer.scrollToOffset(offset);
 				restoreFrame.current = requestAnimationFrame(reveal); return;
 			}
+			if (position === "end" && fillAbove(() => { if (active) restoreFrame.current = requestAnimationFrame(reveal); })) return;
 			target.current = undefined; restoring.current = false; setPositioned(true); persist();
 		};
 		restoreFrame.current = requestAnimationFrame(reveal);
-		return () => { if (restoreFrame.current !== undefined) cancelAnimationFrame(restoreFrame.current); };
+		return () => { active = false; if (restoreFrame.current !== undefined) cancelAnimationFrame(restoreFrame.current); };
 	}, [page, visible]);
 	// The bounded tail replaces its oldest row as new messages arrive, so its
 	// item count (and final spacer key) need not change for the virtualizer.
