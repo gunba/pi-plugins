@@ -342,7 +342,12 @@ Settings → Codex provides Fast mode and its last eligibility result, plus the
 identity, prewarm and reconnect controls. These call the existing `/fast` and
 `/codex-wire` handlers; they do not introduce a second preference or transport.
 
-There is no allowance polling. The 30-second timer only updates reset countdowns.
+Codex and Claude allowances are not polled. No response header carries the Google AI Ultra plan's monthly
+allowance for third-party apps, so for Gemini on that plan (`google-ai-ultra`) the conversation fetches Google's
+readout (`GET generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota`, with the plan's own sign-in) at
+start, on a model change and after turns, at most once a minute, and not when another conversation on the computer
+saved a reading under a minute old. It gives the percentage left, the reset time and each model's share of the use so
+far, saved in `codex-wire/usage-gemini.json`. The 30-second timer only updates reset countdowns.
 Each instance owns its context, timer and preference; shutdown releases listeners
 before clearing its status. Retired callbacks cannot restart or clear a newer
 instance, and invalidated contexts stop ticking.
@@ -363,7 +368,8 @@ than Pi waits). For Claude subscription limits it comes from the anthropic-ratel
 conversation's last responses, or the last ones saved on this computer: the soonest reset of a window that refused
 requests, or else of one at least 90% used. Windows for some models only, such as Fable models' weekly allowance
 (`7d_oi`), count only for the model they were reported for. A rate limit with no known reset is tried again after 15
-minutes. A reply that goes through stops the watch; after eight waits in a row that met a limit again, the
+minutes. Gemini's monthly reading is used only when the error says the plan's allowance was reached, since a burst
+limit's 429 can come with most of the month used. A reply that goes through stops the watch; after eight waits in a row that met a limit again, the
 conversation waits for the user.
 
 ## Diagnostics and boundaries

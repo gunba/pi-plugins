@@ -60,12 +60,14 @@ export function ComposerStatus({ session, computer, connected, disabled, prefere
 	const usageBadge = (badge: typeof badges[number], index: number) => {
 		const meter = gauge(badge)!, percent = Math.max(0, Math.min(100, meter.value / Math.max(1, meter.max) * 100));
 		const reset = meter.resetsAt ? new Date(meter.resetsAt) : undefined, until = reset ? countdown(reset.getTime() - now) : /· resets in (.+)$/.exec(badge.value)?.[1];
+		// A weekday alone reads as this week's, so a reset six or more days away names its date.
 		const resetText = reset ? ` · resets ${reset.toDateString() === new Date().toDateString() ? localTime(reset, HOUR_MINUTE)
-			: localDateTime(reset, { weekday: "short", hour: "2-digit", minute: "2-digit" })}` : (/· (resets in .+)$/.exec(badge.value)?.[1] ? ` · ${/· (resets in .+)$/.exec(badge.value)![1]}` : "");
-		const kind = badge.label === "5h" ? " usage-gauge-session" : /^week/i.test(badge.label) ? " usage-gauge-week" : "";
+			: localDateTime(reset, reset.getTime() - now >= 6 * 86_400_000 ? { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }
+				: { weekday: "short", hour: "2-digit", minute: "2-digit" })}` : (/· (resets in .+)$/.exec(badge.value)?.[1] ? ` · ${/· (resets in .+)$/.exec(badge.value)![1]}` : "");
+		const kind = badge.label === "5h" ? " usage-gauge-session" : /^(week|month)/i.test(badge.label) ? " usage-gauge-week" : "";
 		return <span className={`usage-gauge${kind}${percent <= 10 ? " critical" : percent <= 25 ? " low" : ""}`} key={`${badge.view.id}/${index}`}
-			title={`${badge.label === "Weekly" ? "Weekly" : `${badge.label}`} allowance: ${Math.round(percent)}% left${resetText}${badge.description ? `\n${badge.description}` : ""}`}>
-			<span className="usage-gauge-label">{badge.label === "Weekly" ? "Week" : badge.label}</span>
+			title={`${badge.label} allowance: ${Math.round(percent)}% left${resetText}${badge.description ? `\n${badge.description}` : ""}`}>
+			<span className="usage-gauge-label">{badge.label === "Weekly" ? "Week" : badge.label === "Monthly" ? "Month" : badge.label}</span>
 			<span className="usage-gauge-value">{Math.round(percent)}%</span>
 			{until && <span className="usage-gauge-reset">{until}</span>}
 		</span>;

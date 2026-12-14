@@ -52,6 +52,7 @@ export function claudeWindows(headers: Record<string, unknown>, model?: string):
 function windowName(window: LimitWindow, modelName: string | undefined): string {
 	if (window.label === "5h") return "the 5-hour usage limit";
 	if (window.label === "7d") return "the weekly usage limit";
+	if (window.label === "Month") return "the monthly Gemini allowance";
 	if (window.model) return `the weekly allowance for ${modelName ?? window.model}`;
 	return `the ${window.label} usage limit`;
 }
@@ -67,13 +68,20 @@ export function limitWait(error: string, windows: readonly LimitWindow[], model?
 	// Pi's retry, when a provider asks for a longer wait than it makes.
 	const requested = /Server requested (\d+)s retry delay/.exec(error);
 	if (requested) return { at: now + Number(requested[1]) * 1000 + MARGIN_MS, limit: "the rate limit" };
+	// Google answers a model outside the Google AI Ultra plan with a 429 too; waiting cannot help.
+	if (/not available on the Google AI Ultra plan/i.test(error)) return undefined;
 	if (!/\b429\b|rate.?limit|usage.?limit/i.test(error)) return undefined;
 	// A refusal's headers don't reach extensions, so the windows are the last ones reported. The soonest reset of one that
 	// refused, or else of one nearly used up, is tried first; if another window refused, the turn meets it then and waits again.
 	const open = windows.filter(window => window.resetAt! > now && (!window.model || window.model === model?.id));
 	const refused = open.filter(window => window.rejected), full = refused.length ? refused : open.filter(window => (window.used ?? 0) >= NEARLY_USED);
 	const due = full.sort((a, b) => a.resetAt! - b.resetAt!)[0];
-	return due ? { at: due.resetAt! + MARGIN_MS, limit: windowName(due, model?.name) } : { at: now + UNKNOWN_WAIT_MS, limit: "the rate limit" };
+	if (due) return { at: due.resetAt! + MARGIN_MS, limit: windowName(due, model?.name) };
+	// Pi's Gemini allowance message: "(resets in 12d 4h)", "Resets in 5h 18m." or "7m".
+	const reset = /\ballowance\b[\s\S]*?resets in (?:(\d+)d)?\s*(?:(\d+)h)?\s*(?:(\d+)m)?/i.exec(error);
+	if (reset && (reset[1] || reset[2] || reset[3]))
+		return { at: now + ((Number(reset[1] ?? 0) * 24 + Number(reset[2] ?? 0)) * 60 + Number(reset[3] ?? 0)) * 60_000 + MARGIN_MS, limit: "the monthly Gemini allowance" };
+	return { at: now + UNKNOWN_WAIT_MS, limit: "the rate limit" };
 }
 
 type Reply = { role?: string; stopReason?: string; errorMessage?: string };
@@ -118,7 +126,11 @@ export default function limitWaits(pi: ExtensionAPI): void {
 		error = undefined;
 		if (message === undefined || event.aborted || !model) return;
 		const source = currentUsageSource(model, model.provider === "anthropic" && ctx.modelRegistry.isUsingOAuth(model));
-		const saved = source ? savedUsageWindows(source).map(window => ({ label: window.label, used: window.usedPercent === undefined ? undefined : window.usedPercent / 100, resetAt: window.resetAtMs })) : [];
+		// Gemini's monthly reading counts only when the error says the allowance was reached: a burst limit's 429 can come
+		// with most of the month used, and must not wait until the month resets.
+		const allowance = source !== "gemini" || /allowance reached|reached your monthly/i.test(message);
+		const saved = source && allowance ? savedUsageWindows(source).map(window => ({ label: window.label, used: window.usedPercent === undefined ? undefined : window.usedPercent / 100,
+			resetAt: window.resetAtMs, ...(source === "gemini" ? { rejected: true } : {}) })) : [];
 		const windows = source === "claude" ? [...own, ...saved.filter(window => !own.some(item => item.label === window.label))] : saved;
 		const wait = limitWait(message, windows, model);
 		// A message sent while the conversation waits meets the limit too; the watch already waiting wakes it.

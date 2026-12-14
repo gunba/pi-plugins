@@ -20,7 +20,9 @@ const tokens = (value: number) => value >= 1_000_000 ? `${+(value / 1_000_000).t
 const money = (value: number) => `$${value < 10 ? value.toFixed(2) : Math.round(value).toLocaleString()}`;
 const when = (ms: number) => {
 	const date = new Date(ms), today = new Date().toDateString() === date.toDateString();
-	return date.toLocaleString([], today ? { hour: "2-digit", minute: "2-digit" } : { weekday: "short", hour: "2-digit", minute: "2-digit" });
+	// A weekday alone reads as this week's, so a reset six or more days away names its date.
+	return date.toLocaleString([], today ? { hour: "2-digit", minute: "2-digit" } : ms - Date.now() >= 6 * 86_400_000
+		? { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" } : { weekday: "short", hour: "2-digit", minute: "2-digit" });
 };
 /** A labelled row: the label on the left, the content filling the rest. */
 export function Row({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
@@ -194,7 +196,7 @@ function SpendGroup({ usage, allowances }: { usage: NonNullable<NonNullable<Sess
 			? <span><b>{money(usage.missed.cost)}</b> <span className="muted">lost to {usage.missed.count} miss{usage.missed.count === 1 ? "" : "es"} ({tokens(usage.missed.tokens)} tokens paid for again)</span></span>
 			: <span className="muted">None</span>}</Row>}
 		{!!allowances?.badges?.length && <Row label="Allowance">
-			<span className="allowances">{allowances.badges.map(badge => <span key={badge.label}><b>{badge.label === "Weekly" ? "Week" : badge.label} {badge.meter ? `${Math.round(badge.meter.value)}%` : badge.value}</b>
+			<span className="allowances">{allowances.badges.map(badge => <span key={badge.label} title={badge.description}><b>{badge.label === "Weekly" ? "Week" : badge.label === "Monthly" ? "Month" : badge.label} {badge.meter ? `${Math.round(badge.meter.value)}%` : badge.value}</b>
 				{badge.meter?.resetsAt ? <span className="muted"> · resets {when(badge.meter.resetsAt)}</span> : null}</span>)}</span>
 		</Row>}
 	</section>;

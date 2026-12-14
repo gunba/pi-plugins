@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -15,7 +15,7 @@ export type UsageWindow = {
   resetAtMs?: number;
   resetAfterSeconds?: number;
 };
-export type UsageSource = "codex" | "claude";
+export type UsageSource = "codex" | "claude" | "gemini";
 type UsageSnapshot = {
   source: UsageSource;
   updatedAtMs: number;
@@ -23,6 +23,8 @@ type UsageSnapshot = {
   activeLimit?: string;
   primary?: UsageWindow;
   secondary?: UsageWindow;
+  /** Each model's share of the allowance used so far, in percent (Gemini). */
+  shares?: { model: string; percent: number }[];
 };
 type UsageSnapshots = Partial<Record<UsageSource, UsageSnapshot>>;
 
@@ -34,8 +36,15 @@ type SessionStatsCache = {
 
 const STATUS_KEY = "codex-usage";
 const DISABLE_STATUS_ENV = "PI_CODEX_USAGE_STATUS";
-const SOURCE_LABELS: Record<UsageSource, string> = { codex: "Codex", claude: "Claude" };
-const USAGE_SOURCES: readonly UsageSource[] = ["codex", "claude"];
+const SOURCE_LABELS: Record<UsageSource, string> = { codex: "Codex", claude: "Claude", gemini: "Gemini" };
+const USAGE_SOURCES: readonly UsageSource[] = ["codex", "claude", "gemini"];
+/**
+ * Google's readout of the Google AI Ultra plan's monthly allowance for third-party apps, which Google asks eligible apps
+ * (Pi among them) to show. No response header carries it, so it is fetched after Gemini turns.
+ */
+const GEMINI_USAGE_URL = "https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota";
+/** A conversation fetches the Gemini readout at most this often, and not when another did so more recently. */
+const GEMINI_POLL_MS = 60_000;
 
 // Factories can share this module across reloads. Never share captured contexts,
 // timers or per-session preferences between extension instances.
@@ -50,6 +59,9 @@ type UsageState = {
   statsCache?: SessionStatsCache;
   disposed: boolean;
   presentation?: Presentation;
+  /** When this conversation last fetched the Gemini readout, and the fetch under way. */
+  geminiPolledAt?: number;
+  geminiFetch?: AbortController;
   dispose(): void;
 };
 const statusOwners = new WeakMap<ExtensionAPI["events"], UsageState>();
@@ -158,6 +170,27 @@ function parseClaudeUsageHeaders(headers: HeaderMap | undefined): UsageSnapshot 
   return primary || secondary ? { source: "claude", updatedAtMs: Date.now(), primary, secondary } : undefined;
 }
 
+/**
+ * Google's usage readout: { remainingPercentage, resetTime, modelUsages: [{ modelId, usedPercentage }] }. Its JSON leaves
+ * out zero values, so a readout without remainingPercentage has none left, and a model without usedPercentage has used none.
+ */
+export function parseGeminiUsage(body: unknown, nowMs = Date.now()): UsageSnapshot | undefined {
+  const data = recordValue(body);
+  if (!data) return undefined;
+  const resetAtMs = parseResetAtValue(data.resetTime);
+  const shares = (Array.isArray(data.modelUsages) ? data.modelUsages : []).flatMap(item => {
+    const usage = recordValue(item), percent = usage?.usedPercentage ?? 0;
+    return usage && typeof usage.modelId === "string" && usage.modelId && typeof percent === "number" && Number.isFinite(percent)
+      ? [{ model: usage.modelId.slice(0, 100), percent: clampPercent(percent)! }] : [];
+  }).sort((a, b) => b.percent - a.percent);
+  // An omitted percentage is zero only in a readout that says something else.
+  if (data.remainingPercentage === undefined && resetAtMs === undefined && !shares.length) return undefined;
+  const remaining = data.remainingPercentage ?? 0;
+  if (typeof remaining !== "number" || !Number.isFinite(remaining)) return undefined;
+  return { source: "gemini", updatedAtMs: nowMs, primary: { label: "Month", usedPercent: clampPercent(100 - remaining), ...(resetAtMs ? { resetAtMs } : {}) },
+    ...(shares.length ? { shares } : {}) };
+}
+
 export function parseUsageHeaders(headers: HeaderMap | undefined, source: UsageSource = "codex"): UsageSnapshot | undefined {
   return source === "claude" ? parseClaudeUsageHeaders(headers) : parseCodexUsageHeaders(headers);
 }
@@ -225,7 +258,10 @@ function persistSnapshots(state: UsageState, sources: readonly UsageSource[]): v
     mkdirSync(state.directory, { recursive: true });
     for (const source of sources) {
       const file = state.snapshotFiles[source];
-      if (file) writeFileSync(file, `${JSON.stringify({ [source]: state.snapshots[source] }, null, 2)}\n`, { mode: 0o600 });
+      // Conversations in other processes read these files; a reader must never see one half written.
+      if (!file) continue;
+      writeFileSync(`${file}.${process.pid}.tmp`, `${JSON.stringify({ [source]: state.snapshots[source] }, null, 2)}\n`, { mode: 0o600 });
+      renameSync(`${file}.${process.pid}.tmp`, file);
     }
   } catch {
     // The footer should keep working even when the state directory is unwritable.
@@ -249,6 +285,8 @@ function snapshotForSource(state: UsageState, source: UsageSource | undefined, n
 // API-key and gateway limits are not subscription allowance windows.
 export function currentUsageSource(model: ExtensionContext["model"] | undefined, oauth = false): UsageSource | undefined {
   if (model?.api === "openai-codex-responses") return "codex";
+  // The provider is the plan's sign-in; a Gemini API key is the "google" provider.
+  if (model?.provider === "google-ai-ultra") return "gemini";
   if (oauth && model?.provider === "anthropic" && model.api === "anthropic-messages") {
     try { if (new URL(model.baseUrl).origin === "https://api.anthropic.com") return "claude"; } catch { /* No known subscription endpoint. */ }
   }
@@ -303,16 +341,18 @@ function formatUsageDetails(state: UsageState, nowMs = Date.now()): string {
   if (entries.length === 0) {
     return [
       "No subscription allowance snapshot yet.",
-      `Allowance updates passively from Codex and Claude responses.`,
+      "Allowance updates passively from Codex and Claude responses, and from Google's readout after Gemini turns.",
     ].join("\n");
   }
 
   const lines: string[] = [];
   for (const snapshot of entries) {
-    lines.push(`${SOURCE_LABELS[snapshot.source]} usage (passive response-header/event snapshot)`);
+    lines.push(`${SOURCE_LABELS[snapshot.source]} usage (${snapshot.source === "gemini" ? "Google's usage readout" : "passive response-header/event snapshot"})`);
     lines.push(`Updated: ${new Date(snapshot.updatedAtMs).toISOString()}`);
     if (snapshot.planType) lines.push(`Plan: ${snapshot.planType}`);
     if (snapshot.activeLimit) lines.push(`Active limit: ${snapshot.activeLimit}`);
+    const shares = shareText(snapshot);
+    if (shares) lines.push(shares);
     for (const window of [snapshot.primary, snapshot.secondary]) {
       if (!window) continue;
       const leftPercent = window.usedPercent === undefined ? "?" : String(100 - window.usedPercent);
@@ -323,7 +363,7 @@ function formatUsageDetails(state: UsageState, nowMs = Date.now()): string {
     lines.push("");
   }
   for (const source of USAGE_SOURCES) if (state.snapshotFiles[source]) lines.push(`${SOURCE_LABELS[source]} state: ${state.snapshotFiles[source]}`);
-  lines.push(`Network policy: Codex and Claude passive only.`);
+  lines.push("Network policy: Codex and Claude passive only; Gemini's readout is fetched at most once a minute, after Gemini turns.");
   return lines.join("\n").trimEnd();
 }
 
@@ -431,27 +471,65 @@ function publishUsage(ctx: ExtensionContext, state: UsageState): void {
       const remaining = window.usedPercent === undefined ? undefined : 100 - window.usedPercent;
       return [{ id: `window-${index}`, title: `${window.label} ${SOURCE_LABELS[allowance!.source]} allowance`,
         subtitle: remaining === undefined ? "Remaining amount unknown" : `${remaining}% remaining`,
-        body: window.resetAtMs ? `Resets ${new Date(window.resetAtMs).toISOString()}` : "Reset time unknown",
+        body: [window.resetAtMs ? `Resets ${new Date(window.resetAtMs).toISOString()}` : "Reset time unknown", shareText(allowance!)].filter(Boolean).join(". "),
         ...(remaining === undefined ? {} : { meter: { value: remaining, max: 100, label: `${window.label} allowance remaining` } }) }];
     }),
   };
   if (!allowance) data.items = [{ id: "no-snapshot", title: source ? `No current ${SOURCE_LABELS[source]} allowance snapshot` : "Subscription allowance unavailable",
-    body: source ? `Allowance arrives with normal ${SOURCE_LABELS[source]} responses. No polling or extra provider request is made.`
+    body: source === "gemini" ? "Google's readout of the plan's monthly allowance is fetched after Gemini turns, at most once a minute."
+      : source ? `Allowance arrives with normal ${SOURCE_LABELS[source]} responses. No polling or extra provider request is made.`
       : "Remaining subscription allowance is not provided by this integration for the selected model. Token and cost totals above are recorded usage, not a balance." }];
   remote.publish("pi-usage", { kind: "details", surface: "settings", title: "Usage & allowance", data,
     badges: state.enabled && source ? [allowance?.primary, allowance?.secondary].flatMap(window => {
       if (!window || window.usedPercent === undefined) return [];
       return [{
-        label: window.label === "7d" ? "Weekly" : window.label,
+        label: window.label === "7d" ? "Weekly" : window.label === "Month" ? "Monthly" : window.label,
         value: `${100 - window.usedPercent}% left`,
         meter: { value: 100 - window.usedPercent, max: 100, ...(window.resetAtMs ? { resetsAt: window.resetAtMs } : {}) },
-        description: `Reported ${SOURCE_LABELS[source]} allowance${allowance ? ` · ${new Date(allowance.updatedAtMs).toLocaleString()}` : ""}${window.resetAtMs ? ` · resets ${new Date(window.resetAtMs).toLocaleString()}` : " · reset time unknown"}`,
+        description: `Reported ${SOURCE_LABELS[source]} allowance${allowance ? ` · ${new Date(allowance.updatedAtMs).toLocaleString()}` : ""}${window.resetAtMs ? ` · resets ${new Date(window.resetAtMs).toLocaleString()}` : " · reset time unknown"}${allowance?.shares ? `\n${shareText(allowance)}` : ""}`,
       }];
     }) : [],
     actions: [{ id: "refresh", label: "Refresh view" }, { id: "status", label: state.enabled ? "Hide status" : "Show status" }] }, {
-    refresh: () => updateUsageStatus(ctx, state),
+    refresh: () => { updateUsageStatus(ctx, state); return pollGemini(ctx, state, true); },
     status: () => { state.enabled = !state.enabled; updateUsageStatus(ctx, state); },
   });
+}
+
+function shareText(snapshot: UsageSnapshot): string | undefined {
+  return snapshot.shares?.length ? `Share of use so far: ${snapshot.shares.map(share => `${share.model} ${share.percent}%`).join(", ")}` : undefined;
+}
+
+/**
+ * Fetch Google's Gemini allowance readout with the conversation's own sign-in, unless this computer has a reading under a
+ * minute old. A failure keeps the last reading; the gauge is informational.
+ */
+async function pollGemini(ctx: ExtensionContext, state: UsageState, force = false): Promise<void> {
+  const model = ctx.model, file = state.snapshotFiles.gemini;
+  if (state.disposed || !state.enabled || state.geminiFetch || !model || !file || contextUsageSource(ctx) !== "gemini") return;
+  const now = Date.now();
+  if (!force && now - (state.geminiPolledAt ?? 0) < GEMINI_POLL_MS) return;
+  const saved = readPersistedSnapshots(file).gemini;
+  if (!force && saved && now - saved.updatedAtMs < GEMINI_POLL_MS) {
+    if (saved.updatedAtMs > (state.snapshots.gemini?.updatedAtMs ?? 0)) { state.snapshots.gemini = saved; refreshUsageStatus(state); }
+    return;
+  }
+  const stop = state.geminiFetch = new AbortController();
+  state.geminiPolledAt = now;
+  try {
+    const auth = await ctx.modelRegistry.getApiKeyAndHeaders(model);
+    if (!auth.ok || state.disposed) return;
+    const headers: Record<string, string> = {};
+    for (const [name, value] of Object.entries(auth.headers ?? {})) if (value !== null) headers[name] = value;
+    if (auth.apiKey && !Object.keys(headers).some(name => name.toLowerCase() === "authorization")) headers.Authorization = `Bearer ${auth.apiKey}`;
+    const response = await fetch(GEMINI_USAGE_URL, { headers, signal: AbortSignal.any([stop.signal, AbortSignal.timeout(10_000)]) });
+    if (!response.ok) { await response.body?.cancel(); return; }
+    const snapshot = parseGeminiUsage(await response.json());
+    if (snapshot && !state.disposed) recordSnapshot(snapshot, state);
+  } catch {
+    // Offline, signed out or a changed readout: the gauge keeps its last reading.
+  } finally {
+    if (state.geminiFetch === stop) state.geminiFetch = undefined;
+  }
 }
 
 function refreshUsageStatus(state: UsageState): void {
@@ -525,6 +603,7 @@ export default function codexUsage(pi: ExtensionAPI): void {
     if (state.disposed) return;
     state.disposed = true;
     disposeTickTimer(state);
+    state.geminiFetch?.abort();
     state.context = undefined;
     state.statsCache = undefined;
     const presentation = state.presentation;
@@ -540,6 +619,7 @@ export default function codexUsage(pi: ExtensionAPI): void {
     loadSnapshots();
     state.presentation = ctx.mode === "rpc" ? getPresentation(pi) : undefined;
     updateUsageStatus(ctx, state);
+    void pollGemini(ctx, state);
   });
 
   pi.on("before_provider_request", (_event, ctx) => {
@@ -564,12 +644,15 @@ export default function codexUsage(pi: ExtensionAPI): void {
 
   pi.on("model_select", (_event, ctx) => {
     updateUsageStatus(ctx, state);
+    void pollGemini(ctx, state);
   });
   pi.on("agent_settled", (_event, ctx) => {
     updateUsageStatus(ctx, state);
+    void pollGemini(ctx, state);
   });
   pi.on("turn_end", (_event, ctx) => {
     updateUsageStatus(ctx, state);
+    void pollGemini(ctx, state);
   });
   pi.on("session_tree", (_event, ctx) => updateUsageStatus(ctx, state));
   pi.on("session_compact", (_event, ctx) => updateUsageStatus(ctx, state));
