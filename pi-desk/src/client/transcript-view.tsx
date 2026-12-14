@@ -45,7 +45,7 @@ export function TranscriptView({ session, source, generation, connected, epoch, 
 	const [loading, setLoading] = useState(!page && connected);
 	const [pinned, setPinned] = useState("");
 	const request = useRef(0), scroller = useRef<HTMLDivElement>(null);
-	const loadingRef = useRef(false);
+	const loadingRef = useRef(false), filledFrom = useRef<string | undefined>(undefined);
 	// A failed history read is shown and retried rather than leaving the pane blank.
 	const [failure, setFailure] = useState<string>();
 	const attempts = useRef(0), retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -61,9 +61,9 @@ export function TranscriptView({ session, source, generation, connected, epoch, 
 	const details = useRef(new Map<string, boolean[]>());
 	const disclosures = useRef(new Map<string, boolean>());
 	const mountedRows = useRef(new WeakSet<HTMLDivElement>());
-	const nativeMessages = useMemo(() => live
-		? recentMessages(placedMessages(mergeMessages(placedMessages(page?.messages ?? []), messages)), HISTORY_COUNT, HISTORY_CHARACTERS)
-		: placedMessages(page?.messages ?? []), [page, messages, live]);
+	// Following the latest, the tail is the newest of everything held, up to a reading window's size.
+	const tail = useMemo(() => live ? placedMessages(mergeMessages(placedMessages(page?.messages ?? []), messages)) : undefined, [page, messages, live]);
+	const nativeMessages = useMemo(() => tail ? recentMessages(tail, WINDOW_COUNT, WINDOW_CHARACTERS) : placedMessages(page?.messages ?? []), [tail, page]);
 	const runs = useToolUse() === "runs";
 	const rows = useMemo(() => transcriptRows(nativeMessages, runs, contextFrom), [nativeMessages, runs, contextFrom]);
 	const visible = useMemo(() => rows.map(row => row.message), [rows]);
@@ -181,6 +181,7 @@ export function TranscriptView({ session, source, generation, connected, epoch, 
 			} else setPage(data);
 			target.current = restore; restoring.current = true;
 			const latest = !position.before && !position.after && !position.from;
+			if (latest) filledFrom.current = undefined;
 			following.current = latest; setLive(latest); setAtEnd(latest);
 			setPinned("");
 			if (!position.before && !position.after && !position.from) onLatest(source, data);
@@ -195,6 +196,27 @@ export function TranscriptView({ session, source, generation, connected, epoch, 
 		} finally { if (id === request.current) { loadingRef.current = false; setLoading(false); } }
 	};
 	loadLatest.current = () => void load();
+	/**
+	 * The latest page can be shorter than the screen (a page of merged tool calls is a few lines), which would leave a gap
+	 * above the composer: while following, older pages are added above it until the messages cover two screens. The
+	 * page each read starts from is remembered (filledFrom), so a window that cannot grow is not read again.
+	 */
+	const totalSize = virtualizer.getTotalSize();
+	useEffect(() => {
+		const viewport = scroller.current, from = nativeMessages.find(message => message.entryId)?.entryId;
+		if (!live || !following.current || !positioned || !connected || loadingRef.current || !page?.before || !viewport || !from) return;
+		// A tail already cut to its size could not show an older page.
+		if (totalSize >= viewport.clientHeight * 2 || filledFrom.current === from || nativeMessages.length < (tail?.length ?? 0)) return;
+		filledFrom.current = from;
+		const id = request.current, query = new URLSearchParams({ before: from });
+		if (source) query.set("source", source);
+		api<HistoryPage>(`/sessions/${session}/history?${query}`).then(data => {
+			if (id !== request.current || data.generation !== generation || !following.current) return;
+			// The latest page carries copies of earlier shown parts for the Work pane; the older page has them in place.
+			setPage(previous => previous && { ...previous, before: data.before,
+				messages: recentMessages(mergeMessages(placedMessages(previous.messages), placedMessages(data.messages)), WINDOW_COUNT, WINDOW_CHARACTERS) });
+		}, () => undefined);
+	}, [live, positioned, connected, page, totalSize]);
 	/** Show why the history is missing and try again a few times, backing off. */
 	const retry = (reason: string) => {
 		setFailure(reason);
