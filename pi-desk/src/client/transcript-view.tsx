@@ -12,6 +12,11 @@ interface ReadingPosition {
 	/** anchorKey: the row's own key, which tells apart the parts of a split reply sharing its entry. */
 	from?: string; anchor?: string; anchorKey?: string; offset: number; follow: boolean; sizes?: Record<string, number>;
 }
+/**
+ * The most a reading window holds. Pages hold HISTORY_COUNT messages, and with tool use merged a page of tool calls can
+ * take less than a screen, so the window keeps several pages before trimming the end the reader is moving away from.
+ */
+const WINDOW_COUNT = HISTORY_COUNT * 6, WINDOW_CHARACTERS = HISTORY_CHARACTERS * 4;
 const readingPositions = new Map<string, ReadingPosition>();
 function rememberPosition(key: string, position: ReadingPosition): void {
 	readingPositions.delete(key); readingPositions.set(key, position);
@@ -66,6 +71,9 @@ export function TranscriptView({ session, source, generation, connected, epoch, 
 	const moreRecent = page?.after ?? (newest && nativeMessages.at(-1) && newest.order > nativeMessages.at(-1)!.order
 		? nativeMessages.slice().reverse().find(message => message.entryId)?.entryId : undefined);
 	const older = page?.before || live && messages.length > nativeMessages.length ? nativeMessages.find(message => message.entryId)?.entryId : undefined;
+	// moreRecent is also set by a reply under way, which no page holds; only saved messages are worth reading ahead for.
+	const lastOrder = nativeMessages.at(-1)?.order ?? -Infinity;
+	const newerSaved = !!page?.after || messages.some(message => message.entryId && message.order > lastOrder);
 	const pinnedIndex = rows.findIndex(row => row.key === pinned);
 	// The row holding a saved entry, which may be inside a run or a group of thinking.
 	const rowOf = ({ anchor, anchorKey }: ReadingPosition) => {
@@ -103,6 +111,19 @@ export function TranscriptView({ session, source, generation, connected, epoch, 
 			sizes: Object.fromEntries(virtualizer.takeSnapshot().slice(-HISTORY_COUNT - 1).map(item => [String(item.key), item.size])),
 		};
 	};
+	/** The orders of the first and last messages on screen, which a new reading window must keep. */
+	const onScreen = useRef<() => [number, number] | undefined>(() => undefined);
+	onScreen.current = () => {
+		const viewport = scroller.current;
+		if (!viewport || !visible.length) return;
+		const rowAt = (offset: number) => Math.min(virtualizer.getVirtualItemForOffset(offset)?.index ?? 0, visible.length - 1);
+		const top = rowAt(viewport.scrollTop);
+		let next = rowAt(viewport.scrollTop + viewport.clientHeight) + 1;
+		// The parts of a split reply share its message; the screen holds that message even when its later parts are below.
+		while (rows[next] && rows[next]!.message === rows[next - 1]!.message) next++;
+		const end = rows[next] ? nativeMessages.indexOf(rows[next]!.message) : nativeMessages.length;
+		return [rows[top]!.message.order, nativeMessages[Math.max(0, end - 1)]!.order];
+	};
 	const load = async (position: HistoryPosition = {}, restore: ReadingPosition | "start" | "end" = "end") => {
 		const id = ++request.current, startedNavigation = navigation.current;
 		if (restoreFrame.current !== undefined) cancelAnimationFrame(restoreFrame.current);
@@ -122,10 +143,14 @@ export function TranscriptView({ session, source, generation, connected, epoch, 
 			const moved = navigation.current !== startedNavigation;
 			// A reconnect refresh must not undo navigation performed while it was in flight.
 			if (moved && page?.generation === generation && !position.before && !position.after) return;
-			if (moved) restore = capture.current() ?? restore;
+			// A page read ahead arrives while the reader moves on, by a gesture or the scroll that followed it: keep where they are now.
+			if (moved || position.before || position.after) restore = capture.current() ?? restore;
 			// Reading on found nothing saved after the window: only the reply under way is newer, which the latest alone has.
+			// At the end that is where the reader is going; short of it, the window just stops asking.
 			if (position.after && !data.messages.some(message => message.entryId && !nativeMessages.some(known => known.entryId === message.entryId))) {
-				if (!moved) void load({}, "end");
+				const viewport = scroller.current;
+				if (!moved && viewport && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 80) void load({}, "end");
+				else setPage(previous => previous?.after === undefined ? previous : { ...previous, after: undefined });
 				return;
 			}
 			if ((position.before || position.after) && typeof restore === "object") {
@@ -133,16 +158,23 @@ export function TranscriptView({ session, source, generation, connected, epoch, 
 				const kept = position.after ? nativeMessages.filter(message => !message.id.startsWith("live:") || message.revision > data.revision
 					|| data.messages.some(value => value.id === message.id)) : nativeMessages;
 				const combined = mergeMessages(kept, placedMessages(data.messages));
-				const anchor = restore.anchor;
-				let window = position.before
-					? recentMessages([...combined].reverse(), HISTORY_COUNT * 2, HISTORY_CHARACTERS * 2).reverse()
-					: recentMessages(combined, HISTORY_COUNT * 2, HISTORY_CHARACTERS * 2);
-				// Reading on starts the window at the reader's message when one cut from the newest end would drop it.
-				const at = position.after && anchor && !window.some(message => message.entryId === anchor) ? combined.findIndex(message => message.entryId === anchor) : -1;
-				if (at >= 0) window = recentMessages(combined.slice(at).reverse(), HISTORY_COUNT * 2, HISTORY_CHARACTERS * 2).reverse();
+				const anchor = restore.anchor, screen = onScreen.current();
+				// The window is trimmed at the end the reader is moving away from, but never into the screen: cutting there
+				// would move the view, or, reading on, could leave the window as it was and the reader stuck at its end.
+				let window: CachedMessage[];
+				if (position.before) {
+					window = recentMessages([...combined].reverse(), WINDOW_COUNT, WINDOW_CHARACTERS).reverse();
+					let end = combined.length;
+					while (screen && end > window.length && combined[end - 1]!.order > screen[1]) end--;
+					if (screen && end > window.length) window = combined.slice(0, end);
+				} else {
+					window = recentMessages(combined, WINDOW_COUNT, WINDOW_CHARACTERS);
+					const start = screen ? combined.findIndex(message => message.order >= screen[0]) : -1;
+					if (start >= 0 && start < combined.length - window.length) window = combined.slice(start);
+				}
 				if (moved && !window.some(message => message.entryId === anchor)) return;
 				const hasBefore = position.before ? !!data.before : !!older || window.length < combined.length;
-				const hasAfter = position.after ? !!data.after || window.at(-1) !== combined.at(-1) : !!moreRecent || window.length < combined.length;
+				const hasAfter = position.after ? !!data.after || window.at(-1) !== combined.at(-1) : newerSaved || window.length < combined.length;
 				setPage({ ...data, messages: window,
 					before: hasBefore ? window.find(message => message.entryId)?.entryId : undefined,
 					after: hasAfter ? window.slice().reverse().find(message => message.entryId)?.entryId : undefined });
@@ -293,6 +325,17 @@ export function TranscriptView({ session, source, generation, connected, epoch, 
 		const after = anchor && moreRecent;
 		void load(after ? { after } : {}, after ? anchor : "end");
 	};
+	/**
+	 * Loads the next page while the reader still has a screen of the window left in the direction they are moving, so
+	 * reading does not stop at the edge; the restore keeps their place. Without newer saved messages, reading on joins
+	 * the latest only at the very end (within `edge`), since that moves the view to it.
+	 */
+	const readAhead = (earlier: boolean, anchor: ReadingPosition, edge: number) => {
+		const viewport = scroller.current!;
+		const below = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+		if (earlier) { if (older && viewport.scrollTop < viewport.clientHeight) void load({ before: older }, anchor); }
+		else if (!following.current && below <= (newerSaved ? viewport.clientHeight : edge)) readOn(anchor);
+	};
 	const hold = () => {
 		if (!following.current) return;
 		following.current = false;
@@ -316,8 +359,7 @@ export function TranscriptView({ session, source, generation, connected, epoch, 
 		const anchor = capture.current();
 		if (!anchor) return;
 		// At an edge (including a short page), another gesture need not emit a scroll event.
-		if (earlier && viewport.scrollTop <= 1 && older) void load({ before: older }, anchor);
-		else if (earlier === false && !following.current && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1) readOn(anchor);
+		if (earlier !== undefined) readAhead(earlier, anchor, 1);
 	};
 	return <DisclosureStates.Provider value={disclosures.current}><div className={`transcript-pane ${source ? "child-transcript" : "root-transcript"}`} aria-busy={!positioned}>
 		{loading && !positioned && <div className="history-status" role="status">Loading messages…</div>}
@@ -353,10 +395,10 @@ export function TranscriptView({ session, source, generation, connected, epoch, 
 				if (manual && (!end || viewport.scrollTop < previous)) hold();
 				// A gesture marks only the first scroll event as manual, but smooth scrolling and the scrollbar keep moving the
 				// view after it, so reaching the end by moving down reads on whatever moved it (readOn).
-				if ((manual || viewport.scrollTop > previous) && !loadingRef.current && connected) {
+				if (viewport.scrollTop !== previous && !loadingRef.current && connected) {
 					const anchor = capture.current();
-					if (manual && viewport.scrollTop < previous && viewport.scrollTop < 100 && older && anchor) void load({ before: older }, anchor);
-					else if (viewport.scrollTop > previous && end && !following.current) readOn(anchor);
+					// Following the latest, only the reader's own gesture moves into older messages.
+					if (anchor && (manual || !following.current)) readAhead(viewport.scrollTop < previous, anchor, 80);
 				}
 				clearTimeout(timer.current); timer.current = setTimeout(persist, 200);
 			}}>
