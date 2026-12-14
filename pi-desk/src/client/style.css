@@ -401,7 +401,7 @@ details[open] > summary:before {
 @media (hover:none), (pointer:coarse) {
   .session-close { opacity:1; pointer-events:auto; min-width:40px; min-height:40px; right:2px; top:50%; }
   /* Touch renames from the conversation's own title, so the name keeps the room. */
-  .session-rename { display:none; }
+  .session-row .icon-button.session-rename { display:none; }
   .session-row:has(.session-close) .session-label-line { padding-right:0; }
   .session-row:has(.session-close) .session-item { padding-right:44px; }
 }

@@ -123,15 +123,26 @@ export function TranscriptView({ session, source, generation, connected, epoch, 
 			// A reconnect refresh must not undo navigation performed while it was in flight.
 			if (moved && page?.generation === generation && !position.before && !position.after) return;
 			if (moved) restore = capture.current() ?? restore;
+			// Reading on found nothing saved after the window: only the reply under way is newer, which the latest alone has.
+			if (position.after && !data.messages.some(message => message.entryId && !nativeMessages.some(known => known.entryId === message.entryId))) {
+				if (!moved) void load({}, "end");
+				return;
+			}
 			if ((position.before || position.after) && typeof restore === "object") {
-				const combined = mergeMessages(nativeMessages, placedMessages(data.messages));
-				const window = position.before
+				// A held window can end with unsaved messages whose saved copies the page read after it carries (reconcileHistory).
+				const kept = position.after ? nativeMessages.filter(message => !message.id.startsWith("live:") || message.revision > data.revision
+					|| data.messages.some(value => value.id === message.id)) : nativeMessages;
+				const combined = mergeMessages(kept, placedMessages(data.messages));
+				const anchor = restore.anchor;
+				let window = position.before
 					? recentMessages([...combined].reverse(), HISTORY_COUNT * 2, HISTORY_CHARACTERS * 2).reverse()
 					: recentMessages(combined, HISTORY_COUNT * 2, HISTORY_CHARACTERS * 2);
-				const anchor = restore.anchor;
+				// Reading on starts the window at the reader's message when one cut from the newest end would drop it.
+				const at = position.after && anchor && !window.some(message => message.entryId === anchor) ? combined.findIndex(message => message.entryId === anchor) : -1;
+				if (at >= 0) window = recentMessages(combined.slice(at).reverse(), HISTORY_COUNT * 2, HISTORY_CHARACTERS * 2).reverse();
 				if (moved && !window.some(message => message.entryId === anchor)) return;
 				const hasBefore = position.before ? !!data.before : !!older || window.length < combined.length;
-				const hasAfter = position.after ? !!data.after : !!moreRecent || window.length < combined.length;
+				const hasAfter = position.after ? !!data.after || window.at(-1) !== combined.at(-1) : !!moreRecent || window.length < combined.length;
 				setPage({ ...data, messages: window,
 					before: hasBefore ? window.find(message => message.entryId)?.entryId : undefined,
 					after: hasAfter ? window.slice().reverse().find(message => message.entryId)?.entryId : undefined });
@@ -274,6 +285,14 @@ export function TranscriptView({ session, source, generation, connected, epoch, 
 			removeEventListener("pagehide", onLeave); node?.removeEventListener("toggle", onToggle, true);
 		};
 	}, [storageKey]);
+	/**
+	 * At the end of a reading window, read on from its last saved message while newer messages exist, keeping the reader's
+	 * place. Jumping to the latest instead would skip everything that arrived since the window was held.
+	 */
+	const readOn = (anchor: ReadingPosition | undefined) => {
+		const after = anchor && moreRecent;
+		void load(after ? { after } : {}, after ? anchor : "end");
+	};
 	const hold = () => {
 		if (!following.current) return;
 		following.current = false;
@@ -298,8 +317,7 @@ export function TranscriptView({ session, source, generation, connected, epoch, 
 		if (!anchor) return;
 		// At an edge (including a short page), another gesture need not emit a scroll event.
 		if (earlier && viewport.scrollTop <= 1 && older) void load({ before: older }, anchor);
-		else if (earlier === false && !following.current && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1)
-			void load(page?.after ? { after: page.after } : {}, page?.after ? anchor : "end");
+		else if (earlier === false && !following.current && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1) readOn(anchor);
 	};
 	return <DisclosureStates.Provider value={disclosures.current}><div className={`transcript-pane ${source ? "child-transcript" : "root-transcript"}`} aria-busy={!positioned}>
 		{loading && !positioned && <div className="history-status" role="status">Loading messages…</div>}
@@ -334,13 +352,11 @@ export function TranscriptView({ session, source, generation, connected, epoch, 
 				const end = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 80; setAtEnd(end);
 				if (manual && (!end || viewport.scrollTop < previous)) hold();
 				// A gesture marks only the first scroll event as manual, but smooth scrolling and the scrollbar keep moving the
-				// view after it, so reaching the end by moving down resumes the latest messages whatever moved it. Only a window
-				// with saved messages after it reads on from its end; one that reaches the newest saved message goes to the
-				// latest, which alone has the reply under way: reading on from its end found nothing and never got there.
+				// view after it, so reaching the end by moving down reads on whatever moved it (readOn).
 				if ((manual || viewport.scrollTop > previous) && !loadingRef.current && connected) {
 					const anchor = capture.current();
 					if (manual && viewport.scrollTop < previous && viewport.scrollTop < 100 && older && anchor) void load({ before: older }, anchor);
-					else if (viewport.scrollTop > previous && end && !following.current) void load(page?.after ? { after: page.after } : {}, page?.after && anchor ? anchor : "end");
+					else if (viewport.scrollTop > previous && end && !following.current) readOn(anchor);
 				}
 				clearTimeout(timer.current); timer.current = setTimeout(persist, 200);
 			}}>

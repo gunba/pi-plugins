@@ -227,11 +227,12 @@
   .conversation-settings .settings-disclosure > summary small { max-width:48%; }
   .conversation-settings .panel-card .setting-control { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
 }
-.session-settings { display:none; }
+/* Outranks .icon-button:has(.ui-icon) (style.css), which would otherwise show it on touch screens. */
+.session-row .icon-button.session-settings { display:none; }
 @media (hover:hover) and (pointer:fine) and (min-width:761px) {
   .session-row { --settings-offset:31px; }
   .session-row:has(.session-rename) { --settings-offset:58px; }
-  .session-settings { display:grid; position:absolute; right:var(--settings-offset); top:14px; transform:translateY(-50%);
+  .session-row .icon-button.session-settings { display:grid; position:absolute; right:var(--settings-offset); top:14px; transform:translateY(-50%);
     opacity:0; pointer-events:none; padding:5px; min-width:26px; min-height:26px; color:var(--muted); }
   .session-settings .ui-icon { width:15px; height:15px; }
   .session-row:is(:hover,:focus-within) .session-settings { opacity:1; pointer-events:auto; background:var(--sidebar); }
