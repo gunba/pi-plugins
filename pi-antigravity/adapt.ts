@@ -33,7 +33,7 @@ interface PermissionRequest {
 	options?: { optionId: string; kind: string }[];
 }
 interface Binding { writer?: { finished?: boolean }; abortRequested?: boolean }
-interface RefreshContext { allowNetwork?: boolean; force?: boolean; stored?: { checkedAt?: number }; credential?: unknown }
+interface RefreshContext { allowNetwork?: boolean; force?: boolean; stored?: { checkedAt?: number }; credential?: { type?: unknown } }
 
 export default function adaptAntigravity(): void {
 	const shared = (globalThis as Record<symbol, { runtime?: Members; provider?: Members } | undefined>)[SHARED];
@@ -45,28 +45,41 @@ export default function adaptAntigravity(): void {
 	adjustConnections(runtime);
 	offerPiToolsNatively(runtime);
 	reuseModelList(provider);
-	ignoreAmbientKey(provider);
+	listWhenSignedIn(provider);
 	runtime[ADAPTED] = true;
+}
+
+/** The Google sign-in token the provider's servers keep (their GEMINI_HOME is the provider's own "gemini" folder). */
+function googleTokenSaved(): boolean {
+	return existsSync(join(providerFolder(), "gemini", "antigravity-acp", "acp_token.json"));
 }
 
 type KeyInput = { credential?: { key?: unknown } };
 /**
- * The provider also runs on a Gemini API key, falling back to GEMINI_API_KEY from the environment, where Desk's
- * computers keep the key for Pi's own "google" provider. That key would list Antigravity's models on every computer
- * holding it, billed to the key rather than the plan, and start an Antigravity server (a 270 MB download on first use)
- * to list them as each conversation starts. Here only a key or Google sign-in saved for this provider counts.
+ * Antigravity's models are offered only with a sign-in of this provider's own:
+ * - The provider also runs on a Gemini API key, falling back to GEMINI_API_KEY from the environment, where Desk's
+ *   computers keep the key for Pi's own "google" provider. That key would list Antigravity's models on every computer
+ *   holding it, billed to the key rather than the plan, and start an Antigravity server (a 270 MB download on first
+ *   use) to list them as each conversation starts. Here only a key or Google sign-in saved for this provider counts.
+ * - Pi's auth.json holds only a marker for the Google sign-in, whose token the servers keep. Pi counts any marker as
+ *   signed in, so one whose token is gone (as after Desk 0.5.461 retired this provider) listed models that every turn
+ *   refused; it lists none until signing in again saves a token.
  */
-function ignoreAmbientKey(provider: Members): void {
+function listWhenSignedIn(provider: Members): void {
 	const apiKey = (provider.auth as { apiKey?: Members } | undefined)?.apiKey;
 	if (apiKey && typeof apiKey.check === "function" && typeof apiKey.resolve === "function") {
 		const check = apiKey.check as (input: KeyInput) => Promise<unknown>, resolve = apiKey.resolve as (input: KeyInput) => Promise<unknown>;
 		apiKey.check = (input: KeyInput) => input?.credential?.key ? check.call(apiKey, input) : Promise.resolve(undefined);
 		apiKey.resolve = (input: KeyInput) => input?.credential?.key ? resolve.call(apiKey, input) : Promise.resolve(undefined);
 	}
+	const filter = provider.filterModels as ((models: unknown[], credential?: { type?: unknown }) => unknown[]) | undefined;
+	provider.filterModels = (models: unknown[], credential?: { type?: unknown }) =>
+		credential?.type === "oauth" && !googleTokenSaved() ? [] : filter ? filter.call(provider, models, credential) : models;
 	if (typeof provider.refreshModels !== "function") return;
 	const refresh = provider.refreshModels as (context: RefreshContext) => Promise<void>;
+	const signedIn = (context: RefreshContext) => !!context.credential && (context.credential.type !== "oauth" || googleTokenSaved());
 	provider.refreshModels = (context: RefreshContext) =>
-		refresh.call(provider, context?.allowNetwork && !context.credential ? { ...context, allowNetwork: false } : context);
+		refresh.call(provider, context?.allowNetwork && !signedIn(context) ? { ...context, allowNetwork: false } : context);
 }
 
 /**
