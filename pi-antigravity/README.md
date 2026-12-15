@@ -56,6 +56,14 @@ instead (not available on Windows).
   inspection. Only names on port 443 are relayed. The server trusts
   `ca-bundle.pem`: the certificates Node trusts (Windows' own and `NODE_EXTRA_CA_CERTS` included) and the local
   authority's. A server whose environment names its own proxy or certificate bundle is left alone.
+- The server cuts one message at about 192 KB, so the provider sends a new session Pi's instructions and only the newest
+  180 KB of the conversation, and a running session only what was added since its last turn (`opening.ts`). A
+  conversation switched to Antigravity in Desk that doesn't fit is compacted first, and compactions on Antigravity
+  write their summary as one more turn of the conversation's running session, which has seen more of it. Without
+  one, the conversation is shortened (tool calls and results to their first and last 1,000 characters, thinking left
+  out) and read to a helper session in parts of up to 140 KB, which is closed after the summary
+  (`pi-compaction-context/extensions/antigravity.ts`). Checked in December 2026: a code word from the first message
+  was lost after a 260 KB message on switching in, and kept with these summaries.
 - `index.ts` loads before the provider and `adapt.ts` after it; Desk's sign-in loads the provider and `adapt.ts`.
   `adapt.ts` replaces members the package does not export and skips any it no longer finds, so check it after each
   provider update.

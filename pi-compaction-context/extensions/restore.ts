@@ -16,6 +16,8 @@ type Entry = SessionBeforeCompactEvent["branchEntries"][number];
 // Claude Code's limits: 5 files of up to 5,000 tokens each, and skills of up to 5,000 tokens each and 25,000 in
 // all, at Pi's estimate of 4 characters a token.
 const FILES = 5, FILE_CHARS = 20_000, SKILL_CHARS = 20_000, SKILLS_CHARS = 100_000;
+/** The headings and separators of the files and skills sections, with room to spare. */
+const HEADINGS_BYTES = 1_000;
 const FILE_TOOLS = new Set(["read", "edit", "write"]);
 // Instructions files are already in the system prompt.
 const INSTRUCTIONS = new Set(["AGENTS.md", "CLAUDE.md"]);
@@ -68,9 +70,10 @@ export interface Restored { text: string; files: string[]; skills: string[]; pla
  * again since is no longer part of the work. Otherwise a conversation that runs for months carries every skill it ever
  * read, up to the cap, in every request; the system prompt still lists them all. The plan is current; the watches are
  * those still running: as pi-watch lists them for the session when it runs in this process (Desk runs them outside it),
- * else as the branch records them.
+ * else as the branch records them. Files and skills that would take the sections past room bytes are left out.
  */
-export function restore(pi: ExtensionAPI, cwd: string, branch: readonly Entry[], kept: readonly AgentMessage[], sessionId?: string): Restored {
+export function restore(pi: ExtensionAPI, cwd: string, branch: readonly Entry[], kept: readonly AgentMessage[], sessionId?: string,
+	room = Infinity): Restored {
 	const seen = new Set(kept.flatMap(message => fileCalls(message).map(call => absolute(call.path, cwd))));
 	const files: string[] = [], skills: string[] = [];
 	const since = previousSegment(branch);
@@ -85,31 +88,38 @@ export function restore(pi: ExtensionAPI, cwd: string, branch: readonly Entry[],
 			else if (!INSTRUCTIONS.has(basename(path)) && files.length < FILES) files.push(path);
 		}
 	}
-	const sections: string[] = [];
-	const fileParts: string[] = [], restoredFiles: string[] = [];
-	for (const path of files) {
-		const part = fileSection(path);
-		if (part) { fileParts.push(part); restoredFiles.push(path); }
-	}
-	if (fileParts.length) sections.push(`## Files from before the summary\nTheir current contents, read again after the summary was written.\n\n${fileParts.join("\n\n")}`);
+	// The plan and watches always go back; files and skills only while they fit in room, in UTF-8 bytes as the
+	// provider counts them, less the section headings.
 	const probe: { plan?: Parameters<typeof planText>[0] | null } = {};
 	pi.events?.emit(PLAN_READ, probe);
 	const plan = !!probe.plan && probe.plan.phase !== "complete";
-	if (plan) sections.push(`## Plan\n${planText(probe.plan!)}`);
+	const planSection = plan ? `## Plan\n${planText(probe.plan!)}` : undefined;
+	const watches = (sessionId ? watchList(sessionId) : undefined) ?? recordedWatches(branch);
+	const watchSection = watches.length ? `## Watches still running\nEach reports back on its own:\n${watches.map(item => `- ${item}`).join("\n")}` : undefined;
+	const bytes = (text: string) => Buffer.byteLength(text, "utf8");
+	let left = room - bytes(planSection ?? "") - bytes(watchSection ?? "") - HEADINGS_BYTES;
+	const fileParts: string[] = [], restoredFiles: string[] = [];
+	for (const path of files) {
+		const part = fileSection(path), size = part ? bytes(part) : 0;
+		if (part && size <= left) { fileParts.push(part); restoredFiles.push(path); left -= size; }
+	}
 	let used = 0;
 	const skillParts: string[] = [], restoredSkills: string[] = [];
 	for (const path of skills) {
 		let body: string;
 		try { body = readFileSync(path, "utf8").trim(); } catch { continue; }
 		if (body.length > SKILL_CHARS) body = `${body.slice(0, SKILL_CHARS)}\n\n[Truncated here. Read the file for the rest.]`;
-		if (used + body.length > SKILLS_CHARS) continue;
-		used += body.length;
+		const part = `### Skill: ${basename(dirname(path))}\nPath: ${path}\n\n${body}`, size = bytes(part);
+		if (used + body.length > SKILLS_CHARS || size > left) continue;
+		used += body.length; left -= size;
 		restoredSkills.push(path);
-		skillParts.push(`### Skill: ${basename(dirname(path))}\nPath: ${path}\n\n${body}`);
+		skillParts.push(part);
 	}
+	const sections: string[] = [];
+	if (fileParts.length) sections.push(`## Files from before the summary\nTheir current contents, read again after the summary was written.\n\n${fileParts.join("\n\n")}`);
+	if (planSection) sections.push(planSection);
 	if (skillParts.length) sections.push(`## Skills loaded earlier\nThese skills were loaded earlier in this conversation, before the summary, not on the current turn. They are here so their guidance still applies; do not repeat their one-time setup steps.\n\n${skillParts.join("\n\n---\n\n")}`);
-	const watches = (sessionId ? watchList(sessionId) : undefined) ?? recordedWatches(branch);
-	if (watches.length) sections.push(`## Watches still running\nEach reports back on its own:\n${watches.map(item => `- ${item}`).join("\n")}`);
+	if (watchSection) sections.push(watchSection);
 	return { text: sections.join("\n\n"), files: restoredFiles, skills: restoredSkills, plan, watches: watches.length };
 }
 

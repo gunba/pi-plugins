@@ -7,6 +7,8 @@ import { summariesAhead, type SummariesAhead } from "./ahead.ts";
 import { getPresentation } from "../../pi-ui/index.ts";
 import { compactionKey, recordCompactionFailure } from "../../pi-context-window/compaction.ts";
 import { modelCapacity } from "../../pi-context-window/config.ts";
+import { ANTIGRAVITY, OPENING_BYTES, REQUEST_ROOM, messageBytes, utf8Bytes } from "../../pi-antigravity/opening.ts";
+import { summarizeOnAntigravity } from "./antigravity.ts";
 
 /** The note after a compaction saying where the detail its summary left out can still be found. */
 export const HISTORY_NOTE = "pi-history-note";
@@ -58,16 +60,20 @@ export async function compactConversation(pi: ExtensionAPI, ctx: ExtensionContex
   const blocker = early ? undefined : cacheBlocker(event, model, sent);
   let result: Awaited<ReturnType<typeof summarizeConversation>>;
   if (early) result = { summary: early.summary, usage: early.usage, omittedResults: 0, omittedMessages: 0 };
-  else if (blocker) result = await summarizeConversation(pi, ctx, model, event, projection, instruction, thinking);
+  else if (blocker) result = model.provider === ANTIGRAVITY ? await summarizeOnAntigravity(pi, ctx, model, event, projection, instruction, thinking)
+    : await summarizeConversation(pi, ctx, model, event, projection, instruction, thinking);
   else {
     const order = new Map(event.branchEntries.map((entry, index) => [entry.id, index]));
     const leaf = order.get(sent!.leaf!)!;
     const after = projection.entries.filter(entry => (order.get(entry.sourceEntry.id) ?? -1) > leaf).flatMap(entry => entry.messages);
     result = { ...await summarizeFromCache(pi, ctx, model, sent!, after, instruction, thinking, event.signal), omittedResults: 0, omittedMessages: 0 };
   }
-  const keptEntries = kept >= 0 ? projection.entries.slice(kept) : [];
-  const restored = restore(pi, ctx.cwd, event.branchEntries, keptEntries.flatMap(entry => entry.messages), ctx.sessionManager.getSessionId());
+  const keptEntries = kept >= 0 ? projection.entries.slice(kept) : [], keptMessages = keptEntries.flatMap(entry => entry.messages);
   const history = pi.getAllTools().some(tool => tool.name === "conversation_search") ? historyNote(ctx.sessionManager.getSessionId()) : undefined;
+  // A new Antigravity session is sent only what fits in one message, oldest cut first, and the summary comes first.
+  const room = model.provider !== ANTIGRAVITY ? Infinity : OPENING_BYTES - REQUEST_ROOM - utf8Bytes(ctx.getSystemPrompt())
+    - utf8Bytes([result.summary, history, CONTINUE].filter(Boolean).join("\n\n")) - keptMessages.reduce((sum, message) => sum + messageBytes(message), 0);
+  const restored = restore(pi, ctx.cwd, event.branchEntries, keptMessages, ctx.sessionManager.getSessionId(), Math.max(0, room));
   // Pi's file lists, with the files used up to the kept messages, which start later than Pi's cut.
   const read = new Set(event.preparation.fileOps.read), modified = new Set([...event.preparation.fileOps.edited, ...event.preparation.fileOps.written]);
   for (const entry of kept >= 0 ? projection.entries.slice(0, kept) : []) for (const message of entry.messages)

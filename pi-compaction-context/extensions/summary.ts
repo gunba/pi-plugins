@@ -143,7 +143,7 @@ function retrySettings(pi: ExtensionAPI) {
  * call it was told not to make, with a summary in it. Anything else, including a reply cut off at the output limit,
  * is an error and nothing is saved.
  */
-async function request(pi: ExtensionAPI, ctx: ExtensionContext, signal: AbortSignal, send: () => Promise<AssistantMessage>) {
+export async function request(pi: ExtensionAPI, ctx: ExtensionContext, signal: AbortSignal, send: () => Promise<AssistantMessage>) {
 	return retryCompaction(async () => {
 		const result = await send();
 		signal.throwIfAborted();
@@ -156,7 +156,7 @@ async function request(pi: ExtensionAPI, ctx: ExtensionContext, signal: AbortSig
 }
 
 type Thinking = ReturnType<ExtensionAPI["getThinkingLevel"]>;
-const reasoning = (thinking: Thinking) => thinking === "off" ? undefined : thinking;
+export const reasoning = (thinking: Thinking) => thinking === "off" ? undefined : thinking;
 
 /**
  * The model with the window it accepts rather than the conversation's context budget. Pi fits a request's output cap to

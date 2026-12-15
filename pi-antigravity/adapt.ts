@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import tls from "node:tls";
 import { type Relay, startRelay } from "./relay.ts";
+import { type AntigravityTurn, provideSessions } from "./opening.ts";
 
 /**
  * Loaded right after the Gemini provider (pi-antigravity-acp-provider), and by Desk's sign-in after it, to change the
@@ -42,6 +43,7 @@ export default function adaptAntigravity(): void {
 	allowPiTools(runtime);
 	hidePiToolLines(runtime);
 	passAddedMessages(runtime);
+	rememberTurns(runtime);
 	adjustConnections(runtime);
 	offerPiToolsNatively(runtime);
 	reuseModelList(provider);
@@ -160,6 +162,49 @@ function passAddedMessages(runtime: Members): void {
 		}
 		return answer;
 	};
+}
+
+interface CountedBinding { key?: string; messageCount?: number; needsReconstruction?: boolean; turnCompletion?: unknown; pendingTools?: Map<string, unknown> }
+interface SavedSessions { get?: (piSessionId: string) => { messageCount?: number } | undefined; remove?: (piSessionId: string) => void }
+
+/**
+ * Keeps each conversation's latest request to its own Antigravity session, with its reply, so that a compaction can
+ * ask for its summary as one more turn of that session (pi-compaction-context antigravity.ts): the session has seen
+ * more of the conversation than a new one can be sent. A turn is handed out only while the session holds exactly it,
+ * which the provider records as the number of messages the session has seen: on the running binding, or in its saved
+ * sessions when the binding has closed and would be restored.
+ */
+function rememberTurns(runtime: Members): void {
+	if (typeof runtime.runQueued !== "function" || typeof runtime.closeSession !== "function" || !(runtime.resolvedBindings instanceof Set)) return;
+	const run = (runtime.runQueued as (...args: unknown[]) => Promise<void>).bind(runtime);
+	const bindings = runtime.resolvedBindings as Set<CountedBinding>;
+	const turns = new Map<string, AntigravityTurn>();
+	runtime.runQueued = async (model: unknown, context: AntigravityTurn["context"], options: { sessionId?: string; cacheRetention?: string } | undefined,
+		writer: { message?: AntigravityTurn["reply"] } | undefined) => {
+		await run(model, context, options, writer);
+		// One-off requests (cacheRetention "none") use sessions of their own. A turn with Pi tool calls runs as several
+		// calls that all return when it ends; only the last one holds the finished reply. Failed calls return too.
+		const reply = writer?.message, stop = reply?.stopReason;
+		if (options?.sessionId && options.cacheRetention !== "none" && reply && (stop === "stop" || stop === "length"))
+			turns.set(options.sessionId, { context, reply });
+	};
+	const store = () => runtime.sessionStore as SavedSessions | undefined;
+	provideSessions({
+		latestTurn: sessionId => {
+			const turn = turns.get(sessionId);
+			if (!turn) return undefined;
+			const count = turn.context.messages.length, binding = [...bindings].find(item => item.key === `sid:${sessionId}`);
+			if (binding) return binding.messageCount === count && !binding.needsReconstruction && !binding.turnCompletion && !binding.pendingTools?.size
+				? turn : undefined;
+			if ((runtime.discardedSessions as Set<string> | undefined)?.has(sessionId)) return undefined;
+			return store()?.get?.(sessionId)?.messageCount === count ? turn : undefined;
+		},
+		forget: async sessionId => {
+			turns.delete(sessionId);
+			await (runtime.closeSession as (id: string) => Promise<void>).call(runtime, sessionId);
+			store()?.remove?.(sessionId);
+		},
+	});
 }
 
 /** The user-role messages (Pi's custom messages among them) that follow tool results after the latest assistant message. */

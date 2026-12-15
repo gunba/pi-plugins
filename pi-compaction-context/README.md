@@ -13,6 +13,10 @@ Writes compaction summaries the way Claude Code does, and briefs from the prompt
     nothing new is cached. Otherwise (the cache expired, the context overflowed, the model changed, or the API is not
     Anthropic's) the conversation is sent again in full with its own system prompt, tools and thinking level. After an
     overflow, the oldest tool results and then the oldest messages are left out until it fits.
+  - On Antigravity, whose server takes about 180 KB at once, the summary is asked for as one more turn of the
+    conversation's running Antigravity session; without one, the conversation is shortened and read to a helper session
+    in parts (`antigravity.ts`, see `pi-antigravity/README.md`). Files and skills are put back only while the summary,
+    the kept messages and the system prompt still fit in what a new Antigravity session is sent.
   - Pi needs a kept entry, so the last reply and its tool results (or the newest message after it) stay as they were.
     Claude Code keeps nothing; a session too short for Pi to compact cannot be compacted manually either.
   - The summary is usually written before it is needed (`ahead.ts`), as OpenCode does, since the conversation

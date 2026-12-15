@@ -63,6 +63,7 @@ import { promptCommandName } from "../shared/prompt-commands.ts";
 import { installHome } from "./home-extension.ts";
 import { HOME_MODEL, HOME_THINKING } from "../shared/home.ts";
 import { entryCheckpoint, readableContextStart } from "../../../pi-codex-wire/extensions/checkpoint-state.ts";
+import { ANTIGRAVITY, OPENING_BYTES, REQUEST_ROOM, afterTurn, latestTurn, messageBytes, utf8Bytes } from "../../../pi-antigravity/opening.ts";
 import { lazyMcpTransports } from "../../../pi-agents/lazy-mcp.ts";
 import { currentProvider } from "../../../pi-agents/retired-providers.ts";
 
@@ -100,6 +101,20 @@ function modelSwitchConstraint(session: AgentSession, fresh = false): SessionSna
 const handoffNote = (session: string) => "This conversation continues on a new model. Its earlier part was compacted by Codex into an encrypted "
 	+ "checkpoint that other models can't read, so it isn't included; the messages after it follow. When you need something from "
 	+ `before them, recall it with conversation_search (session "${session}") and conversation_read.`;
+
+/**
+ * Whether what Antigravity would be sent next fits in the one message its provider sends (pi-antigravity/opening.ts):
+ * the messages after its session's latest turn, or for a new session the instructions and every message in context.
+ */
+function fitsAntigravity(session: AgentSession): boolean {
+	const messages = session.messages, turn = latestTurn(session.sessionId), active = session.getActiveToolNames();
+	// A session that had other tools is replaced by a new one on the next turn.
+	const sameTools = !!turn && turn.context.tools?.length === active.length && turn.context.tools.every(tool => active.includes(tool.name));
+	const after = turn && sameTools ? afterTurn(messages, turn) : undefined;
+	const pending = (after === undefined ? utf8Bytes(session.systemPrompt) : 0)
+		+ messages.slice(after ?? 0).reduce((sum, message) => sum + messageBytes(message), 0);
+	return pending + REQUEST_ROOM <= OPENING_BYTES;
+}
 
 async function checkModelChange(runtime: AgentSessionRuntime, model: { provider: string; id: string }): Promise<void> {
 	const constraint = modelSwitchConstraint(runtime.session, true);
@@ -165,7 +180,9 @@ export class DeskEngine {
 	private briefCache?: { manager: SessionManager; leaf: string | null; value?: string };
 	private measured?: { manager: SessionManager; leaf: string | null; revision: number; value?: number };
 	/** Why Desk itself started the current compaction; Pi reports those as manual. */
-	private automaticCompaction?: "threshold" | "cache";
+	private automaticCompaction?: "threshold" | "cache" | "antigravity";
+	/** Set by a change whose interrupted work must not be continued when it ends. */
+	private holdResume = false;
 
 	constructor(send: (message: WorkerMessage) => void) {
 		this.send = send;
@@ -465,6 +482,10 @@ export class DeskEngine {
 				// A manual compaction reports its failure to the caller.
 				if (event.errorMessage && !event.aborted && event.reason !== "manual") this.presentation.notify(`Context compaction failed: ${event.errorMessage}`, "error");
 			}
+			// A compaction run by a change, such as summarising for Antigravity after a model switch, shows while the
+			// change holds snapshots back.
+			if ((event.type === "compaction_start" || event.type === "compaction_end") && this.transition && !this.closed && !this.replacing)
+				this.send({ type: "snapshot", snapshot: this.snapshot() });
 			if (event.type === "message_end" || event.type === "agent_settled") this.usageRevision++;
 			// An extension's error marks the conversation until its next run: an earlier failure no longer describes it.
 			if (event.type === "agent_start") { this.running = true; this.failed = false; }
@@ -695,10 +716,11 @@ export class DeskEngine {
 				if (nativeExecution(command.name) !== "control") throw Error(`/${command.name} has no native action adapter.`);
 				const execute = () => runNativeCommand(session, this.runtime!, command.name, command.args);
 				if (command.name === "model") {
-					const target = nativeModel(session, command.args).model!;
+					const target = nativeModel(session, command.args).model!, from = session.model?.provider;
 					await checkModelChange(this.runtime, target);
+					return this.change(async () => { const result = await execute(); await this.summariseForAntigravity(session, target, from); return result; }, true);
 				}
-				return command.name === "export" ? execute() : this.change(execute, command.name === "model");
+				return command.name === "export" ? execute() : this.change(execute);
 			}
 			case "context_inspect": return this.contexts.get(session)!.inspect();
 			case "context_read": return this.contexts.get(session)!.read(command.path);
@@ -755,6 +777,7 @@ export class DeskEngine {
 						session.refreshContext(); this.usageRevision++; this.presentation.advance();
 						if (modelSwitchConstraint(session, true)) throw Error("Context is still tied to Codex. The selected model has not changed.");
 						await session.setModel(model, { persist: false });
+						await this.summariseForAntigravity(session, model, constraint.provider);
 						this.scheduleSnapshot();
 					});
 				}
@@ -763,7 +786,11 @@ export class DeskEngine {
 					await session.settingsManager.flush();
 				} else {
 					await checkModelChange(this.runtime, model);
-					await this.change(() => session.setModel(model, { persist: false }), true);
+					const from = session.model?.provider;
+					await this.change(async () => {
+						await session.setModel(model, { persist: false });
+						await this.summariseForAntigravity(session, model, from);
+					}, true);
 				}
 				this.scheduleSnapshot();
 				return;
@@ -881,6 +908,24 @@ export class DeskEngine {
 		this.scheduleSnapshot();
 	}
 
+	/**
+	 * Antigravity would see only the newest part of a conversation longer than one message, so a conversation switched to
+	 * it from another provider is summarised there first (pi-compaction-context antigravity.ts). The model has changed
+	 * already when the summary fails.
+	 */
+	private async summariseForAntigravity(session: AgentSession, model: { provider: string; name: string }, from: string | undefined): Promise<void> {
+		if (model.provider !== ANTIGRAVITY || from === ANTIGRAVITY || fitsAntigravity(session)) return;
+		const started = Date.now();
+		this.automaticCompaction = "antigravity";
+		await session.compact().finally(() => { this.automaticCompaction = undefined; }).catch(error => {
+			// Work interrupted by the switch doesn't go on with the newest part alone.
+			this.holdResume = true;
+			const reason = compactionFailure(session.sessionId, started) ?? (error instanceof Error ? error.message : String(error));
+			throw new Error(`Switched to ${model.name}, but Antigravity could not summarise the conversation, so it will see only the newest part of it. ${reason}`);
+		});
+		this.presentation.advance();
+	}
+
 	private async change<T>(operation: () => Promise<T>, interrupt = false): Promise<T> {
 		if (this.closed) throw new Error("This session is closing.");
 		const session = this.runtime!.session;
@@ -910,7 +955,9 @@ export class DeskEngine {
 			this.scheduleSnapshot();
 			// Keep native queues, including image/custom content. Never auto-start idle work
 			// or add a second turn if an extension has already started one.
-			if (resume && !this.closed && !this.replacing && this.runtime?.session === session && session.isIdle)
+			const hold = this.holdResume;
+			this.holdResume = false;
+			if (resume && !hold && !this.closed && !this.replacing && this.runtime?.session === session && session.isIdle)
 				void session.prompt("Continue", { source: "interactive" }).catch(error =>
 					this.presentation.notify(error instanceof Error ? error.message : String(error), "error"));
 		}

@@ -78,7 +78,7 @@ export interface SessionSnapshot {
 	context?: { tokens: number | null; contextWindow: number; percent: number | null; estimated?: boolean };
 	/** Branch order of the first message the model still sees verbatim; earlier messages survive only in a summary. */
 	contextFrom?: number;
-	compacting?: { reason: "manual" | "threshold" | "overflow" | "cache"; started: number };
+	compacting?: { reason: "manual" | "threshold" | "overflow" | "cache" | "antigravity"; started: number };
 	/** The reply that "What do I need to know?" has already been written for, when no message has followed it. */
 	brief?: string;
 	/** Explanations saved outside the agent’s context; absent on older workers. */
