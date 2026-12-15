@@ -68,9 +68,12 @@ export function limitWait(error: string, windows: readonly LimitWindow[], model?
 	// Pi's retry, when a provider asks for a longer wait than it makes.
 	const requested = /Server requested (\d+)s retry delay/.exec(error);
 	if (requested) return { at: now + Number(requested[1]) * 1000 + MARGIN_MS, limit: "the rate limit" };
+	// The Antigravity provider: "Antigravity quota exceeded for gemini-4-neon. Resets at 2026-12-15T09:00:00.000Z."
+	const quota = /Antigravity quota exceeded\b[\s\S]*?Resets at (\S+?)\.?(?:\s|$)/i.exec(error), resetAt = quota ? Date.parse(quota[1]!) : NaN;
+	if (Number.isFinite(resetAt)) return { at: Math.max(resetAt, now) + MARGIN_MS, limit: "Antigravity's allowance" };
 	// Google answers a model outside the Google AI Ultra plan with a 429 too; waiting cannot help.
 	if (/not available on the Google AI Ultra plan/i.test(error)) return undefined;
-	if (!/\b429\b|rate.?limit|usage.?limit/i.test(error)) return undefined;
+	if (!/\b429\b|rate.?limit|usage.?limit|quota exceeded/i.test(error)) return undefined;
 	// A refusal's headers don't reach extensions, so the windows are the last ones reported. The soonest reset of one that
 	// refused, or else of one nearly used up, is tried first; if another window refused, the turn meets it then and waits again.
 	const open = windows.filter(window => window.resetAt! > now && (!window.model || window.model === model?.id));
@@ -125,7 +128,7 @@ export default function limitWaits(pi: ExtensionAPI): void {
 		const message = error, model = ctx.model;
 		error = undefined;
 		if (message === undefined || event.aborted || !model) return;
-		const source = currentUsageSource(model, model.provider === "anthropic" && ctx.modelRegistry.isUsingOAuth(model));
+		const source = currentUsageSource(model, ["anthropic", "antigravity-acp"].includes(model.provider) && ctx.modelRegistry.isUsingOAuth(model));
 		// Gemini's monthly reading counts only when the error says the allowance was reached: a burst limit's 429 can come
 		// with most of the month used, and must not wait until the month resets.
 		const allowance = source !== "gemini" || /allowance reached|reached your monthly/i.test(message);

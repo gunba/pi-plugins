@@ -15,7 +15,7 @@ export type UsageWindow = {
   resetAtMs?: number;
   resetAfterSeconds?: number;
 };
-export type UsageSource = "codex" | "claude" | "gemini";
+export type UsageSource = "codex" | "claude" | "gemini" | "antigravity";
 type UsageSnapshot = {
   source: UsageSource;
   updatedAtMs: number;
@@ -36,8 +36,8 @@ type SessionStatsCache = {
 
 const STATUS_KEY = "codex-usage";
 const DISABLE_STATUS_ENV = "PI_CODEX_USAGE_STATUS";
-const SOURCE_LABELS: Record<UsageSource, string> = { codex: "Codex", claude: "Claude", gemini: "Gemini" };
-const USAGE_SOURCES: readonly UsageSource[] = ["codex", "claude", "gemini"];
+const SOURCE_LABELS: Record<UsageSource, string> = { codex: "Codex", claude: "Claude", gemini: "Gemini", antigravity: "Antigravity" };
+const USAGE_SOURCES: readonly UsageSource[] = ["codex", "claude", "gemini", "antigravity"];
 /**
  * Google's readout of the Google AI Ultra plan's monthly allowance for third-party apps, which Google asks eligible apps
  * (Pi among them) to show. No response header carries it, so it is fetched after Gemini turns.
@@ -45,6 +45,17 @@ const USAGE_SOURCES: readonly UsageSource[] = ["codex", "claude", "gemini"];
 const GEMINI_USAGE_URL = "https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota";
 /** A conversation fetches the Gemini readout at most this often, and not when another did so more recently. */
 const GEMINI_POLL_MS = 60_000;
+/**
+ * Gemini through Antigravity's server (antigravity-acp) draws on Antigravity's own allowance, separate from the plan's
+ * allowance for third-party apps. The provider (pi-antigravity-acp-provider) answers `{ reply }` on this channel with it.
+ */
+const ANTIGRAVITY_QUOTA_REQUEST = "antigravity-acp:quota:request";
+/**
+ * Antigravity reports its quota only when asked, and each answer starts a separate Antigravity server: about 4 s on
+ * Linux, and 10 to 27 s on Windows, where Defender scans the 140 MB the server unpacks each time. A computer asks after
+ * a reply at most this often, and its conversations share the answer through the snapshot file.
+ */
+const ANTIGRAVITY_QUOTA_INTERVAL_MS = (process.platform === "win32" ? 15 : 5) * 60_000;
 
 // Factories can share this module across reloads. Never share captured contexts,
 // timers or per-session preferences between extension instances.
@@ -62,6 +73,7 @@ type UsageState = {
   /** When this conversation last fetched the Gemini readout, and the fetch under way. */
   geminiPolledAt?: number;
   geminiFetch?: AbortController;
+  antigravityAskedAt?: number;
   dispose(): void;
 };
 const statusOwners = new WeakMap<ExtensionAPI["events"], UsageState>();
@@ -191,6 +203,24 @@ export function parseGeminiUsage(body: unknown, nowMs = Date.now()): UsageSnapsh
     ...(shares.length ? { shares } : {}) };
 }
 
+type AntigravityQuota = { at?: unknown; groups?: { displayName?: unknown; buckets?: { window?: unknown; remainingFraction?: unknown; resetTime?: unknown }[] }[] };
+
+/** The Gemini models' 5-hour and weekly windows from Antigravity's quota. */
+export function parseAntigravityQuota(quota: AntigravityQuota | undefined, nowMs = Date.now()): UsageSnapshot | undefined {
+  const groups = Array.isArray(quota?.groups) ? quota.groups : [];
+  const group = groups.find(group => /gemini/i.test(String(group?.displayName))) ?? groups[0];
+  const window = (name: string, minutes: number): UsageWindow | undefined => {
+    const bucket = Array.isArray(group?.buckets) ? group.buckets.find(bucket => bucket?.window === name) : undefined;
+    if (typeof bucket?.remainingFraction !== "number" || !Number.isFinite(bucket.remainingFraction)) return;
+    const resetAtMs = typeof bucket.resetTime === "string" ? Date.parse(bucket.resetTime) : NaN;
+    return { label: labelForWindow(minutes, name), windowMinutes: minutes, usedPercent: clampPercent((1 - bucket.remainingFraction) * 100),
+      ...(Number.isFinite(resetAtMs) ? { resetAtMs } : {}) };
+  };
+  const primary = window("5h", 300), secondary = window("weekly", 10_080);
+  const at = typeof quota?.at === "number" && Number.isFinite(quota.at) ? quota.at : nowMs;
+  return primary || secondary ? { source: "antigravity", updatedAtMs: at, primary, secondary } : undefined;
+}
+
 export function parseUsageHeaders(headers: HeaderMap | undefined, source: UsageSource = "codex"): UsageSnapshot | undefined {
   return source === "claude" ? parseClaudeUsageHeaders(headers) : parseCodexUsageHeaders(headers);
 }
@@ -290,11 +320,48 @@ export function currentUsageSource(model: ExtensionContext["model"] | undefined,
   if (oauth && model?.provider === "anthropic" && model.api === "anthropic-messages") {
     try { if (new URL(model.baseUrl).origin === "https://api.anthropic.com") return "claude"; } catch { /* No known subscription endpoint. */ }
   }
+  // Signed in with Google through Antigravity's server.
+  if (oauth && model?.provider === "antigravity-acp") return "antigravity";
 }
 
 function contextUsageSource(ctx: ExtensionContext): UsageSource | undefined {
   const model = ctx.model;
-  return currentUsageSource(model, !!model && model.provider === "anthropic" && ctx.modelRegistry.isUsingOAuth(model));
+  return currentUsageSource(model, !!model && ["anthropic", "antigravity-acp"].includes(model.provider) && ctx.modelRegistry.isUsingOAuth(model));
+}
+
+/**
+ * Asks the Antigravity provider for its quota, unless this computer has a recent answer or this process just asked
+ * (`force` asks anyway). With `ask` false only a saved answer is shown.
+ */
+function requestAntigravityQuota(state: UsageState, ask = true, force = false): Promise<void> {
+  const now = Date.now(), file = state.snapshotFiles.antigravity;
+  if (state.disposed || !state.enabled || !file || !force && now - (state.antigravityAskedAt ?? 0) < ANTIGRAVITY_QUOTA_INTERVAL_MS) return Promise.resolve();
+  const saved = readPersistedSnapshots(file).antigravity;
+  if (!force && saved && now - saved.updatedAtMs < ANTIGRAVITY_QUOTA_INTERVAL_MS) {
+    if (saved.updatedAtMs > (state.snapshots.antigravity?.updatedAtMs ?? 0)) { state.snapshots.antigravity = saved; refreshUsageStatus(state); }
+    return Promise.resolve();
+  }
+  if (!ask) return Promise.resolve();
+  state.antigravityAskedAt = now;
+  // Settles with the provider's one answer; none comes when the provider isn't loaded.
+  return new Promise(done => {
+    let answered = false;
+    state.events.emit(ANTIGRAVITY_QUOTA_REQUEST, { reply: (result: unknown) => {
+      if (answered) return;
+      answered = true;
+      const answer = recordValue(result), snapshot = answer?.ok === true ? parseAntigravityQuota(recordValue(answer.quota) as AntigravityQuota) : undefined;
+      if (snapshot && !state.disposed) recordSnapshot(snapshot, state);
+      done();
+    } });
+    setTimeout(done, 60_000).unref?.();
+  });
+}
+
+/** Brings the allowance of the conversation's own Gemini route up to date: the plan's readout, or Antigravity's quota. */
+function updateGemini(ctx: ExtensionContext, state: UsageState, ask = true): void {
+  const source = contextUsageSource(ctx);
+  if (source === "gemini") void pollGemini(ctx, state);
+  else if (source === "antigravity") void requestAntigravityQuota(state, ask);
 }
 
 function formatDurationUntil(targetMs: number | undefined, nowMs = Date.now()): string | undefined {
@@ -341,13 +408,13 @@ function formatUsageDetails(state: UsageState, nowMs = Date.now()): string {
   if (entries.length === 0) {
     return [
       "No subscription allowance snapshot yet.",
-      "Allowance updates passively from Codex and Claude responses, and from Google's readout after Gemini turns.",
+      "Allowance updates passively from Codex and Claude responses, from Google's readout after Gemini turns on the plan, and from Antigravity after its replies.",
     ].join("\n");
   }
 
   const lines: string[] = [];
   for (const snapshot of entries) {
-    lines.push(`${SOURCE_LABELS[snapshot.source]} usage (${snapshot.source === "gemini" ? "Google's usage readout" : "passive response-header/event snapshot"})`);
+    lines.push(`${SOURCE_LABELS[snapshot.source]} usage (${snapshot.source === "gemini" ? "Google's usage readout" : snapshot.source === "antigravity" ? "Antigravity's quota" : "passive response-header/event snapshot"})`);
     lines.push(`Updated: ${new Date(snapshot.updatedAtMs).toISOString()}`);
     if (snapshot.planType) lines.push(`Plan: ${snapshot.planType}`);
     if (snapshot.activeLimit) lines.push(`Active limit: ${snapshot.activeLimit}`);
@@ -363,7 +430,7 @@ function formatUsageDetails(state: UsageState, nowMs = Date.now()): string {
     lines.push("");
   }
   for (const source of USAGE_SOURCES) if (state.snapshotFiles[source]) lines.push(`${SOURCE_LABELS[source]} state: ${state.snapshotFiles[source]}`);
-  lines.push("Network policy: Codex and Claude passive only; Gemini's readout is fetched at most once a minute, after Gemini turns.");
+  lines.push(`Network policy: Codex and Claude passive only; Gemini's readout is fetched at most once a minute, after Gemini turns; Antigravity is asked after a reply, at most every ${ANTIGRAVITY_QUOTA_INTERVAL_MS / 60_000} minutes.`);
   return lines.join("\n").trimEnd();
 }
 
@@ -477,6 +544,7 @@ function publishUsage(ctx: ExtensionContext, state: UsageState): void {
   };
   if (!allowance) data.items = [{ id: "no-snapshot", title: source ? `No current ${SOURCE_LABELS[source]} allowance snapshot` : "Subscription allowance unavailable",
     body: source === "gemini" ? "Google's readout of the plan's monthly allowance is fetched after Gemini turns, at most once a minute."
+      : source === "antigravity" ? `Antigravity's allowance is asked of its server after a reply, at most every ${ANTIGRAVITY_QUOTA_INTERVAL_MS / 60_000} minutes.`
       : source ? `Allowance arrives with normal ${SOURCE_LABELS[source]} responses. No polling or extra provider request is made.`
       : "Remaining subscription allowance is not provided by this integration for the selected model. Token and cost totals above are recorded usage, not a balance." }];
   remote.publish("pi-usage", { kind: "details", surface: "settings", title: "Usage & allowance", data,
@@ -490,7 +558,10 @@ function publishUsage(ctx: ExtensionContext, state: UsageState): void {
       }];
     }) : [],
     actions: [{ id: "refresh", label: "Refresh view" }, { id: "status", label: state.enabled ? "Hide status" : "Show status" }] }, {
-    refresh: () => { updateUsageStatus(ctx, state); return pollGemini(ctx, state, true); },
+    refresh: () => {
+      updateUsageStatus(ctx, state);
+      return contextUsageSource(ctx) === "antigravity" ? requestAntigravityQuota(state, true, true) : pollGemini(ctx, state, true);
+    },
     status: () => { state.enabled = !state.enabled; updateUsageStatus(ctx, state); },
   });
 }
@@ -619,7 +690,7 @@ export default function codexUsage(pi: ExtensionAPI): void {
     loadSnapshots();
     state.presentation = ctx.mode === "rpc" ? getPresentation(pi) : undefined;
     updateUsageStatus(ctx, state);
-    void pollGemini(ctx, state);
+    updateGemini(ctx, state, false);
   });
 
   pi.on("before_provider_request", (_event, ctx) => {
@@ -644,15 +715,19 @@ export default function codexUsage(pi: ExtensionAPI): void {
 
   pi.on("model_select", (_event, ctx) => {
     updateUsageStatus(ctx, state);
-    void pollGemini(ctx, state);
+    // Each Antigravity answer starts a server. On Windows a start takes several cores for up to half a minute, so the
+    // question waits until a turn has settled rather than delay the conversation's own first server.
+    updateGemini(ctx, state, process.platform !== "win32");
   });
   pi.on("agent_settled", (_event, ctx) => {
     updateUsageStatus(ctx, state);
-    void pollGemini(ctx, state);
+    updateGemini(ctx, state);
   });
   pi.on("turn_end", (_event, ctx) => {
     updateUsageStatus(ctx, state);
-    void pollGemini(ctx, state);
+    // By the end of the first model call the conversation's own Antigravity server is running, so a long first turn
+    // needn't wait until it settles for the gauges.
+    updateGemini(ctx, state);
   });
   pi.on("session_tree", (_event, ctx) => updateUsageStatus(ctx, state));
   pi.on("session_compact", (_event, ctx) => updateUsageStatus(ctx, state));

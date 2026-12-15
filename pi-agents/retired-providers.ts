@@ -1,9 +1,8 @@
 /**
- * Providers no longer offered, each with the provider that runs the same model ids now. Gemini on a Google plan ran
- * through Google's Antigravity server (antigravity-acp) before Pi's own plan sign-in (google-ai-ultra) replaced it;
- * conversations, helpers, scheduled jobs and remembered choices saved before then still name the old provider.
+ * Providers no longer offered, each with the provider that runs the same model ids now: conversations, helpers,
+ * scheduled jobs and remembered choices saved before a provider was retired still name it. None at present.
  */
-const RETIRED_PROVIDERS: Readonly<Record<string, string>> = { "antigravity-acp": "google-ai-ultra" };
+const RETIRED_PROVIDERS: Readonly<Record<string, string>> = {};
 
 /** The provider that runs a saved model now. */
 export const currentProvider = (provider: string): string => RETIRED_PROVIDERS[provider] ?? provider;

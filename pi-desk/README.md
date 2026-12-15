@@ -96,11 +96,13 @@ and prompt shaping apply through the configured native provider, including child
 sessions and compaction requests. No Claude Code executable or wrapper is used;
 API-key requests and other providers keep their native transport.
 
-Gemini on a Google AI Ultra subscription uses Pi's own plan sign-in (provider `google-ai-ultra`). Sign in per
-computer from **Model accounts**; the sign-in lasts 7 days, and Google's notice beside its link says that plan
-requests fall under its Unpaid Services terms. Its models are listed in place of the same models on a Gemini API key,
-and a conversation saved on the retired Antigravity provider (`antigravity-acp`) resumes on the plan's copy of its
-model. Google offers no way to read the plan's remaining allowance, so Gemini has no allowance gauge.
+Gemini on a Google AI Ultra subscription runs two ways, each on its own allowance, and both are listed. Pi's own plan
+sign-in (provider `google-ai-ultra`) draws on the allowance Google gives eligible third-party apps; the sign-in lasts
+7 days, Google's notice beside its link says that plan requests fall under its Unpaid Services terms, and its gauge
+shows Google's monthly readout. Google's Antigravity server (provider `antigravity-acp`,
+[`pi-antigravity`](../pi-antigravity/README.md)) draws on Antigravity's own allowance, shown as its 5-hour and
+weekly windows. Sign in to each per computer from **Model accounts**. Their models are listed in place of the same
+models on a Gemini API key.
 
 Claude uses Pi's native thinking levels, tools and model request handling, and
 compacts the way Claude Code does (`pi-compaction-context`). Codex Fast/Ultrafast, Wire transport and encrypted compaction remain

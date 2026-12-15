@@ -57,9 +57,10 @@ broken: stop and tell Jordan what failed in one plain sentence.
 
 # Following Pi
 
-Jordan decided (13 Dec 2026) that each new Pi and Claude sign-in release is
-reviewed before Desk is released with it. `.github/workflows/pi-update.yml`
-proposes the pins on one `updates/pi-<pi>-auth-<auth>` branch per version pair,
+Jordan decided (13 Dec 2026) that each new Pi, Claude sign-in and Antigravity
+provider release is reviewed before Desk is released with it.
+`.github/workflows/pi-update.yml` proposes the pins on one
+`updates/pi-<pi>-auth-<auth>-acp-<acp>` branch per set of versions,
 runs CI there and opens a review issue; it never pushes to main or releases.
 Open the PR from the issue (the workflow's token cannot). If CI fails after the
 push, fix it on that branch and dispatch CI there; scheduled checks leave

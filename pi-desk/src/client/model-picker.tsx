@@ -10,16 +10,16 @@ type Model = SessionSnapshot["models"][number];
 const modelKey = (model: Model) => `${model.provider}:${model.id}`;
 const providerNames: Record<string, string> = {
 	anthropic: "Anthropic", "openai-codex": "OpenAI Codex", openai: "OpenAI API",
-	google: "Gemini API key", "google-gemini-cli": "Google Gemini", "google-ai-ultra": "Gemini (Google AI plan)", "github-copilot": "GitHub Copilot",
+	google: "Gemini API key", "google-gemini-cli": "Google Gemini", "google-ai-ultra": "Gemini (Google AI plan)", "antigravity-acp": "Gemini (Antigravity)", "github-copilot": "GitHub Copilot",
 };
 /**
  * Pi's "google" provider runs Gemini on an API key, billed per token, and a free key is refused for newer models
- * ("limit: 0" for Gemini 4); Pi's Google AI plan sign-in (google-ai-ultra) runs the same models within the
- * subscription. Where several offer a model only the first signed-in copy in this order is listed, and a choice of
- * another copy, even one whose provider is no longer signed in, becomes that one. A choice remembered from the retired
- * Antigravity provider (antigravity-acp) becomes the plan's copy too. Undefined when no copy of the model is in models.
+ * ("limit: 0" for Gemini 4); Pi's Google AI plan sign-in (google-ai-ultra) and Antigravity's server (antigravity-acp)
+ * run the same models within the subscription, each on its own allowance, so both are listed. Where they offer a model
+ * the API key's copy is not listed, and a choice of it, even one whose provider is no longer signed in, becomes the
+ * first plan copy in this order. Undefined when no copy of the model is in models.
  */
-const PLAN_COPIES: Record<string, string[]> = { google: ["google-ai-ultra"], "antigravity-acp": ["google-ai-ultra"] };
+const PLAN_COPIES: Record<string, string[]> = { google: ["google-ai-ultra", "antigravity-acp"] };
 export function planCopy(models: readonly Model[], model: Pick<Model, "provider" | "id"> | undefined): Model | undefined {
 	if (!model) return undefined;
 	for (const provider of [...PLAN_COPIES[model.provider] ?? [], model.provider]) {
