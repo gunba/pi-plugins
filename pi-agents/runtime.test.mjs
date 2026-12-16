@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateToolArguments } from "@earendil-works/pi-ai";
 import { createEventBus, initTheme, SessionManager } from "@earendil-works/pi-coding-agent";
-import { PartyStore } from "./store.ts";
+import { LEASE_MS, PartyStore } from "./store.ts";
 import { PartyOperations } from "./operations.ts";
 import party, { deliveredPartyIds, PARTY_MESSAGE } from "./index.ts";
 import { primaryAgents } from "./primary.ts";
@@ -118,6 +118,29 @@ test("a reopened conversation starts on messages that asked to wake it while it 
 	assert.equal(b.sent.length, 1);
 	assert.match(b.sent[0].message.content, /Sent while it was closed/);
 	assert.equal(b.sent[0].options.triggerTurn, true);
+});
+
+test("a conversation restarted after its process was killed can message once the old registration lapses", async t => {
+	// systemd-oomd killed Desk and its conversations, which Desk restarted 10 seconds later. Each new process was refused
+	// the registration the killed one still held, never tried again, and could not send: "no longer owned".
+	environment(t);
+	t.mock.timers.reset(); t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+	const directory = join(process.env.PI_CODING_AGENT_DIR, "party");
+	const killed = new PartyStore(directory);
+	killed.register("restored", "killed-process", "restored");
+	killed.close();
+	const a = harness(t, "peer"), b = harness(t, "restored");
+	await a.emit("session_start"); await b.emit("session_start");
+	await assert.rejects(b.call("agent_send", { to: "peer", message: "Too soon", wake: true }), /no longer owned/);
+	// The killed process's last heartbeat is now older than its lease.
+	const later = new PartyStore(directory, () => Date.now() - LEASE_MS - 1_000);
+	later.touch("restored", "killed-process", "idle");
+	later.close();
+	t.mock.timers.tick(10_000);
+	await b.call("agent_send", { to: "peer", message: "The rotation is ready.", wake: true });
+	t.mock.timers.tick(10_000);
+	assert.equal(a.sent.length, 1);
+	assert.match(a.sent[0].message.content, /The rotation is ready\./);
 });
 
 test("a message without wake that queued while closed waits for the next turn", async t => {

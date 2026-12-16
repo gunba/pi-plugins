@@ -7,7 +7,7 @@ import { Type } from "typebox";
 import { ensureWorkUi, safeWorkText, type WorkUiSource } from "../pi-work-ui/index.ts";
 import { isManagedChild } from "../pi-work-coordination/index.ts";
 import { nativePromptPreparing } from "../pi-work-coordination/native-queue.ts";
-import { FOR_WATCH, INLINE_FILE_BYTES, LEASE_MS, MAX_MESSAGE_FILE_BYTES, MAX_MESSAGE_FILES, MESSAGE_PARTS, PartyStore, sendNames, type Member, type MessageFile, type PartyMessage } from "./store.ts";
+import { FOR_WATCH, INLINE_FILE_BYTES, LEASE_MS, REGISTRATION_HELD, MAX_MESSAGE_FILE_BYTES, MAX_MESSAGE_FILES, MESSAGE_PARTS, PartyStore, sendNames, type Member, type MessageFile, type PartyMessage } from "./store.ts";
 import { PartyChat } from "./chat.ts";
 import { renderPartyNotice } from "./render.ts";
 import { getPresentation } from "../pi-ui/index.ts";
@@ -52,6 +52,7 @@ export default function party(pi: ExtensionAPI): void {
 	let session = "";
 	let watcher: FSWatcher | undefined;
 	let timer: ReturnType<typeof setInterval> | undefined;
+	let joining: ReturnType<typeof setTimeout> | undefined;
 	let inFlight = new Set<string>();
 	const revoked = new Set<string>();
 	let signature = "";
@@ -236,14 +237,29 @@ export default function party(pi: ExtensionAPI): void {
 		source = ui.source("messages");
 		// Desk's background processes (watch programs) are not agents: nothing may message them or start their turns.
 		if (process.env.PI_DESK_BACKGROUND) return;
+		registerAgent();
+	});
+	/**
+	 * Registers this process as the conversation's agent. A process that was killed, as when the computer ran out of
+	 * memory, keeps its registration until its lease lapses, and Desk restarts the conversation sooner than that; so
+	 * while the registration is held, or the database busy, it is tried again every 10 seconds.
+	 */
+	const registerAgent = () => {
+		clearTimeout(joining); joining = undefined;
+		if (stopped || !ctx) return;
 		safely(() => {
-			database().register(session, owner, label(), ctx!.cwd, child ? "child" : "session", ctx!.sessionManager.getSessionFile());
+			try { database().register(session, owner, label(), ctx!.cwd, child ? "child" : "session", ctx!.sessionManager.getSessionFile()); }
+			catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				if (message === REGISTRATION_HELD || /database is locked/i.test(message)) { joining = setTimeout(registerAgent, 10_000); joining.unref(); }
+				throw error;
+			}
 			if (!child) { armed = true; database().setDelivery(session, owner, armed); }
 			database().admit(session, owner, deliveredPartyIds(ctx!.sessionManager.getBranch()));
 			bindRemote();
 			startTransport(); publish();
 		});
-	});
+	};
 	pi.on("session_tree", (_event, context) => {
 		chat?.close();
 		// Pi navigates only while idle, so a message sent and not yet read was added to the branch left behind. It goes again
@@ -262,6 +278,7 @@ export default function party(pi: ExtensionAPI): void {
 		remote?.close(); remote = undefined;
 		providePrimaryAgents(session, undefined);
 		stopped = true; armed = false; preparingPrompt = false; stopTransport();
+		clearTimeout(joining); joining = undefined;
 		try { store?.release(session, owner); }
 		finally { lifecycle?.close(); lifecycle = undefined; store?.close(); store = undefined; source?.dispose(); source = undefined; ctx = undefined; inFlight.clear(); }
 	});

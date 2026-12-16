@@ -7,6 +7,8 @@ import { agentId, nativeId, networkMembers, remoteMember, remoteMessage, NETWORK
 	type DeliveryReceipt, type NetworkMember } from "./network.ts";
 
 export const LEASE_MS = 45_000;
+/** register's refusal while another process's registration of the same conversation is within its lease. */
+export const REGISTRATION_HELD = "This session is already connected from another Pi process.";
 /**
  * Acting for a watch's conversation: Desk's process for watch programs (pi-desk program-runner.ts) sends agent messages
  * for the conversation that owns the watch, which need not be open, so it has no owner to prove itself with.
@@ -505,7 +507,7 @@ export class PartyStore {
 			const old = this.member(session);
 			// A conversation Desk is restarting has released its old process; its replacement takes the registration over.
 			if (old && old.owner !== owner && old.heartbeat > this.now() - LEASE_MS && old.state !== "restarting")
-				throw Error("This session is already connected from another Pi process.");
+				throw Error(REGISTRATION_HELD);
 			this.db.prepare(`INSERT INTO members
 				(session,room,epoch,label,owner,heartbeat,seen,state,wakes,agent_epoch,cwd,description,kind,delivery)
 				VALUES (?1,'',?2,?3,?4,?5,?5,'idle',0,?6,?7,'',?8,0)
