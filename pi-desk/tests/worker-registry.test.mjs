@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +12,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import { serveWorker } from "../src/host/worker-runtime.ts";
 import { WorkerChannel } from "../src/host/worker-channel.ts";
-import { attachWorker, readWorkerRecord, waitWorkerStopped, workerLease, writeWorkerFile } from "../src/host/worker-registry.ts";
+import { attachWorker, readWorkerBootstrap, readWorkerRecord, waitWorkerStopped, workerLease, writeWorkerFile } from "../src/host/worker-registry.ts";
 
 const source = name => new URL(`../src/host/${name}.ts`, import.meta.url).href;
 async function waitFixtureExit(pid) {
@@ -270,6 +270,23 @@ test("a launch PID now held by another program does not block a relaunch", { tim
 		await assert.rejects(attachWorker(root, { cwd: root }, () => {}, () => {}, { module: join(root, "missing-worker.mjs"), timeout: 5000 }),
 			error => !/unconfirmed/.test(error.message) && /stopped during launch/.test(error.message));
 	} finally { other.kill(); await rm(root, { recursive: true, force: true }); }
+});
+
+test("a stopped worker's PID now held by another Node process does not block reopening", { timeout: 20000 }, async t => {
+	// On Windows a closed conversation's worker PID went to another conversation's worker, and the conversation could
+	// not be reopened: "The previous worker launch is still unconfirmed".
+	const root = await mkdtemp(join(tmpdir(), "desk-worker-stopped-pid-"));
+	const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore", windowsHide: true });
+	t.after(async () => { other.kill(); await rm(root, { recursive: true, force: true }); });
+	writeWorkerFile(root, "bootstrap.json", { version: 1, instance: randomUUID(), secret: randomBytes(32).toString("hex"), options: { cwd: root }, pid: other.pid });
+	const runtime = await serveWorker(root, async () => { throw new Error("Native loading was not requested."); });
+	await runtime.stop();
+	assert.equal(readWorkerBootstrap(root)?.exited, true);
+	// As the worker would have exited by now.
+	const past = new Date(Date.now() - 60_000);
+	await utimes(join(root, "bootstrap.json"), past, past);
+	await assert.rejects(attachWorker(root, { cwd: root }, () => {}, () => {}, { module: join(root, "missing-worker.mjs"), timeout: 5000 }),
+		error => !/unconfirmed/.test(error.message) && /stopped during launch/.test(error.message));
 });
 
 test("a worker reports in before it loads the Pi SDK", async () => {

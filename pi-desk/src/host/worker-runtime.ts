@@ -88,6 +88,9 @@ export async function serveWorker(directory: string, factory: (send: (message: W
 		try { if (engineJob && !nativeClosed) await (await engineJob).close(); } catch (error) { errors.push(error); }
 		try { await endpoint?.close(true); } catch (error) { errors.push(error); }
 		try { removeWorkerRecord(directory, bootstrap.instance); } catch (error) { errors.push(error); }
+		// Read again: the host adds the PID after the launch, perhaps after this worker read it.
+		try { const current = readWorkerBootstrap(directory); if (current?.instance === bootstrap.instance) writeWorkerFile(directory, "bootstrap.json", { ...current, exited: true }); }
+		catch (error) { errors.push(error); }
 		finally { lease.close(); }
 		if (errors.length) throw new AggregateError(errors, "Worker shutdown encountered errors.");
 	})().then(resolveClosed, error => { reportFailure(error); rejectClosed(error); throw error; });

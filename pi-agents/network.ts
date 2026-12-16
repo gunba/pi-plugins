@@ -135,8 +135,14 @@ export function operationResult(value: unknown): OperationResult {
 	}
 	return result;
 }
+/**
+ * The members another computer can name, with what it is told about them. Pi takes any session ID (an Idea Arena run
+ * named its sessions with 32 hex digits), but other computers accept only UUIDs, and Desks before 0.5.498 refused
+ * the whole directory for one such member, which dropped the link.
+ */
 export function networkMembers(members: Member[], now: number, lease: number): NetworkMember[] {
-	return members.map(({ owner: _owner, computer: _computer, heartbeat, ...member }) => ({ ...member,
+	return members.filter(member => uuid(member.session) && uuid(member.epoch) && uuid(member.agent_epoch))
+		.map(({ owner: _owner, computer: _computer, heartbeat, ...member }) => ({ ...member,
 		label: member.label.slice(0, 120), cwd: member.cwd.slice(0, 4096), description: member.description.slice(0, 1600),
 		// A running member's seen changes with every heartbeat; it is sent only once closed, so the directory changes only when membership does.
 		...heartbeat > now - lease ? { state: member.state, seen: 0 } : { state: "offline", seen: member.seen } })).sort((a, b) => a.session.localeCompare(b.session));

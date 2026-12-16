@@ -281,6 +281,24 @@ test("another computer's directory may list a conversation Desk is restarting", 
 	assert.deepEqual(a.computers().map(known => [known.id, known.state]), [[computer, "connected"]]);
 });
 
+test("a conversation whose session ID isn't a UUID doesn't drop the link to another computer", t => {
+	// An Idea Arena run named its Pi sessions with 32 hex digits, and the work laptop refused this computer's whole
+	// directory for them: "Invalid party agent identity".
+	const { a, b } = fixture(t), named = randomUUID(), odd = randomUUID().replaceAll("-", "");
+	b.register(named, "owner", "Named");
+	b.register(odd, "owner", "Odd");
+	const directory = b.networkDirectory();
+	assert.deepEqual(directory.map(peer => peer.session), [named]);
+	// A Desk before the fix still sends such members.
+	const computer = randomUUID();
+	a.cacheDirectory(computer, [...directory, { ...directory[0], session: odd }]);
+	assert.deepEqual(a.computers().map(known => [known.id, known.state]), [[computer, "connected"]]);
+	assert.ok(a.discover("Named").agents.some(agent => agent.session === agentId(computer, named)));
+	// Its messages would be refused the same way.
+	assert.throws(() => a.send(odd, "owner", agentId(computer, named), "Hello", false), /isn't a UUID/);
+	assert.deepEqual(a.outgoing(computer), []);
+});
+
 test("discovery finds agents by their computer's name", t => {
 	// Searching for the work laptop's name found none of its conversations.
 	const { a, b } = fixture(t), local = randomUUID(), remote = randomUUID(), laptop = randomUUID();

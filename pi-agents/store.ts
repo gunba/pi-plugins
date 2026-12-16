@@ -316,7 +316,8 @@ export class PartyStore {
 	}
 	cacheDirectory(computer: string, input: unknown): void {
 		if (!Array.isArray(input) || input.length > NETWORK_LIMIT) throw Error("Invalid party directory.");
-		const peers = input.map(value => remoteMember(computer, value, this.now()));
+		// One member this Desk can't read is left out, rather than refusing the directory and the link with it.
+		const peers = input.flatMap(value => { try { return [remoteMember(computer, value, this.now())]; } catch { return []; } });
 		if (new Set(peers.map(peer => peer.session)).size !== peers.length) throw Error("Duplicate party agent.");
 		this.tx(() => {
 			this.db.prepare("DELETE FROM network_members WHERE computer=?").run(computer);
@@ -333,7 +334,9 @@ export class PartyStore {
 		let size = 256;
 		const parts = this.computerSupports(computer, MESSAGE_PARTS);
 		for (const message of messages) {
-			if (this.messageCurrent(message)) {
+			if (!uuid(message.sender) || !uuid(message.sender_epoch)) this.db.prepare("UPDATE network_messages SET status='failed',error=? WHERE message=?")
+				.run("This conversation's ID isn't a UUID, so other computers can't take messages from it.", message.id);
+			else if (this.messageCurrent(message)) {
 				// Files go in parts the recipient asks for; to an older Desk, inside a packet of the message's own.
 				const headers = this.fileHeaders(message.id), inline = headers.length > 0 && !parts;
 				if (inline && headers.reduce((total, file) => total + file.size, 0) > INLINE_FILE_BYTES) {
@@ -654,6 +657,9 @@ export class PartyStore {
 				recipient: peer.session, recipient_epoch: peer.agent_epoch, text, created: this.now(), wake: wake ? 1 : 0, kind: "message", invite_room: "",
 			};
 			if (peer.computer && Buffer.byteLength(JSON.stringify(message)) > MAX_NETWORK_PACKET - 1024) throw Error("Message exceeds the encrypted transport limit.");
+			// Other computers refuse the packet, and the link with it, for a sender they can't name (networkMembers).
+			if (peer.computer && (!uuid(session) || !uuid(self.agent_epoch)))
+				throw Error("This conversation's ID isn't a UUID, so other computers can't take messages from it.");
 			this.insertMessage(message);
 			this.insertFiles(message.id, files);
 			if (peer.computer) this.db.prepare("INSERT INTO network_messages (message,computer,status) VALUES (?,?,'queued')").run(message.id, peer.computer);

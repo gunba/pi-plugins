@@ -29,6 +29,8 @@ export interface WorkerBootstrap {
 	/** Linux: the process start time in clock ticks since boot, so a reused PID is not mistaken for this worker. */
 	started?: number;
 	failed?: boolean;
+	/** Set by the worker as it stops cleanly, just before it gives up its lease and exits. */
+	exited?: boolean;
 }
 export interface WorkerRecord extends WorkerEndpointAddress {
 	version: 1;
@@ -125,6 +127,18 @@ function workerGone(directory: string, pid: number, file: "bootstrap.json" | "wo
 	catch { return true; }
 }
 
+/**
+ * When a recorded worker has certainly stopped, whatever process has its PID now: Windows gives a stopped worker's PID
+ * to other Node processes within hours, often another conversation's worker, which processImage can't tell apart.
+ * A worker takes its actor lease as it starts and keeps it until it stops, so with the lease free, one launched or
+ * recorded STARTING_MS ago has stopped; one that marked its launch record as it stopped cleanly has exited EXIT_MS
+ * later. Until then its PID is still checked, so a relaunch waits for the process to end.
+ */
+const STARTING_MS = 10 * 60_000, EXIT_MS = 30_000;
+function olderThan(directory: string, file: "bootstrap.json" | "worker.json", ms: number): boolean {
+	try { return statSync(join(directory, file)).mtimeMs < Date.now() - ms; } catch { return false; }
+}
+
 /** One launch or authenticated adoption under an OS-backed launch lease. */
 export async function attachWorker(directory: string, options: WorkerInit, receive: (message: WorkerMessage) => void,
 	disconnected: (error?: WorkerConnectionError) => void, settings: { module?: string; runtimeDirectory?: string; timeout?: number; adoptOnly?: boolean; expectedInstance?: string } = {}): Promise<WorkerAttachment> {
@@ -145,13 +159,15 @@ export async function attachWorker(directory: string, options: WorkerInit, recei
 				if (!vacant(directory)) throw new WorkerUnresponsiveError(`Its earlier process is still running but did not answer (${
 					(error instanceof Error ? error.message : String(error)).replace(/\.$/, "").replace(/^[A-Z](?=[a-z])/, letter => letter.toLowerCase())}), so Desk did not start another beside it.`);
 				if (settings.adoptOnly) throw new WorkerConnectionError("The existing worker could not be adopted; no replacement was started.");
-				if (!workerGone(directory, previous.pid, "worker.json", bootstrap.started)) throw new WorkerConnectionError("The previous worker process is still present; no replacement was started.");
+				if (!olderThan(directory, "worker.json", STARTING_MS) && !workerGone(directory, previous.pid, "worker.json", bootstrap.started))
+					throw new WorkerConnectionError("The previous worker process is still present; no replacement was started.");
 				removeWorkerRecord(directory, previous.instance);
 			}
 		}
 		if (settings.adoptOnly) throw new WorkerConnectionError("No existing worker endpoint was found; no worker was started.");
 		const pending = readWorkerBootstrap(directory);
-		if (!vacant(directory) || pending && !pending.failed && (!pending.pid || !workerGone(directory, pending.pid, "bootstrap.json", pending.started)))
+		const stopped = pending && olderThan(directory, "bootstrap.json", pending.exited ? EXIT_MS : STARTING_MS);
+		if (!vacant(directory) || pending && !pending.failed && !stopped && (!pending.pid || !workerGone(directory, pending.pid, "bootstrap.json", pending.started)))
 			throw new WorkerConnectionError("The previous worker launch is still unconfirmed; it was not repeated.");
 		const bootstrap: WorkerBootstrap = { version: 1, instance: randomUUID(), secret: randomBytes(32).toString("hex"),
 			options: { ...options, runtimeDirectory: settings.runtimeDirectory } };
