@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { copyDraftAttachments, draftAttachments, type DraftFile } from "./attachments.tsx";
+import { copyDraftAttachments, draftAttachments, QUESTION_FILES, type DraftFile } from "./attachments.tsx";
 
 const textKey = (id: string) => `pi-desk:draft:${id}`;
 const receiptKey = (id: string) => `pi-desk:submission:${id}`;
@@ -8,7 +8,8 @@ interface Draft { id: string; text: string; files: DraftFile[]; uncertain: boole
 export async function savedDrafts(available: string[]): Promise<Draft[]> {
 	const files = await draftAttachments(), keys = new Set(files.keys());
 	for (const key of Object.keys(localStorage)) if (key.startsWith("pi-desk:draft:")) keys.add(key.slice("pi-desk:draft:".length));
-	return [...keys].filter(key => !available.includes(key)).map(id => ({
+	// A question's files belong to its form, not to a conversation's message draft.
+	return [...keys].filter(key => !available.includes(key) && !key.startsWith(QUESTION_FILES)).map(id => ({
 		id, text: localStorage.getItem(textKey(id)) ?? "", files: files.get(id) ?? [], uncertain: !!localStorage.getItem(receiptKey(id)),
 	})).filter(draft => draft.text || draft.files.length);
 }

@@ -105,9 +105,12 @@ export interface UiTextInput {
 }
 export interface UiConfirmation { kind: "confirm"; title: string; message: string }
 export type UiInteraction = UiQuestion | UiTextInput | UiConfirmation;
+/** A file the user attached to an answer, saved on the computer the conversation runs on. */
+export type UiFile = { name: string; path: string; size: number; mimeType: string };
+/** Hosts that can take files give a question's answer files; other interactions never have them. */
 export type UiAnswer =
-	| { kind: "selection"; selections: string[]; comment?: string }
-	| { kind: "freeform"; text: string }
+	| { kind: "selection"; selections: string[]; comment?: string; files?: UiFile[] }
+	| { kind: "freeform"; text: string; files?: UiFile[] }
 	| { kind: "confirm"; confirmed: boolean };
 export type UiResource = {
 	path: string; title: string; kind: "context" | "skill" | "prompt" | "extension";

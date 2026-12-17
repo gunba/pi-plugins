@@ -11,6 +11,7 @@ import {
 	PRESENTATION_DISCOVER,
 	type Presentation,
 	type UiAnswer,
+	type UiFile,
 	type UiInteraction,
 	type UiValue,
 	type UiView,
@@ -419,11 +420,13 @@ export function validateAnswer(form: UiInteraction, input: unknown): UiAnswer | 
 		if (answer.kind !== "confirm" || typeof answer.confirmed !== "boolean") throw new Error("Choose confirm or cancel.");
 		return { kind: "confirm", confirmed: answer.confirmed };
 	}
+	const files = answerFiles(form, answer.files);
 	if (answer.kind === "freeform") {
 		if (form.kind === "question" && !form.allowFreeform) throw new Error("Choose one of the listed options.");
 		if (typeof answer.text !== "string" || answer.text.length > 1_000_000) throw new Error("Invalid text answer.");
-		if (form.kind === "question" && !answer.text.trim()) throw new Error("Enter an answer.");
-		return { kind: "freeform", text: answer.text };
+		// Files alone answer a question, such as a screenshot it asked for.
+		if (form.kind === "question" && !answer.text.trim() && !files.files) throw new Error("Enter an answer.");
+		return { kind: "freeform", text: answer.text, ...files };
 	}
 	if (form.kind !== "question" || answer.kind !== "selection" || !Array.isArray(answer.selections)) throw new Error("Invalid selection.");
 	const selections = [...new Set(answer.selections)];
@@ -436,6 +439,14 @@ export function validateAnswer(form: UiInteraction, input: unknown): UiAnswer | 
 	}
 	return {
 		kind: "selection", selections: selections as string[],
-		...(typeof answer.comment === "string" ? { comment: answer.comment } : {}),
+		...(typeof answer.comment === "string" ? { comment: answer.comment } : {}), ...files,
 	};
+}
+/** An answer's files, which the worker sets from the app's uploads (DeskEngine.withFiles); only questions take them. */
+function answerFiles(form: UiInteraction, value: unknown): { files?: UiFile[] } {
+	if (value === undefined) return {};
+	if (form.kind !== "question") throw new Error("Only a question's answer can have files attached.");
+	if (!Array.isArray(value) || value.some(file => !file || typeof file !== "object" || typeof file.name !== "string" || typeof file.path !== "string"
+		|| !Number.isSafeInteger(file.size) || typeof file.mimeType !== "string")) throw new Error("Invalid attached files.");
+	return value.length ? { files: (value as UiFile[]).map(({ name, path, size, mimeType }) => ({ name, path, size, mimeType })) } : {};
 }

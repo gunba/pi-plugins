@@ -96,7 +96,11 @@ export function commandFrom(value: unknown): WorkerCommand | UploadCommand {
 				...(context ? { context: { mode: "portable", leaf: string(context.leaf, 100) } as const } : {}) };
 		}
 		case "thinking": return { kind: data.kind, level: string(data.level, 30) };
-		case "answer": return { kind: data.kind, id: string(data.id, 100), answer: data.answer };
+		case "answer": {
+			// An answer's files come only from its uploads (attachments), which the conversation's process looks up.
+			const answer = data.answer && typeof data.answer === "object" ? { ...data.answer as Record<string, unknown>, files: undefined } : data.answer;
+			return { kind: data.kind, id: string(data.id, 100), answer };
+		}
 		case "action":
 			if (!Number.isSafeInteger(data.revision) || Number(data.revision) < 0) throw new Error("Invalid view revision.");
 			return { kind: data.kind, view: string(data.view, 200), revision: Number(data.revision),

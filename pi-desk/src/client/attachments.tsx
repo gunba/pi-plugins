@@ -62,6 +62,23 @@ export async function copyDraftAttachments(source: string, target: string, commi
 	});
 	dispatchEvent(new CustomEvent("pi-desk:draft-changed", { detail: target }));
 }
+/** Where an unanswered question's attached files are saved on this device, by the form's draft key. */
+export const QUESTION_FILES = "question:";
+/** Deletes the attached files saved for questions that `keep`, given the form's draft key, doesn't keep. */
+export async function forgetQuestionFiles(keep: (draftKey: string) => boolean): Promise<void> {
+	const transaction = await draftTransaction("readwrite");
+	await new Promise<void>((resolve, reject) => {
+		const store = transaction.objectStore("attachments"), cursor = store.openCursor();
+		cursor.onsuccess = () => {
+			const value = cursor.result;
+			if (!value) return;
+			if (typeof value.key === "string" && value.key.startsWith(QUESTION_FILES) && !keep(value.key.slice(QUESTION_FILES.length))) value.delete();
+			value.continue();
+		};
+		transaction.oncomplete = () => resolve();
+		transaction.onabort = transaction.onerror = () => reject(transaction.error ?? new Error("Cannot tidy saved attachments."));
+	});
+}
 export const encoded = (blob: Blob): Promise<string> => new Promise((resolve, reject) => {
 	const reader = new FileReader();
 	reader.onload = () => resolve(String(reader.result).split(",")[1]!);

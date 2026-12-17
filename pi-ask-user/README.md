@@ -37,6 +37,10 @@ and stopping or interrupting a run leaves it open. It is asked again under its I
 it doesn't keep the conversation from sleeping either: while the conversation is closed in Desk's sidebar, Desk keeps
 the question on screen, and an answer reopens the conversation and reaches the agent once the question is asked again.
 
+In Desk the user can attach files to an answer while the conversation is open (up to eight, 8 MiB each), or answer
+with files alone. The answer lists them by the paths Desk saved them to, in the same form as a message's attachments,
+and includes pictures (PNG, JPEG, GIF, WebP) fitted to Pi's image limits when the model takes images.
+
 In the terminal the question opens as an overlay. `PI_ASK_USER_DISPLAY_MODE=inline`
 shows it in place instead. `alt+o` hides and reopens the overlay and `ctrl+g` toggles
 the optional comment; `PI_ASK_USER_OVERLAY_TOGGLE_KEY` and

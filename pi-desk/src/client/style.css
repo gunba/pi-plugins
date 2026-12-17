@@ -1432,6 +1432,10 @@ details[open] > summary:before {
 .dialog-actions button {
   min-width: 95px;
 }
+.dialog-actions .attach-answer { margin-right: auto; }
+.question-form.file-drop { outline: 2px dashed var(--accent); background: var(--accent-soft); }
+.question-form .attachments { padding: 10px 0 0; }
+.question-form .upload-progress { margin: 4px 0; }
 .choices {
   display: flex;
   flex-direction: column;

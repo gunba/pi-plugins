@@ -33,7 +33,7 @@ import { TranscriptFeed } from "./transcript-feed.ts";
 import { recoverReference } from "./references.ts";
 import type { ReferenceOrigin } from "../shared/references.ts";
 import { installIntegrations } from "./integrations.ts";
-import { Attachments } from "./attachments.ts";
+import { Attachments, answerAttachments } from "./attachments.ts";
 import { ArtifactStore } from "../../../pi-output-budget/extensions/artifacts.ts";
 import type { UiTranscriptSource, UiTranscriptHandle } from "../../../pi-ui/index.ts";
 import { materializeSession } from "./session-storage.ts";
@@ -674,9 +674,23 @@ export class DeskEngine {
 		});
 	}
 
+	/**
+	 * An answer from the app names its attached files by upload ID; the agent gets them as files saved on this computer.
+	 * Files are taken only from those IDs, never from paths the app sends.
+	 */
+	private withFiles(answer: unknown): unknown {
+		if (!answer || typeof answer !== "object") return answer;
+		const ids = answerAttachments(answer);
+		const { attachments: _ids, files: _files, ...rest } = answer as Record<string, unknown>;
+		const session = this.runtime?.session;
+		if (!ids.length) return rest;
+		if (!session) throw new Error("Session is unavailable.");
+		return { ...rest, files: new Attachments(getAgentDir(), this.attachmentScope ?? session.sessionId).describe(ids) };
+	}
+
 	async command(generation: string, command: WorkerCommand): Promise<unknown> {
 		if (generation !== this.presentation.generation) throw new StaleGeneration();
-		if (command.kind === "answer") { this.presentation.answer(command.id, command.answer); return; }
+		if (command.kind === "answer") { this.presentation.answer(command.id, this.withFiles(command.answer)); return; }
 		if (this.closed || this.replacing) throw new Error("Session is unavailable.");
 		// These reads depend on the owned native branch, not a running agent.
 		switch (command.kind) {

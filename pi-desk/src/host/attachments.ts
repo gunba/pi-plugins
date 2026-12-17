@@ -4,6 +4,15 @@ import { extname, join } from "node:path";
 import { imageDamage } from "../../../pi-output-budget/extensions/image-check.ts";
 import { CHUNK_BYTES, FILE_COUNT, FILE_LIMIT, MESSAGE_FILE_LIMIT, type Attachment, type UploadCommand } from "../shared/attachments.ts";
 import { atomicJson } from "../../manage/store.ts";
+import type { UiFile } from "../../../pi-ui/index.ts";
+
+/** The upload IDs an answer from the app names, which the worker turns into the answer's files (UiAnswer files). */
+export function answerAttachments(answer: unknown): string[] {
+	const ids = answer && typeof answer === "object" ? (answer as { attachments?: unknown }).attachments : undefined;
+	if (ids === undefined) return [];
+	if (!Array.isArray(ids) || ids.some(id => typeof id !== "string")) throw new Error("Invalid attachments.");
+	return ids as string[];
+}
 
 interface Stored extends Attachment { created: number; ready: boolean; used: boolean }
 const ID = /^[a-f0-9]{64}$/;
@@ -154,6 +163,10 @@ export class Attachments {
 	retain(ids: string[]): void {
 		const files = this.files(ids);
 		for (const file of files) { file.used = true; this.save(file); }
+	}
+	/** The files as an answer gives them to the agent. */
+	describe(ids: string[]): UiFile[] {
+		return this.files(ids).map(file => ({ name: file.name, path: this.path(file), size: file.size, mimeType: file.mimeType }));
 	}
 	prepare(ids: string[], imagesSupported: boolean) {
 		const files = this.files(ids);

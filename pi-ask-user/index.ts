@@ -5,8 +5,9 @@
  * and a custom box border instead of manual ANSI box drawing.
  */
 
+import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import type { AgentToolResult, ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
-import { getAgentDir, getMarkdownTheme, getShellConfig, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, getMarkdownTheme, getShellConfig, resizeImage, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { spawn, type ChildProcess } from "node:child_process";
 import { Type } from "typebox";
 import {
@@ -31,9 +32,10 @@ import {
 } from "@earendil-works/pi-tui";
 import { renderSingleSelectRows } from "./single-select-layout.ts";
 import { shellInput, type Shell } from "../pi-watch/common.ts";
-import { getPresentation } from "../pi-ui/index.ts";
+import { getPresentation, type UiFile } from "../pi-ui/index.ts";
 
 import { stripVTControlCharacters } from "node:util";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 
@@ -88,15 +90,18 @@ interface AskParams {
    wait?: boolean;
 }
 
+/** files: what the user attached in Desk, saved on the computer the conversation runs on. */
 type AskResponse =
    | {
       kind: "selection";
       selections: string[];
       comment?: string;
+      files?: UiFile[];
    }
    | {
       kind: "freeform";
       text: string;
+      files?: UiFile[];
    };
 
 interface AskToolDetails {
@@ -162,23 +167,50 @@ function normalizeOptionalComment(text: string | null | undefined): string | und
    return trimmed ? trimmed : undefined;
 }
 
-function createFreeformResponse(text: string | null | undefined): AskResponse | null {
-   const trimmed = text?.trim();
-   return trimmed ? { kind: "freeform", text: trimmed } : null;
+function createFreeformResponse(text: string | null | undefined, files?: UiFile[]): AskResponse | null {
+   const trimmed = text?.trim() ?? "";
+   if (!trimmed && !files?.length) return null;
+   return files?.length ? { kind: "freeform", text: trimmed, files } : { kind: "freeform", text: trimmed };
 }
 
-function createSelectionResponse(selections: string[], comment?: string | null): AskResponse | null {
+function createSelectionResponse(selections: string[], comment?: string | null, files?: UiFile[]): AskResponse | null {
    const normalizedSelections = selections.map((selection) => selection.trim()).filter(Boolean);
    if (normalizedSelections.length === 0) return null;
 
    const normalizedComment = normalizeOptionalComment(comment);
-   return normalizedComment
-      ? { kind: "selection", selections: normalizedSelections, comment: normalizedComment }
-      : { kind: "selection", selections: normalizedSelections };
+   return {
+      kind: "selection", selections: normalizedSelections,
+      ...(normalizedComment ? { comment: normalizedComment } : {}), ...(files?.length ? { files } : {}),
+   };
+}
+
+/** A Desk answer as ask_user reports it. */
+function fromAnswer(answer: { kind: string; selections?: string[]; comment?: string; text?: string; files?: UiFile[] } | null): AskResponse | null {
+   return answer?.kind === "selection" ? createSelectionResponse(answer.selections ?? [], answer.comment, answer.files)
+      : answer?.kind === "freeform" ? createFreeformResponse(answer.text, answer.files) : null;
+}
+
+/**
+ * The answer for the model: its text, the attached files' saved paths as Desk lists a message's attachments, and the
+ * images themselves when the model takes images. Images are fitted to Pi's limits here: an answer to a question asked
+ * without waiting arrives as a message, which Pi sends as it is, and an attached screenshot can be 8 MiB.
+ */
+async function answerContent(text: string, response: AskResponse | null, images: boolean): Promise<(TextContent | ImageContent)[]> {
+   const files = response?.files ?? [];
+   const content: (TextContent | ImageContent)[] = [{ type: "text", text: files.length ? `${text}\n\nAttached files on the host:\n${files.map(file =>
+      `- ${JSON.stringify(file.name)} (${file.size} bytes): ${JSON.stringify(file.path)}`).join("\n")}` : text }];
+   if (images) for (const file of files) if (/^image\/(png|jpeg|gif|webp)$/.test(file.mimeType)) {
+      // One that can't be read or fitted stays listed by its path.
+      try {
+         const fitted = await resizeImage(readFileSync(file.path), file.mimeType);
+         if (fitted) content.push({ type: "image", data: fitted.data, mimeType: fitted.mimeType });
+      } catch { /* Listed by its path. */ }
+   }
+   return content;
 }
 
 function formatResponseSummary(response: AskResponse): string {
-   if (response.kind === "freeform") return response.text;
+   if (response.kind === "freeform") return response.text || `(${response.files?.length ?? 0} attached file${response.files?.length === 1 ? "" : "s"})`;
 
    const selections = response.selections.join(", ");
    return response.comment ? `${selections} — ${response.comment}` : selections;
@@ -1489,6 +1521,8 @@ export default function(pi: ExtensionAPI) {
     * given to Desk while the conversation was closed, still arrives.
     */
    let open = new AbortController(), running = false;
+   /** Whether the conversation's model takes images, for attached pictures. */
+   let images = () => false;
    const asking = new Set<string>();
    const askInBackground = (item: BackgroundQuestion) => {
       const presentation = getPresentation(pi);
@@ -1497,20 +1531,21 @@ export default function(pi: ExtensionAPI) {
       const signal = open.signal;
       void presentation.request({ kind: "question", title: item.question, context: item.context, options: item.options,
          allowMultiple: item.allowMultiple, allowFreeform: item.options.length === 0 || item.allowFreeform, allowComment: item.allowComment, background: true, key: item.id },
-         { signal }).then(answer => {
+         { signal }).then(async answer => {
             asking.delete(item.id);
             // Closed with the conversation: it is asked again when the conversation restarts.
             if (signal.aborted) return;
-            const response = answer?.kind === "selection" ? createSelectionResponse(answer.selections, answer.comment)
-               : answer?.kind === "freeform" ? createFreeformResponse(answer.text) : null;
+            const response = fromAnswer(answer);
+            const content = await answerContent(response ? `The user answered your question ${item.id} ("${item.question}"): ${formatResponseSummary(response)}`
+               : `The user closed your question ${item.id} ("${item.question}") without answering.`, response, images());
+            if (signal.aborted) return;
             pi.appendEntry(BACKGROUND_ENTRY, { op: "done", id: item.id } satisfies BackgroundRecord);
-            const content = response ? `The user answered your question ${item.id} ("${item.question}"): ${formatResponseSummary(response)}`
-               : `The user closed your question ${item.id} ("${item.question}") without answering.`;
             pi.sendMessage({ customType: ANSWER_MESSAGE, content, display: true, details: { id: item.id, question: item.question, response } },
                { deliverAs: running ? "steer" : "followUp", triggerTurn: true });
-         }, () => { asking.delete(item.id); });
+         }, () => { asking.delete(item.id); }).catch(() => { /* The conversation closed as the answer arrived. */ });
    };
    const restore = (ctx: ExtensionContext) => {
+      images = () => ctx.model?.input.includes("image") ?? false;
       open.abort(); open = new AbortController(); asking.clear();
       const pending = new Map<string, BackgroundQuestion>();
       for (const entry of ctx.sessionManager.getBranch()) {
@@ -1675,9 +1710,7 @@ export default function(pi: ExtensionAPI) {
                   kind: "question", title: question, context: normalizedContext, options,
                   allowMultiple, allowFreeform: options.length === 0 || allowFreeform, allowComment,
                }, { signal, timeout });
-               result = answer?.kind === "selection"
-                  ? createSelectionResponse(answer.selections, answer.comment)
-                  : answer?.kind === "freeform" ? createFreeformResponse(answer.text) : null;
+               result = fromAnswer(answer);
             } else if (ctx.mode !== "tui") {
                // RPC clients surface select()/input() through their native modal protocol.
                // ctx.ui.custom() is TUI-only (RPC returns undefined), so skip it here to
@@ -1760,7 +1793,7 @@ export default function(pi: ExtensionAPI) {
          if (result === null) return unanswered();
 
          return {
-            content: [{ type: "text", text: `User answered: ${formatResponseSummary(result)}` }],
+            content: await answerContent(`User answered: ${formatResponseSummary(result)}`, result, ctx.model?.input.includes("image") ?? false),
             details: {
                question,
                context: normalizedContext,
@@ -1820,6 +1853,7 @@ export default function(pi: ExtensionAPI) {
             text += theme.fg("muted", "(wrote) ");
          }
          text += theme.fg("accent", formatResponseSummary(response));
+         if (response.files?.length) text += theme.fg("dim", ` · ${response.files.map(file => file.name).join(", ")}`);
 
          if (options.expanded) {
             text += "\n" + theme.fg("dim", `Q: ${details.question}`);

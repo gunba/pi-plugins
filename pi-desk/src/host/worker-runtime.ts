@@ -48,7 +48,7 @@ export async function serveWorker(directory: string, factory: (send: (message: W
 	};
 	const describe = (): WorkerState => {
 		if (engine && initialized && !nativeClosed) { try { snapshot = engine.snapshot(); } catch { /* Keep the last valid snapshot during a transition. */ } }
-		return { ...(snapshot ? { snapshot } : {}), runtime: { version: RELEASE.version, plugins: plugins.version, engine: RELEASE.engine, runtime: bootstrap.options.runtimeDirectory, unattended: true, sendNow: true, queueTargets: true, queueEdit: true, brief: true, briefReply: true, learn: true }, controls: controls.snapshot(), ...(historyReady ? { historyReady } : {}), ...(initialGeneration ? { initialGeneration } : {}) };
+		return { ...(snapshot ? { snapshot } : {}), runtime: { version: RELEASE.version, plugins: plugins.version, engine: RELEASE.engine, runtime: bootstrap.options.runtimeDirectory, unattended: true, sendNow: true, queueTargets: true, queueEdit: true, brief: true, briefReply: true, learn: true, answerFiles: true }, controls: controls.snapshot(), ...(historyReady ? { historyReady } : {}), ...(initialGeneration ? { initialGeneration } : {}) };
 	};
 	const closeNative = async (keep = false, idleGeneration?: string) => {
 		if (!engineJob) { nativeClosed = true; return; }

@@ -11,7 +11,7 @@ import { HOUR_MINUTE, localTime } from "./local-format.ts";
 import { agentInventory } from "./agent-inventory.ts";
 import { AgentPane } from "./agent-pane.tsx";
 import { applyTextFont, textFont } from "./fonts.ts";
-import { useAttachments } from "./attachments.tsx";
+import { forgetQuestionFiles, useAttachments } from "./attachments.tsx";
 import type { Brief, BriefState } from "./brief.tsx";
 import { WorkFocus, WorkModal, WorkPane, messageLinks, workItems, type WorkItem } from "./change-view.tsx";
 import { CloseConversationButton } from "./close-conversation.tsx";
@@ -33,7 +33,7 @@ import { LiveNotices, reportDeskError } from "./desk-status.ts";
 import { dictationComputer } from "./dictation.tsx";
 import { Home } from "./home.tsx";
 import { Icon } from "./icons.tsx";
-import { InteractionForm, type InteractionDraft } from "./interaction-form.tsx";
+import { InteractionForm, type AnswerUploads, type InteractionDraft } from "./interaction-form.tsx";
 import { Loading } from "./loading.tsx";
 import type { Recall } from "./message-history.ts";
 import { useMessageSending } from "./message-sending.tsx";
@@ -231,6 +231,15 @@ export function App({ account }: { account?: BrowserAccount }) {
       [...session.ui?.interactions ?? [], ...openQuestions(session)].map(question => `${session.key}/${questionKey(question)}`)));
     for (const id of questionDrafts.current.keys()) if (!pending.has(id)) questionDrafts.current.delete(id);
   }, [state.host?.sessions]);
+  // Files attached to a question of this computer's that is no longer open are deleted from this device.
+  const pendingQuestions = (state.host?.sessions ?? []).flatMap(session =>
+    [...session.ui?.interactions ?? [], ...openQuestions(session)].map(question => `${session.key}/${questionKey(question)}`)).sort().join("\n");
+  const hostSessions = (state.host?.sessions ?? []).map(session => session.key).sort().join("\n");
+  useEffect(() => {
+    if (!hostSessions) return;
+    const pending = new Set(pendingQuestions.split("\n")), sessions = new Set(hostSessions.split("\n"));
+    void forgetQuestionFiles(key => pending.has(key) || !sessions.has(key.slice(0, key.indexOf("/")))).catch(() => {});
+  }, [pendingQuestions, hostSessions]);
   useEffect(askForNotificationsOnFirstClick, []);
   useEffect(trackUse, []);
   useSeen(session);
@@ -500,6 +509,9 @@ export function App({ account }: { account?: BrowserAccount }) {
   function answerQuestion(id: string, answer: UiAnswer | null) {
     return api(`/sessions/${selected}/command`, { id: crypto.randomUUID(), generation: session?.ui?.generation, command: { kind: "answer", id, answer } });
   }
+  // Files go to the running conversation; a question Desk keeps while it is closed takes none.
+  const answerUploads: AnswerUploads | undefined = session?.ui && session.activation && session.state === "ready" && session.workerRuntime?.answerFiles
+    ? { session: session.key, send: command => api(`/sessions/${selected}/uploads`, { activation: session.activation, command }) } : undefined;
   function answerSettings(answer: UiAnswer | null) {
     if (!formSession?.ui || !settingsForm) throw Error("This settings prompt has closed.");
     return api(`/sessions/${formSession.key}/command`, { id: crypto.randomUUID(), generation: formSession.ui.generation,
@@ -752,7 +764,7 @@ export function App({ account }: { account?: BrowserAccount }) {
         />
         {question && inlineQuestion && <InteractionForm inline key={`${selected}/${question.id}`} draftKey={`${selected}/${questionKey(question)}`}
           interaction={question} questions={questions} choose={id => { setActiveQuestion(id); setDismissedQuestion(""); }} drafts={questionDrafts.current}
-          close={() => setDismissedQuestion(`${selected}/${question.id}`)} answer={answer => answerQuestion(question.id, answer)} />}
+          uploads={answerUploads} close={() => setDismissedQuestion(`${selected}/${question.id}`)} answer={answer => answerQuestion(question.id, answer)} />}
         {session && canCompose && (
           <div className="composer-dock">
             <PendingInputs key={`${selected}:inputs`} session={session} connected={connected} report={setError} shown={outgoingReceipts} />
@@ -862,6 +874,7 @@ export function App({ account }: { account?: BrowserAccount }) {
           questions={questions}
           choose={id => { setActiveQuestion(id); setDismissedQuestion(""); }}
           drafts={questionDrafts.current}
+          uploads={answerUploads}
           close={() => setDismissedQuestion(`${selected}/${question.id}`)}
           answer={answer => answerQuestion(question.id, answer)}
         />

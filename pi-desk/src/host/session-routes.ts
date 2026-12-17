@@ -11,6 +11,7 @@ import { REMOVED } from "./watches.ts";
 import { StaleGeneration } from "./worker-errors.ts";
 import { ClosedHistory } from "./closed-history.ts";
 import { stopUnresponsiveWorker, workerDirectory } from "./worker-registry.ts";
+import { answerAttachments } from "./attachments.ts";
 
 /** Histories of conversations that are not running, or whose process does not answer, read from their files. */
 const closedHistory = new ClosedHistory();
@@ -156,7 +157,15 @@ export async function sessionRoute(core: HostCore, saved: () => SavedSessionInde
 		// An answer to a question Desk keeps while the conversation has no process, or is starting one, needs neither.
 		if (route[2] === "command" && request.method === "POST" && (data.command as { kind?: unknown } | undefined)?.kind === "answer") {
 			const command = workerCommandFrom(data.command) as Extract<WorkerCommand, { kind: "answer" }>;
+			const files = answerAttachments(command.answer);
+			// Uploads go to a running conversation's process, which a kept question doesn't have.
+			if (files.length && managed.view.questions?.some(item => item.id === command.id)) throw new Error("Attach files once the conversation is open again.");
 			if (core.answerKept(managed, command.id, command.answer)) return reply({ result: null });
+			if (files.length) {
+				if (!managed.worker?.runtime?.answerFiles) throw new Error("Restart this conversation to attach files to answers.");
+				// Kept as a sent message's files are: the answer names their paths.
+				core.attachments(managed.view.key).retain(files);
+			}
 		}
 		// A conversation that is not running can still be read: its messages, and the images in them, come from its file.
 		if ((!managed.worker || managed.view.state === "closed" || managed.view.state === "failed") && managed.view.file && request.method === "GET"

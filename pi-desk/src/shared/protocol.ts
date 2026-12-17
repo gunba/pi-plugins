@@ -144,7 +144,9 @@ export interface SavedSession {
 	model?: { provider: string; id: string } | null;
 }
 /** brief: the worker writes "What do I need to know?" briefs (Desk 0.5.141 and later); briefReply: on any turn, not only the latest (0.5.224). */
-export interface WorkerRuntimeInfo { version: string; plugins: string; engine: string; runtime?: string; unattended?: boolean; sendNow?: boolean; queueTargets?: boolean; queueEdit?: boolean; brief?: boolean; briefReply?: boolean; learn?: boolean }
+export interface WorkerRuntimeInfo { version: string; plugins: string; engine: string; runtime?: string; unattended?: boolean; sendNow?: boolean; queueTargets?: boolean; queueEdit?: boolean; brief?: boolean; briefReply?: boolean; learn?: boolean;
+	/** Answers to questions can carry attached files (upload IDs). */
+	answerFiles?: boolean }
 /**
  * A conversation's banner picture (host pictures.ts): the version of the one drawn for its name, or for its earlier
  * name until a new one is drawn; whether one is being drawn or waits its turn; and why the last drawing failed.
