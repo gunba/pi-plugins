@@ -6,6 +6,7 @@ import { createBashToolDefinition, DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, formatS
 	type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import { PROGRAM_LIMIT_MS } from "./common.ts";
+import { collapseProgress } from "../pi-output-budget/extensions/text.ts";
 import type { WatchBackend, WatchSpec } from "./index.ts";
 
 const Parameters = Type.Object({
@@ -38,17 +39,20 @@ function bytes(file: string, start: number, length: number): string {
 	finally { closeSync(fd); }
 }
 const sizeOf = (file: string) => { try { return statSync(file).size; } catch { return 0; } };
-/** The command's output for a program, and whether part was left out. */
+/** The command's output for a program, exactly as written, and whether part was left out. */
 function structured(log: string): { output: string; truncated: boolean } {
 	const size = sizeOf(log);
 	if (size <= STRUCTURED_BYTES) return { output: bytes(log, 0, size), truncated: false };
 	const half = STRUCTURED_BYTES / 2;
 	return { output: `${bytes(log, 0, half)}\n… [${formatSize(size - STRUCTURED_BYTES)} omitted] …\n${bytes(log, size - half, half)}`, truncated: true };
 }
-/** The output's end as the model reads it, as Pi's bash shows it: its last 2,000 lines or 50 KB. */
+/**
+ * The output's end as the model reads it, as Pi's bash shows it: its last 2,000 lines or 50 KB, each progress bar as its
+ * last frame (collapseProgress), as a terminal would show it.
+ */
 function tail(log: string): { text: string; truncated: boolean } {
 	const size = sizeOf(log), start = Math.max(0, size - DEFAULT_MAX_BYTES * 2);
-	const result = truncateTail(bytes(log, start, size - start), { maxLines: DEFAULT_MAX_LINES, maxBytes: DEFAULT_MAX_BYTES });
+	const result = truncateTail(collapseProgress(bytes(log, start, size - start)), { maxLines: DEFAULT_MAX_LINES, maxBytes: DEFAULT_MAX_BYTES });
 	const truncated = result.truncated || start > 0;
 	return { text: truncated ? `${result.content}\n\n[Showing the last ${formatSize(result.outputBytes)} of ${formatSize(size)}. Full output: ${log}]` : result.content, truncated };
 }

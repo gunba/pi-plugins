@@ -3,11 +3,12 @@ import {
   type ExecuteToolOptions, type ExtensionAPI, type ExtensionFactory, type ExtensionToolContext, type ReadToolDetails, type ToolDefinition, type ToolInfo,
 } from "@earendil-works/pi-coding-agent";
 import { createHash } from "node:crypto";
-import type { ImageContent } from "@earendil-works/pi-ai";
+import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { Type, type TSchema } from "typebox";
 import { RUN_PROGRAM, visibleSaved, type ProgramRun, type SavedTool } from "./saved.ts";
 import { structuredParameters } from "./mode.ts";
 import { isAudio } from "../pi-codex-wire/extensions/audio.ts";
+import { imageSource } from "../pi-output-budget/extensions/text.ts";
 
 const ERROR = Type.Object({ error: Type.String() });
 const OBJECT = Type.Record(Type.String(), Type.Unknown());
@@ -348,7 +349,7 @@ async function limited(name: string, options: ExecuteToolOptions | undefined, ca
  */
 function context(ctx: ExtensionToolContext, terminate: () => void, background: (call: { watch: string; command: string }) => void,
   terse: (call: { name: string; description: string }) => void, heard: (recording: ImageContent) => void,
-  noticed: (call: { name: string; description: string; notice: string }) => void): ExtensionToolContext {
+  noticed: (call: { name: string; description: string; notice: string }) => void, pictured: (image: ImageContent, path: string) => void): ExtensionToolContext {
   return Object.create(ctx, {
     // Pi reads the tools again once a namespace that was connecting has them.
     tools: { get: () => ctx.tools.map(scriptTool) },
@@ -360,6 +361,9 @@ function context(ctx: ExtensionToolContext, terminate: () => void, background: (
       const outcome = UNLIMITED.has(name) ? await call(args[2]) : await limited(name, args[2], call);
       if (outcome.result.terminate) terminate();
       for (const part of outcome.result.content) if (isAudio(part)) heard(part);
+      const { path, page } = (params ?? {}) as { path?: unknown; page?: unknown };
+      if (name === "read" && typeof path === "string") for (const part of outcome.result.content)
+        if (part.type === "image" && !isAudio(part)) pictured(part, imageSource(path, page));
       const notice = (outcome.result.details as { notice?: unknown } | undefined)?.notice;
       if (typeof notice === "string" && notice) noticed({ name, description, notice });
       if (external(args[0])) return outcome;
@@ -375,6 +379,23 @@ function context(ctx: ExtensionToolContext, terminate: () => void, background: (
   });
 }
 
+/**
+ * Names the file each image a program read and showed came from. Pi's codemode labels a shown image only with the copy
+ * it saved ("[Image saved to <temporary file> (image/png, 12 KB)]"), and a model shown several guesses which is which.
+ * `pictures` maps a read image's data, by SHA-256, to what was read (imageSource): identical files are all named.
+ */
+function named(content: (TextContent | ImageContent)[], pictures: Map<string, Set<string>>): (TextContent | ImageContent)[] {
+  if (!pictures.size) return content;
+  return content.map((part, index) => {
+    const next = content[index + 1];
+    if (part.type !== "text" || next?.type !== "image") return part;
+    const sources = pictures.get(createHash("sha256").update(next.data).digest("hex"));
+    if (!sources) return part;
+    const source = [...sources].join(sources.size === 2 ? " and " : ", ") + (sources.size > 1 ? ", identical" : "");
+    return { ...part, text: part.text.replace(/\[Image saved to (.+) \(([^()]*)\)\]$/, (_: string, saved: string, kind: string) => `[Image ${source} (${kind}), saved to ${saved}]`) };
+  });
+}
+
 /** Single model-facing tool; active underlying operations stay active for permissions and transcript replay. */
 export function createStructuredToolExtension(): ExtensionFactory {
   return pi => intercept(pi, createCodemodeExtension({ mode: "only" }), definition => {
@@ -387,7 +408,7 @@ export function createStructuredToolExtension(): ExtensionFactory {
       const callable = new Set(ctx.tools.map(tool => tool.name));
       const saved = visibleSaved(ctx.cwd, ctx.sessionManager.getBranch(), callable), running: { watch: string; command: string }[] = [];
       const terse: { name: string; description: string }[] = [], notices: { name: string; description: string; notice: string }[] = [];
-      const grouped: Record<string, Record<string, string>> = {}, heard = new Map<string, ImageContent>();
+      const grouped: Record<string, Record<string, string>> = {}, heard = new Map<string, ImageContent>(), pictures = new Map<string, Set<string>>();
       const namespaced = pi.getAllTools().filter(tool => tool.namespace && callable.has(tool.name));
       for (const tool of namespaced) if (!tool.name.startsWith(`${tool.namespace!.name}__`)) grouped[tool.namespace!.name] = {};
       for (const tool of namespaced) {
@@ -397,9 +418,12 @@ export function createStructuredToolExtension(): ExtensionFactory {
       const result = await definition.execute(id, { code: script(code, saved, grouped) }, signal, update,
         context(ctx, () => { terminate = true; }, call => running.push(call), call => terse.push(call),
           recording => heard.set(createHash("sha256").update(recording.mimeType).update("\0").update(recording.data).digest("hex"), recording),
-          call => notices.push(call)));
+          call => notices.push(call), (image, source) => {
+            const key = createHash("sha256").update(image.data).digest("hex");
+            pictures.set(key, (pictures.get(key) ?? new Set()).add(source));
+          }));
       // Keep native failure diagnostics, image attachments, spill paths and nested-call metadata.
-      const content = result.content.slice(1);
+      const content = named(result.content.slice(1), pictures);
       const value = content.length === 1 && content[0]?.type === "text" ? content[0].text : undefined;
       let data: typeof result.structuredContent = value ?? JSON.parse(JSON.stringify(content));
       if (value !== undefined) { try { data = JSON.parse(value); } catch { /* Plain text is also a data value. */ } }

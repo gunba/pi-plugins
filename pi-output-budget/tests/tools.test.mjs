@@ -128,15 +128,17 @@ test("Pi's own tools: a spilled output becomes an excerpt of the saved whole; im
   const content = [{ type: "text", text: `tail\n\n[Showing lines 4001-5000 of 5000. Full output: ${file}]` }];
   const result = await f.budget({ toolName: "bash", content, details: { fullOutputPath: file, exitCode: 2 } }, f.ctx);
   const saved = f.store.path(result.details.full_output_artifact);
-  assert.equal(result.content[0].text, `[Output: 5,000 lines, 47.7KB. Below: its last 40 lines. The whole output: ${saved} (read or grep it for more).]\n${lines(5000).split("\n").slice(-40).join("\n")}`);
+  // A command's excerpt keeps its start, where the first error often is, and its end.
+  const all = lines(5000).split("\n");
+  assert.equal(result.content[0].text, `[Output: 5,000 lines, 47.7KB. Below: its first 13 lines and last 27 lines. The whole output: ${saved} (read or grep it for more).]\n${all.slice(0, 13).join("\n")}\n[… lines 14–4,973 are left out …]\n${all.slice(-27).join("\n")}`);
   assert.equal(result.details.exitCode, 2);
   assert.equal(await f.store.get(result.details.full_output_artifact), lines(5000));
-  // Other tools' outputs start with what matters; images are kept after the excerpt.
+  // Images are kept after the excerpt.
   const image = { type: "image", data: "", mimeType: "image/png" };
   // A program's notes after its output (pi-tools) aren't in the spill file and are kept.
   const notes = { type: "text", text: "1 operation failed: bash: exit 1" };
   const script = await f.budget({ toolName: "codemode", content: [{ type: "text", text: "cut" }, image, notes], details: { fullOutputPath: file } }, f.ctx);
-  assert.match(script.content[0].text, /^\[Output: 5,000 lines, .*Below: its first 40 lines\..*\]\nline 1\n/);
+  assert.match(script.content[0].text, /^\[Output: 5,000 lines, .*Below: its first 13 lines and last 27 lines\..*\]\nline 1\n[^]*\n\[… lines 14–4,973 are left out …\]\n/);
   assert.deepEqual(script.content.slice(1), [image, notes]);
   // A spill path from another tool's payload, or a missing spill file, is not followed.
   assert.equal(await f.budget({ toolName: "web_search", content: [{ type: "text", text: "small" }], details: { fullOutputPath: file } }, f.ctx), undefined);

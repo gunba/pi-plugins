@@ -1,9 +1,12 @@
 # Output budgets
 
 A tool result over Pi's output limits (2,000 lines or 50 KB) reaches the model as a short excerpt: one line giving
-its length and the file holding all of it, then its last 40 lines for `bash` and PowerShell (a command's end holds
-its result and errors) or its first 40 for other tools, within 3,000 bytes. The model reads or greps the file for
-anything else. Sending 50 KB of a long output cost about 12,000 tokens, kept in every later request.
+its length and the file holding all of it, then at most 40 lines within 3,000 bytes. For `bash`, PowerShell and
+codemode programs those are its first 13 lines (up to 1,000 bytes) and its last ones, with a line saying which lines are
+left out: a command's end holds its result and last error, its start often the first error (in the Harness
+Leaderboard's runs the last error was at the end of 66% of long outputs and the first at the start of 33%), and
+progress bars show only their last frame. Other tools' excerpts are their first 40 lines. The model reads or greps
+the file for anything else. Sending 50 KB of a long output cost about 12,000 tokens, kept in every later request.
 
 - **Pi's tools** cut their own output and save the whole of it to a temporary file; a copy is kept in the output
   store, the excerpt is made from it, and Desk shows the complete output after Pi deletes the file. Images in a

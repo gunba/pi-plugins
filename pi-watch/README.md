@@ -139,7 +139,8 @@ a command don't match the shell running it; watches' commands and `progress` com
 
 A command that ends within `wait` returns as Pi's bash does: `{output, truncated, full_output_path?, exit_code,
 wall_time_seconds}`, an error with the exit code when it is not 0, and its last 2,000 lines or 50 KB for the model. A
-program receives up to 1 MiB of output, or its first and last 512 KiB with the full output's path. A fast command
+program receives up to 1 MiB of output exactly as written, or its first and last 512 KiB with the full output's path.
+The model's text shows the output as a terminal would, each progress bar as its last frame. A fast command
 leaves no files. One still running after `wait`, or when Jordan sends a steering message (which reaches the agent
 only once its calls return), goes on as a watch, so no command holds up a turn for more than a minute: the call returns its output so far with
 `exit_code: null` and `running` (the watch's ID). The watch wakes the agent when the command ends, with its exit status,
