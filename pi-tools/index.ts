@@ -16,7 +16,8 @@ const OBJECT = Type.Record(Type.String(), Type.Unknown());
 const OUTPUTS: Record<string, TSchema> = {
   agent_start: Type.Union([Type.Object({ agent: Type.String(), id: Type.String(), warning: Type.Optional(Type.String()) }),
     Type.Object({ declined: Type.Literal(true), note: Type.String() })]), agent_move: OBJECT,
-  ask_user: Type.Object({ response: Type.Unknown(), cancelled: Type.Boolean() }),
+  ask_user: Type.Object({ response: Type.Unknown(), cancelled: Type.Boolean(), pending: Type.Optional(Type.String()), withdrawn: Type.Optional(Type.Boolean()),
+    note: Type.Optional(Type.String()) }),
   show: OBJECT,
   web_search: Type.Object({ pages: Type.Array(OBJECT), failures: Type.Array(OBJECT) }),
   web_fetch: Type.Object({ pages: Type.Array(OBJECT), failures: Type.Array(OBJECT) }),
@@ -52,7 +53,7 @@ bash({command,wait?,warn?,progress?}) -> {output,exit_code,truncated,full_output
 edit({path,edits:[{oldText,newText}]}) -> text. Each oldText must occur once in the original file; edits must not overlap.
 write({path,content}) -> text. Creates folders; replaces the file: for new files and full rewrites.
 Common operations:
-ask_user({question,options?:[text],context?,done_when?,wait?}) -> {response,cancelled}: when only Jordan can decide, supply or approve something. done_when: a command that exits 0 once it's done; wait:false: carry on; the answer wakes you.
+ask_user({question,options?:[text],context?,done_when?,wait?,withdraw?}) -> {response,cancelled}: when only Jordan can decide, supply or approve something. done_when: a command that exits 0 when done; wait:false: carry on; the answer wakes you.
 web_search({goal,queries}) -> {pages,failures}: current facts. web_fetch({urls,goal?,full?}) -> {pages,failures}: read pages and PDFs by URL.
 watch({command?,program?,every?,until?,wake_when?,stop?}): end with a watch to be woken by a command, program, time or change; with every, checks run without you. Never loop to wait.
 Other operations (describeTool(name) gives one's contract):

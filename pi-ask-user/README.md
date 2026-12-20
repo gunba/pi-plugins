@@ -20,7 +20,7 @@ Registered tool name: `ask_user`.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `question` | `string` | required | The question to ask the user |
+| `question` | `string` | required, except with `withdraw` | The question to ask the user |
 | `context` | `string?` | — | Relevant context summary shown before the question |
 | `options` | `(string | {title, description?})[]?` | `[]` | Multiple-choice options |
 | `allowMultiple` | `boolean?` | `false` | Enable multi-select mode |
@@ -28,7 +28,8 @@ Registered tool name: `ask_user`.
 | `allowComment` | `boolean?` | `false` | Allow an optional comment after a structured choice |
 | `timeout` | `number?` | — | Auto-dismiss after N ms |
 | `done_when` | `string?` | — | For a request to do something: a shell command (the bash tool's shell) re-run every 5 s; the question closes by itself once it exits 0 |
-| `wait` | `boolean?` | `true` | `false`: don't wait (Desk only). The call returns at once with the question's ID; the question stays open while the agent works, and the answer, or the user closing it, comes back as a `pi-ask-user/answer` message that joins the agent's run or starts a turn. Takes neither `done_when` nor `timeout`. |
+| `wait` | `boolean?` | `true` | `false`: don't wait (Desk only). The call returns at once with the question's ID; the question stays open while the agent works, and the answer comes back as a `pi-ask-user/answer` message that joins the agent's run or starts a turn. The user closing it is recorded in the conversation without starting a turn: the agent reads it in its next run. The call's result names the question's ID and how to withdraw it (programs get it in `note`). Takes neither `done_when` nor `timeout`. |
+| `withdraw` | `string?` | — | The ID of a question asked with `wait: false` that no longer needs an answer, such as one answered elsewhere. The question closes for the user, and the call asks nothing else. |
 
 A question asked without waiting is recorded in the conversation and asked again when the conversation restarts,
 such as for a Desk update, so an answer given later still arrives. Desk shows it as "Question" beside the

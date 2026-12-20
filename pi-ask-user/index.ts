@@ -79,7 +79,7 @@ type AskOptionInput = QuestionOption | string;
 type AskDisplayMode = "overlay" | "inline";
 
 interface AskParams {
-   question: string;
+   question?: string;
    context?: string;
    options?: AskOptionInput[];
    allowMultiple?: boolean;
@@ -88,6 +88,7 @@ interface AskParams {
    timeout?: number;
    done_when?: string;
    wait?: boolean;
+   withdraw?: string;
 }
 
 /** files: what the user attached in Desk, saved on the computer the conversation runs on. */
@@ -117,11 +118,15 @@ interface AskToolDetails {
    detected?: boolean;
    /** A question asked without waiting (wait: false): its ID, until the answer arrives as a message. */
    pending?: string;
+   /** The agent withdrew a question it had asked without waiting. */
+   withdrawn?: boolean;
+   /** What a call that got no answer says (wait: false, withdraw), for codemode programs, which get details, not the text. */
+   note?: string;
 }
 
 /** A question asked without waiting, as recorded in the conversation so it is asked again after a restart. */
 interface BackgroundQuestion { id: string; question: string; context?: string; options: QuestionOption[]; allowMultiple: boolean; allowFreeform: boolean; allowComment: boolean }
-type BackgroundRecord = { op: "ask"; question: BackgroundQuestion } | { op: "done"; id: string };
+type BackgroundRecord = { op: "ask"; question: BackgroundQuestion } | { op: "done"; id: string; withdrawn?: true };
 const BACKGROUND_ENTRY = "pi-ask-user/background";
 const ANSWER_MESSAGE = "pi-ask-user/answer";
 
@@ -1520,44 +1525,73 @@ export default function(pi: ExtensionAPI) {
     * asked again when it restarts, under their ID as key (UiQuestion.key), so an answer given after a Desk update, or
     * given to Desk while the conversation was closed, still arrives.
     */
-   let open = new AbortController(), running = false;
+   let running = false;
    /** Whether the conversation's model takes images, for attached pictures. */
    let images = () => false;
-   const asking = new Set<string>();
+   /**
+    * The questions on screen, each closed by its own signal: by the agent withdrawing it, or with the conversation, when
+    * they are asked again on restart. `answered` is set while the user's answer is being prepared for the agent.
+    */
+   const asking = new Map<string, { stop: AbortController; answered?: boolean }>();
+   const closeAll = () => { for (const open of asking.values()) open.stop.abort(); asking.clear(); };
+   /** The questions asked without waiting in the conversation, those of them still open, and those the agent withdrew. */
+   const recorded = (ctx: ExtensionContext) => {
+      const asked = new Set<string>(), pending = new Map<string, BackgroundQuestion>(), withdrawn = new Set<string>();
+      for (const entry of ctx.sessionManager.getBranch()) {
+         if (entry.type !== "custom" || entry.customType !== BACKGROUND_ENTRY) continue;
+         const record = entry.data as BackgroundRecord;
+         if (record.op === "ask") { asked.add(record.question.id); pending.set(record.question.id, record.question); }
+         else { pending.delete(record.id); if (record.withdrawn) withdrawn.add(record.id); }
+      }
+      return { asked, pending, withdrawn };
+   };
    const askInBackground = (item: BackgroundQuestion) => {
       const presentation = getPresentation(pi);
       if (!presentation || asking.has(item.id)) return;
-      asking.add(item.id);
-      const signal = open.signal;
+      const open = { stop: new AbortController(), answered: false }, { signal } = open.stop;
+      asking.set(item.id, open);
       void presentation.request({ kind: "question", title: item.question, context: item.context, options: item.options,
          allowMultiple: item.allowMultiple, allowFreeform: item.options.length === 0 || item.allowFreeform, allowComment: item.allowComment, background: true, key: item.id },
          { signal }).then(async answer => {
-            asking.delete(item.id);
-            // Closed with the conversation: it is asked again when the conversation restarts.
+            // Withdrawn, or closed with the conversation and asked again when it restarts.
             if (signal.aborted) return;
+            open.answered = true;
             const response = fromAnswer(answer);
             const content = await answerContent(response ? `The user answered your question ${item.id} ("${item.question}"): ${formatResponseSummary(response)}`
                : `The user closed your question ${item.id} ("${item.question}") without answering.`, response, images());
             if (signal.aborted) return;
             pi.appendEntry(BACKGROUND_ENTRY, { op: "done", id: item.id } satisfies BackgroundRecord);
+            // A closed question asks nothing of the agent, so no turn starts for it: the agent reads it in its next run. Steered
+            // into a run, it would start one more turn when it arrived during the run's last reply.
             pi.sendMessage({ customType: ANSWER_MESSAGE, content, display: true, details: { id: item.id, question: item.question, response } },
-               { deliverAs: running ? "steer" : "followUp", triggerTurn: true });
-         }, () => { asking.delete(item.id); }).catch(() => { /* The conversation closed as the answer arrived. */ });
+               response ? { deliverAs: running ? "steer" : "followUp", triggerTurn: true } : { triggerTurn: false });
+         }, () => {}).catch(() => { /* The conversation closed as the answer arrived. */ })
+         .finally(() => { if (asking.get(item.id) === open) asking.delete(item.id); });
+   };
+   /** Closes a question asked without waiting that the agent no longer needs answered, so the user stops seeing it. */
+   const withdraw = (id: string, ctx: ExtensionContext): AgentToolResult<AskToolDetails> => {
+      const open = asking.get(id), { asked, pending, withdrawn } = recorded(ctx), item = pending.get(id);
+      const result = (note: string, done = false) => ({ content: [{ type: "text" as const, text: note }],
+         details: { question: item?.question ?? "", context: item?.context, options: item?.options ?? [], response: null, cancelled: done, note,
+            ...(done ? { withdrawn: true } : {}) } });
+      if (open?.answered) return result(`The user has just answered or closed ${id}; that is on its way to you.`);
+      if (!item) {
+         if (withdrawn.has(id)) return result(`You withdrew ${id} already.`);
+         if (asked.has(id)) return result(`${id} is closed already; the user's answer, or their closing it, is in the conversation.`);
+         throw new Error(`No question ${id} was asked without waiting in this conversation. Asked with wait: false, a question's ID is in the call's result.`);
+      }
+      open?.stop.abort(); asking.delete(id);
+      pi.appendEntry(BACKGROUND_ENTRY, { op: "done", id, withdrawn: true } satisfies BackgroundRecord);
+      return result(`Withdrew ${id} ("${item.question}"); the user no longer sees it.`, true);
    };
    const restore = (ctx: ExtensionContext) => {
       images = () => ctx.model?.input.includes("image") ?? false;
-      open.abort(); open = new AbortController(); asking.clear();
-      const pending = new Map<string, BackgroundQuestion>();
-      for (const entry of ctx.sessionManager.getBranch()) {
-         if (entry.type !== "custom" || entry.customType !== BACKGROUND_ENTRY) continue;
-         const record = entry.data as BackgroundRecord;
-         if (record.op === "ask") pending.set(record.question.id, record.question); else pending.delete(record.id);
-      }
-      for (const item of pending.values()) askInBackground(item);
+      closeAll();
+      for (const item of recorded(ctx).pending.values()) askInBackground(item);
    };
    pi.on("session_start", (_event, ctx) => restore(ctx));
    pi.on("session_tree", (_event, ctx) => restore(ctx));
-   pi.on("session_shutdown", () => { open.abort(); asking.clear(); });
+   pi.on("session_shutdown", () => closeAll());
    pi.on("agent_start", () => { running = true; });
    pi.on("agent_end", () => { running = false; });
 
@@ -1573,7 +1607,7 @@ export default function(pi: ExtensionAPI) {
       // (potentially with side effects) before the user sees the prompt.
       executionMode: "sequential",
       parameters: Type.Object({
-         question: Type.String(),
+         question: Type.Optional(Type.String({ description: "Required, except to withdraw a question." })),
          context: Type.Optional(
             Type.String({
                description: "Shown above the question.",
@@ -1599,11 +1633,15 @@ export default function(pi: ExtensionAPI) {
          timeout: Type.Optional(Type.Number({ description: "Milliseconds; only if the answer is useful only soon." })),
          done_when: Type.Optional(Type.String({ description: "For a request to do something: a shell command that exits 0 once it is done. The question then closes by itself." })),
          wait: Type.Optional(Type.Boolean({ description: "false: don't wait. The question stays open for the user while you carry on, and the answer wakes you. For answers not needed yet." })),
+         withdraw: Type.Optional(Type.String({ description: "The ID of a question you asked with wait: false that no longer needs an answer, such as one answered elsewhere: it closes for the user, and nothing else is asked." })),
       }),
 
       async execute(_toolCallId, params, toolSignal, onUpdate, ctx) {
-         if ((params as AskParams).wait === false) {
-            const given = params as AskParams;
+         const withdrawn = (params as AskParams).withdraw?.trim();
+         if (withdrawn) return withdraw(withdrawn, ctx);
+         const given = params as AskParams;
+         if (typeof given.question !== "string") throw new Error("question is required, except to withdraw a question.");
+         if (given.wait === false) {
             if (given.done_when !== undefined || given.timeout !== undefined) throw new Error("wait: false takes neither done_when nor timeout: the question stays open until the user answers.");
             if (!getPresentation(pi)) throw new Error("wait: false needs Desk; here, ask and wait for the answer.");
             const item: BackgroundQuestion = { id: `q${randomUUID().slice(0, 8)}`, question: displayText(given.question),
@@ -1612,8 +1650,9 @@ export default function(pi: ExtensionAPI) {
                allowComment: given.allowComment ?? false };
             pi.appendEntry(BACKGROUND_ENTRY, { op: "ask", question: item } satisfies BackgroundRecord);
             askInBackground(item);
-            return { content: [{ type: "text", text: `Asked as ${item.id}; carry on with work that doesn't depend on the answer. It wakes you when the user answers.` }],
-               details: { question: item.question, context: item.context, options: item.options, response: null, cancelled: false, pending: item.id } as AskToolDetails };
+            const note = `Asked as ${item.id}; carry on with work that doesn't depend on the answer. It wakes you when the user answers. If the answer stops being needed, withdraw it: ask_user({withdraw: "${item.id}"}).`;
+            return { content: [{ type: "text", text: note }],
+               details: { question: item.question, context: item.context, options: item.options, response: null, cancelled: false, pending: item.id, note } as AskToolDetails };
          }
          const doneWhen = (params as AskParams).done_when?.trim();
          let detected = false;
@@ -1634,7 +1673,8 @@ export default function(pi: ExtensionAPI) {
          }
 
          const {
-            question: rawQuestion,
+            // Checked above.
+            question: rawQuestion = "",
             context,
             options: rawOptions = [],
             allowMultiple = false,
@@ -1806,6 +1846,7 @@ export default function(pi: ExtensionAPI) {
       },
 
       renderCall(args, theme) {
+         if (typeof args.withdraw === "string" && args.withdraw.trim()) return new Text(theme.fg("toolTitle", theme.bold("ask_user ")) + theme.fg("muted", `withdraw ${args.withdraw.trim()}`), 0, 0);
          const question = (args.question as string) || "";
          const rawOptions = Array.isArray(args.options) ? args.options : [];
          let text = theme.fg("toolTitle", theme.bold("ask_user "));
@@ -1843,6 +1884,8 @@ export default function(pi: ExtensionAPI) {
 
          // Results from before Desk 0.5.219, when a question asked while the user was away was refused.
          if (details?.unavailable) return new Text(theme.fg("muted", "User is away · unanswered"), 0, 0);
+         if (details?.withdrawn) return new Text(theme.fg("muted", "Withdrawn"), 0, 0);
+         if (details?.note && !details.response) return new Text(theme.fg("muted", details.note), 0, 0);
          if (!details || details.cancelled || !details.response) {
             return new Text(theme.fg("warning", "Cancelled"), 0, 0);
          }
