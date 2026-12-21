@@ -94,10 +94,12 @@ export class Pictures {
 		this.soon.unref();
 	}
 
-	close(): void {
+	/** Resolves once a sign-in renewal under way is stored: exiting before would lose the sign-in. */
+	async close(): Promise<void> {
 		this.closed = true;
 		clearInterval(this.timer); clearTimeout(this.soon);
 		this.abort.abort();
+		await this.runtime?.then(runtime => runtime.dispose()).catch(() => {});
 		this.usage?.close();
 	}
 

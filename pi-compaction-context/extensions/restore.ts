@@ -33,10 +33,9 @@ export function fileCalls(message: AgentMessage): { name: string; path: string }
 	});
 }
 
-/** A tool's path argument as an absolute path; Pi's tools accept a leading @ and ~. */
+/** A tool's path argument as an absolute path; Pi's tools accept a leading ~. */
 export function absolute(path: string, cwd: string): string {
-	const bare = path.startsWith("@") ? path.slice(1) : path;
-	return bare === "~" ? homedir() : bare.startsWith("~/") ? resolve(homedir(), bare.slice(2)) : resolve(cwd, bare);
+	return path === "~" ? homedir() : path.startsWith("~/") ? resolve(homedir(), path.slice(2)) : resolve(cwd, path);
 }
 
 const size = (bytes: number) => bytes < 1_048_576 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1_048_576).toFixed(1)} MB`;

@@ -19,15 +19,22 @@ const AUDIO_SECONDS = 20 * 60;
 export const isAudioPath = (path: string) => extname(path).toLowerCase() in AUDIO_EXTENSIONS;
 
 /**
- * The file Pi's read would open for path. Pi's resolution (~, @, file:// URLs, Windows shell paths such as /c/Users,
- * Unicode spaces, and macOS name variants) isn't exported, so its read is started with file operations that record
- * the resolved path and stop it there; it resolves the path before its first file operation.
+ * The file Pi's read would open for path. Pi's resolution (~, file:// URLs, Windows shell paths such as /c/Users,
+ * Unicode spaces, and macOS name variants) isn't exported, so its read is started with file operations that record the
+ * file it found and stop it there. It asks access about one spelling after another, going on only after an ENOENT;
+ * when none exists, the answer is the path as written.
  */
 async function piPath(path: string, cwd: string): Promise<string> {
   let resolved: string | undefined;
   const stop = new Error("Resolved.");
-  const halt = async (file: string) => { resolved ??= file; throw stop; };
-  const read = createReadToolDefinition(cwd, { operations: { access: halt, readFile: halt, detectImageMimeType: halt } });
+  const halt = async (file: string) => { resolved = file; throw stop; };
+  // An unreadable match is the answer too: readAudio then says why.
+  const look = async (file: string) => {
+    resolved ??= file;
+    try { await access(file, constants.R_OK); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") resolved = file; throw error; }
+  };
+  const read = createReadToolDefinition(cwd, { operations: { access: look, readFile: halt, detectImageMimeType: halt } });
   try { await read.execute("audio-path", { path }, undefined, undefined, { cwd } as Parameters<typeof read.execute>[4]); }
   catch (error) { if (error !== stop && resolved === undefined) throw error; }
   return resolved ?? resolve(cwd, path);

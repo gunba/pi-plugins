@@ -40,12 +40,13 @@ function imageCapped(ctx: ExtensionToolContext): ExtensionToolContext {
 const piTool = (tool: string) => ["read", "bash", "powershell", "grep", "find", "ls", "codemode"].includes(tool) || tool.startsWith("mcp__");
 
 /**
- * An image read as its file's (and page's): Pi's read labels it only "Read image file [image/png]", and a model shown
- * several then guesses which is which. The label of the text and of a program's value (its note) both name it.
+ * A document's page read as an image, labelled with the page: Pi's read names only the file ("Read image file a.pdf
+ * [image/png]"), and a model shown several pages then guesses which is which. The label of the text and of a program's
+ * value (its note) both name it.
  */
-function named<T extends { content: ({ type: string; text?: string })[]; structuredContent?: unknown }>(result: T, source: string): T {
-  if (!result.content.some(block => block.type === "image")) return result;
-  const label = (text: string) => text.replace(/^Read image file \[/, () => `Image ${source} [`);
+function withPage<T extends { content: ({ type: string; text?: string })[]; structuredContent?: unknown }>(result: T, page: unknown): T {
+  if (page === undefined || !result.content.some(block => block.type === "image")) return result;
+  const label = (text: string) => text.replace(/^(Read image file .*) \[/, (_label, file: string) => `${imageSource(file, page)} [`);
   const value = result.structuredContent as { note?: unknown } | undefined;
   return { ...result, content: result.content.map(block => block.type === "text" && block.text !== undefined ? { ...block, text: label(block.text) } : block),
     ...(value && typeof value === "object" && typeof value.note === "string" ? { structuredContent: { ...value, note: label(value.note) } } : {}) };
@@ -63,7 +64,7 @@ export function readTool() {
     const settings = SettingsManager.create(ctx.cwd, getAgentDir(), { projectTrusted: ctx.isProjectTrusted() });
     const native = createReadToolDefinition(ctx.cwd, { autoResizeImages: settings.getImageAutoResize(), resizeOptions: { maxBytes: IMAGE_BYTES },
       operations: documentOperations(page) });
-    try { return named(await native.execute(id, params, signal, update, imageCapped(ctx)), imageSource(params.path, page)); }
+    try { return withPage(await native.execute(id, params, signal, update, imageCapped(ctx)), page); }
     catch (error) {
       // Reading past the end is an answer, not a failure: there is nothing more.
       const past = /Offset (\d+) is beyond end of file \((\d+) lines? total\)/.exec(error instanceof Error ? error.message : String(error));

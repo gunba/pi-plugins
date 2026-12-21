@@ -203,6 +203,8 @@ export class WatchService {
 		this.engine.close();
 		try { this.store.stopHost(); } catch { /* closing anyway */ }
 		await this.programs.close();
+		// Exiting before a sign-in renewal under way is stored would lose the sign-in.
+		await this.models?.runtime.then(runtime => runtime.dispose()).catch(() => {});
 		this.store.close();
 	}
 

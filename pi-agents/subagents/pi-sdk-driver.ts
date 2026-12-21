@@ -300,6 +300,7 @@ class PiSdkChildDriver implements ChildDriver {
 			}
 			finally {
 				this.presentation?.close(); this.session.dispose();
+				await this.session.modelRuntime.dispose();
 				await this.settleServices(); this.serviceUsage.close();
 			}
 		})();
@@ -333,6 +334,14 @@ export class PiSdkDriverFactory implements ChildDriverFactory {
 		// ModelRuntime across durable children leaves OAuth state stale after the
 		// parent refreshes or replaces credentials.
 		const modelRuntime = await this.createModelRuntime(input.signal);
+		// The driver disposes it with the child. Dispose waits for a sign-in renewal under way: exiting before its new
+		// refresh token is stored would lose the sign-in.
+		try { return await this.openWith(input, ref, model, modelRuntime); }
+		catch (error) { await modelRuntime.dispose(); throw error; }
+	}
+
+	private async openWith(input: Parameters<ChildDriverFactory["open"]>[0], ref: { provider: string; id: string },
+		model: NonNullable<ReturnType<RuntimeHost["resolveModel"]>>, modelRuntime: ModelRuntime): Promise<ChildDriver> {
 		await this.host.prepareModelRuntime?.(ref, modelRuntime, input.signal);
 		const provider = modelRuntime.getProvider(ref.provider);
 		const boundProvider = provider && bindChildProvider(provider, input.descriptor.childSessionId);

@@ -346,7 +346,7 @@ export class DeskHost {
 			this.inputs?.close();
 			this.inputs = undefined;
 			this.account.close(); await this.search?.close();
-			this.home?.close(); this.pictures?.close(); await this.watches?.close(); this.partyOperations?.stopHost(); this.partyOperations?.close(); this.parties?.close();
+			this.home?.close(); await this.pictures?.close(); await this.watches?.close(); this.partyOperations?.stopHost(); this.partyOperations?.close(); this.parties?.close();
 			await new Promise<void>(resolve => this.server.close(() => resolve()));
 			try { if (this.control) removeHostRecord(directory, this.control.record.instance); }
 			finally { this.hostLease.close(); }
@@ -1138,7 +1138,7 @@ export class DeskHost {
 		this.account.close();
 		try { await this.search?.close(); } catch (error) { errors.push(error); }
 		try { await this.watches?.close(); } catch (error) { errors.push(error); }
-		this.pictures?.close();
+		try { await this.pictures?.close(); } catch (error) { errors.push(error); }
 		try { this.home?.close(); this.partyOperations?.stopHost(); this.partyOperations?.close(); this.parties?.close(); } catch (error) { errors.push(error); }
 		try { await this.saved?.close(); } catch (error) { errors.push(error); }
 		this.events.end();

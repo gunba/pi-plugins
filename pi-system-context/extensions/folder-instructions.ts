@@ -98,7 +98,7 @@ export default function folderInstructions(pi: ExtensionAPI): void {
 		pending.delete(event.toolCallId);
 		const input = event.input as { path?: unknown } | undefined;
 		if (FILE_TOOLS.has(event.toolName) && !event.isError && typeof input?.path === "string" && input.path) {
-			const given = input.path.replace(/^@/, "");
+			const given = input.path;
 			const path = resolve(ctx.cwd, given === "~" || given.startsWith("~/") ? join(homedir(), given.slice(1)) : given);
 			const found = instructions(path, ctx.cwd);
 			// A saved tool just written or edited is checked, so its author hears of a syntax error before it is called.
