@@ -27,7 +27,8 @@ import { SettingsSync } from "./settings-sync.ts";
 import { UpdateCheckpoints } from "./checkpoints.ts";
 import { liveSupervisor } from "./login-supervisor.ts";
 import { Presence } from "./presence.ts";
-import { PhoneNotices } from "./phone-notices.ts";
+import { lastReply, PhoneNotices } from "./phone-notices.ts";
+import { credentialStamp, failedSignIn, signedInNote } from "./sign-ins.ts";
 import type { UpdateCheckpoint } from "../shared/checkpoint.ts";
 import { Attachments } from "./attachments.ts";
 import { assertRuntimeHost, selectedRuntime } from "../../manage/installation.ts";
@@ -308,7 +309,7 @@ export class DeskHost {
 			this.stalls.unref();
 			this.heartbeat = setInterval(() => {
 				this.events.heartbeat();
-				this.updates.refresh(); this.refreshParties(); void this.updates.maintain(); void this.retireLogins(); this.wakeDue(); this.sleepIdle(); this.watches?.heartbeat();
+				this.updates.refresh(); this.refreshParties(); void this.updates.maintain(); void this.retireLogins(); this.wakeDue(); this.resumeSignedIn(); this.sleepIdle(); this.watches?.heartbeat();
 				try { this.partyOperations?.touchHost(); this.agents.flushLocal(); }
 				catch { console.error("Party service presence could not be saved."); }
 			}, 20_000);
@@ -438,7 +439,7 @@ export class DeskHost {
 					kept: managed.keepOnClose || undefined, inputs: this.inputs?.pending(key), asleep: sleeping, waiting: kept ? waiting(managed.view.ui) : undefined,
 					// Kept or restarting, its questions stay on screen; removed, they end with it.
 					questions: kept || managed.replacing ? keptQuestions(managed.view.questions, managed.view.ui, !!managed.initialized) : undefined,
-					...(managed.keepOnClose || managed.replacing ? {} : { wakes: undefined, watching: undefined, watchEvery: undefined }) };
+					...(managed.keepOnClose || managed.replacing ? {} : { wakes: undefined, watching: undefined, watchEvery: undefined, signIn: undefined }) };
 				managed.keepOnClose = undefined;
 			}
 			this.events.emit({ type: "session", session: managed.view });
@@ -501,7 +502,7 @@ export class DeskHost {
 		}
 		else {
 			// A turn ended, perhaps faster than snapshots are sent; the next snapshot says whether it finished (shared/attention.ts).
-			if (message.type === "event" && (message.event as { type?: string }).type === "agent_end") managed.settling = true;
+			if (message.type === "event" && (message.event as { type?: string }).type === "agent_end") { managed.settling = true; void this.checkSignIn(managed); }
 			this.events.emit({ type: "worker", key, message }); return;
 		}
 		if (message.type === "snapshot" && managed.view.resumedAt) {
@@ -548,6 +549,63 @@ export class DeskHost {
 				const reopened = this.sessions.get(key);
 				if (reopened && sleeping && due !== ANSWERED) reopened.sleepWhenIdle = true;
 			} catch (error) { console.error(`Could not reopen ${view.title ?? view.key} for its watch:`, error instanceof Error ? error.message : String(error)); }
+		}
+	}
+
+	/**
+	 * Marks a conversation whose turn just stopped because this computer's sign-in to its provider failed
+	 * (SessionView.signIn), and clears the mark when a turn ends otherwise. Read from its history file, so it works with
+	 * conversations still running an older Desk.
+	 */
+	private async checkSignIn(managed: ManagedSession): Promise<void> {
+		// Only the newest check counts: a turn that ended later, or a carrying on, settles it.
+		const check = managed.signInCheck = (managed.signInCheck ?? 0) + 1;
+		const reply = await lastReply(managed.view.file ?? managed.view.snapshot?.file).catch(() => undefined);
+		const provider = reply?.error ? failedSignIn(reply.error, reply.provider) : undefined;
+		const name = provider ? await this.providerName(provider) : undefined;
+		const { view } = managed, stamp = provider ? credentialStamp(provider, join(this.options.agentDir, "auth.json")) : undefined;
+		if (this.sessions.get(view.key) !== managed || managed.signInCheck !== check || (provider ? view.signIn?.at === reply!.at : !view.signIn)) return;
+		// One asleep again by now still counts; one removed or moved away doesn't.
+		if (provider && (!isOpenSession(view) || view.moved)) return;
+		managed.view = { ...view, signIn: provider ? { provider, name: name!, error: reply!.error!, at: reply!.at ?? Date.now(), stamp: stamp ?? "unknown" } : undefined };
+		this.events.emit({ type: "session", session: managed.view }); this.persistEvent(true);
+	}
+	private async providerName(id: string): Promise<string> {
+		try { return (await this.logins?.snapshot())?.providers.find(provider => provider.id === id)?.name ?? id; } catch { return id; }
+	}
+
+	/**
+	 * Carries on turns that a failed sign-in stopped, once that provider's sign-in here has changed: renewed by the user
+	 * (in Desk or in Pi) or by another conversation. A sleeping conversation is reopened for it and goes back to sleep.
+	 * Helpers, which reported the failure to the agent that started them, only lose the mark.
+	 */
+	private resumeSignedIn(): void {
+		if (this.closing || this.checkpoints?.held || this.restoringUpdate) return;
+		const stamps = new Map<string, string | undefined>(), authPath = join(this.options.agentDir, "auth.json");
+		for (const managed of this.sessions.values()) {
+			const { view } = managed, failure = view.signIn;
+			if (!failure) continue;
+			if (!stamps.has(failure.provider)) stamps.set(failure.provider, credentialStamp(failure.provider, authPath));
+			const stamp = stamps.get(failure.provider);
+			if (stamp === undefined || stamp === "none" || stamp === failure.stamp) continue;
+			const activity = view.snapshot?.activity, running = activity === "running" || activity === "waiting";
+			// Starting or closing: tried again next time.
+			if (managed.worker && (view.state !== "ready" || view.controls?.some(control => control.kind === "close" && control.state === "running")) && !running) continue;
+			managed.signInCheck = (managed.signInCheck ?? 0) + 1;
+			managed.view = { ...view, signIn: undefined };
+			this.events.emit({ type: "session", session: managed.view }); this.persistEvent(true);
+			// Someone has carried it on already, or it isn't Desk's to carry on.
+			if (running || view.createdBy || view.moved || !view.file) continue;
+			const text = signedInNote(failure), failed = (error: unknown) =>
+				console.error(`Could not carry on ${view.title ?? view.key} after its sign-in changed:`, error instanceof Error ? error.message : String(error));
+			if (managed.worker) { void managed.worker.command({ kind: "continue", text }).catch(failed); continue; }
+			if (!isOpenSession(view)) continue;
+			const sleeping = view.state === "closed" && view.kept === true && !view.interrupted;
+			try {
+				const key = this.createSession(view.cwd, view.file, managed), reopened = this.sessions.get(key);
+				if (reopened && sleeping) reopened.sleepWhenIdle = true;
+				void this.waitForSession(key).then(opened => opened.worker!.command({ kind: "continue", text })).catch(failed);
+			} catch (error) { failed(error); }
 		}
 	}
 

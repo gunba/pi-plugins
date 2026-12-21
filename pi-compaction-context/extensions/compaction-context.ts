@@ -14,8 +14,12 @@ import { summarizeOnAntigravity } from "./antigravity.ts";
 export const HISTORY_NOTE = "pi-history-note";
 export const historyNote = (session: string) => `[Earlier history] The full conversation before this summary is kept. For a detail the summary lacks, such as an exact command, value, path or error, use conversation_search with session "${session}" (a memory tool; load it with tool_search if needed), then conversation_read to see the passage in context.`;
 
-/** Ends the summary, as Claude Code's continuation message does. */
-export const CONTINUE = "Carry on from where the conversation left off without asking the user any further questions. Resume directly: don't acknowledge this summary or recap what was happening, and don't open with \"I'll continue\" or similar. Pick up the last task as if there had been no break.";
+/**
+ * Ends the summary, as Claude Code's continuation message does, except that it doesn't forbid questions: told to ask
+ * none, an agent goes ahead with what still needs the user's approval, a main cause of unwanted actions in Agent
+ * Arena's sessions (arXiv 2612.27331, December 2026).
+ */
+export const CONTINUE = "Carry on from where the conversation left off. Resume directly: don't acknowledge this summary or recap what was happening, and don't open with \"I'll continue\" or similar. Don't ask again about what the user has already answered or decided, but still ask before anything that needs their approval and doesn't have it yet. Pick up the last task as if there had been no break.";
 
 type Thinking = ReturnType<ExtensionAPI["getThinkingLevel"]>;
 

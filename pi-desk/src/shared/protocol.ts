@@ -213,6 +213,12 @@ export interface SessionView {
 	working?: boolean;
 	/** When Desk last continued it after the computer stopped mid-turn; cleared once that turn has run to its end. */
 	resumedAt?: number;
+	/**
+	 * Its last turn stopped because this computer's sign-in to a model provider failed (host/sign-ins.ts): the provider's
+	 * ID and name, Pi's error, when it stopped, and the stored sign-in's stamp then. Desk carries the turn on once that
+	 * sign-in changes; a turn that ends otherwise clears it.
+	 */
+	signIn?: { provider: string; name: string; error: string; at: number; stamp: string };
 	leaf?: string | null;
 	controls?: ControlStatus[];
 	activation?: string;
@@ -277,7 +283,8 @@ export type WorkerCommand =
 	| { kind: "asset"; id: string; origin: ReferenceOrigin }
 	| { kind: "artifact"; id: string; offset: number; query?: string; origin: ReferenceOrigin }
 	| { kind: "prompt"; text: string; attachments?: string[]; behavior?: "steer" | "followUp" | "now" }
-	/** Start a turn with a Desk message (shown, not the user's): an agent that moved itself here continues from its note. */
+	/** Start a turn with a Desk message (shown, not the user's): an agent that moved itself here continues from its note,
+	 * one stopped by the computer stopping or by a failed sign-in carries on. */
 	| { kind: "continue"; text: string }
 	/** A note shown in the conversation without starting a turn: the agent that started it closed it. */
 	| { kind: "note"; text: string }

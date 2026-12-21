@@ -28,7 +28,9 @@ export interface ManagedSession { view: SessionView; worker?: SessionWorker; ini
 	/** The turn Desk continued after a stop has started running; it is over once the agent is idle again. */
 	resumeRunning?: boolean;
 	/** The keys of kept questions whose answers are on their way to the agent (server.ts deliverAnswers). */
-	answering?: Set<string> }
+	answering?: Set<string>;
+	/** Counts checks of whether its last turn stopped on a failed sign-in (server.ts checkSignIn); only the newest one counts. */
+	signInCheck?: number }
 
 /**
  * The row Desk acts on for a conversation it lists more than once, as when a removed one was resumed again under another

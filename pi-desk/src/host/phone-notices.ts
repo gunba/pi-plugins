@@ -1,10 +1,13 @@
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
+import { hostname } from "node:os";
 import { basename, join } from "node:path";
 import type { PushNotice } from "../account/push.ts";
 import type { HostEvent, SessionView } from "../shared/protocol.ts";
 import type { UiAnswer } from "../../../pi-ui/index.ts";
 import { openQuestions, questionKey } from "../shared/attention.ts";
+import { failedSignIn, type SignInFailure } from "./sign-ins.ts";
+import { publishFileSync } from "./file-publication.ts";
 
 interface NoticeHost {
 	/** The host's data folder, once it has one. */
@@ -21,8 +24,11 @@ type Form = NonNullable<SessionView["ui"]>["interactions"][number]["form"];
 const name = (view: SessionView) => view.name || view.title || view.snapshot?.name || view.snapshot?.title || basename(view.cwd) || "A conversation";
 const excerpt = (text: string, max = 300) => { const flat = text.replace(/\s+/g, " ").trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };
 
-/** The text of the last assistant message in a native history file, read from its end. */
-async function lastReply(file: string | undefined): Promise<{ text?: string; error?: string } | undefined> {
+/**
+ * The last message in a native history file, read from its end, when it is the agent's reply: its text, or the error
+ * it stopped with, its provider and when. Undefined when the last message is another's, or too long to read here.
+ */
+export async function lastReply(file: string | undefined): Promise<{ text?: string; error?: string; provider?: string; at?: number } | undefined> {
 	if (!file) return;
 	const handle = await open(file, "r").catch(() => undefined);
 	if (!handle) return;
@@ -31,12 +37,14 @@ async function lastReply(file: string | undefined): Promise<{ text?: string; err
 		await handle.read(buffer, 0, length, size - length);
 		const lines = buffer.toString("utf8").split("\n");
 		for (let index = lines.length - 1; index > 0; index--) {
-			let entry: { type?: string; message?: { role?: string; content?: unknown; stopReason?: string; errorMessage?: string } };
+			let entry: { type?: string; message?: { role?: string; content?: unknown; stopReason?: string; errorMessage?: string; provider?: string; timestamp?: number } };
 			try { entry = JSON.parse(lines[index]!); } catch { continue; }
 			const message = entry.type === "message" ? entry.message : undefined;
-			if (message?.role !== "assistant") continue;
+			if (!message) continue;
+			if (message.role !== "assistant") return;
 			const text = Array.isArray(message.content) ? message.content.filter((part: { type?: string }) => part?.type === "text").map((part: { text?: string }) => part.text ?? "").join("\n") : "";
-			return message.stopReason === "error" ? { error: message.errorMessage ?? "The model request failed." } : { text };
+			const about = { ...(typeof message.provider === "string" ? { provider: message.provider } : {}), ...(typeof message.timestamp === "number" ? { at: message.timestamp } : {}) };
+			return message.stopReason === "error" ? { error: message.errorMessage ?? "The model request failed.", ...about } : { text, ...about };
 		}
 	} finally { await handle.close(); }
 }
@@ -44,8 +52,9 @@ async function lastReply(file: string | undefined): Promise<{ text?: string; err
 /**
  * Notices to the user's phone, at any hour and whether or not they are using Desk (Jordan, 13 Dec 2026: "I think we
  * should just always send the notifications"): a conversation's question, its finishing or stopping on an error with
- * nothing left to wake it (shared/attention.ts). On Android a yes/no or two-choice question can be answered from the
- * notification.
+ * nothing left to wake it (shared/attention.ts), and a sign-in that stopped working here. That one goes even for Home
+ * and for conversations with watches set, whose next wakes would fail the same way: on 20 Dec 2026 Home missed a day
+ * of wakes unnoticed. On Android a yes/no or two-choice question can be answered from the notification.
  */
 export class PhoneNotices {
 	private host: NoticeHost;
@@ -58,6 +67,13 @@ export class PhoneNotices {
 	 * while a conversation reopens.
 	 */
 	private sent?: Map<string, number>;
+	/**
+	 * The conversations whose last turn a failed sign-in stopped, by key. One notice goes per sign-in, marked sent
+	 * (signin:<provider>) until no conversation here is stopped on it any more, so one that fails after that is news.
+	 */
+	private signIns = new Map<string, { view: SessionView; failure: SignInFailure }>();
+	/** Whether every conversation has been seen: until then, a sign-in no conversation is stopped on may just not be seen yet. */
+	private whole = false;
 	/** Each conversation's finished mark already considered, by key; marks from before this host started are not news. */
 	private finished = new Map<string, number>();
 	private readonly started = Date.now();
@@ -67,7 +83,11 @@ export class PhoneNotices {
 	/** Every host event: conversations' changes, and host state. */
 	observe(event: HostEvent): void {
 		if (event.type === "session") this.session(event.session);
-		else if (event.type === "state") for (const view of event.state.sessions) this.session(view);
+		else if (event.type === "state") {
+			for (const key of this.signIns.keys()) if (!event.state.sessions.some(view => view.key === key)) this.signIns.delete(key);
+			for (const view of event.state.sessions) this.session(view);
+			this.whole = true;
+		}
 		this.flush();
 	}
 	private key(view: SessionView): string { const computer = this.host.computer(); return computer ? `${computer}:${view.key}` : view.key; }
@@ -81,12 +101,15 @@ export class PhoneNotices {
 			this.questions.set(id, { view, interaction: item.id, question, form: item.form });
 		}
 		for (const id of this.questions.keys()) if (id.startsWith(prefix) && !live.has(id)) this.questions.delete(id);
+		if (view.signIn) this.signIns.set(view.key, { view, failure: view.signIn }); else this.signIns.delete(view.key);
 		// A turn that ends with a watch, a wake or agents still working is not finished: the conversation goes on by itself.
 		// Home sends its own updates to the phone (home_notify), so its mark sends nothing more.
 		if (view.home || !view.finished || view.finished < this.started || this.finished.get(view.key) === view.finished) return;
 		this.finished.set(view.key, view.finished);
 		const activity = view.snapshot?.activity;
 		void lastReply(view.file ?? view.snapshot?.file).then(reply => {
+			// The sign-in's own notice says it.
+			if (reply?.error && failedSignIn(reply.error, reply.provider)) return;
 			const failed = activity === "error" || !!reply?.error;
 			this.send({ title: `${name(view)} ${failed ? "stopped" : "finished"}`, body: excerpt(reply?.error ?? reply?.text ?? view.error ?? ""),
 				tag: `turn:${this.key(view)}`, session: this.key(view) });
@@ -108,7 +131,7 @@ export class PhoneNotices {
 		const file = join(directory, "phone-notices.json");
 		try {
 			writeFileSync(`${file}.tmp`, JSON.stringify({ sent: Object.fromEntries(sent) }), { mode: 0o600 });
-			renameSync(`${file}.tmp`, file);
+			publishFileSync(`${file}.tmp`, file);
 		} catch (error) { console.error(`Sent notices could not be saved: ${error instanceof Error ? error.message : String(error)}`); }
 	}
 	private flush(): void {
@@ -121,6 +144,16 @@ export class PhoneNotices {
 			sent.set(id, Date.now()); changed = true;
 			this.question(view, interaction, question, form);
 		}
+		const failing = new Set<string>();
+		for (const { view, failure } of this.signIns.values()) {
+			const id = `signin:${failure.provider}`;
+			failing.add(id);
+			if (sent.has(id)) continue;
+			sent.set(id, Date.now()); changed = true;
+			this.send({ title: `Sign in again to ${failure.name} on ${hostname()}`, body: excerpt(`${name(view)} stopped: ${failure.error}`),
+				tag: `signin:${this.host.computer()}:${failure.provider}`, session: view.home ? "home" : this.key(view), urgency: "high" });
+		}
+		if (this.whole) for (const id of sent.keys()) if (id.startsWith("signin:") && !failing.has(id)) { sent.delete(id); changed = true; }
 		if (changed) this.save(directory, sent);
 	}
 	private question(view: SessionView, interaction: string, question: string, form: Form): void {

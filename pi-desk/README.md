@@ -825,6 +825,14 @@ children inherit it at creation and keep their own binding on later reuse.
 OAuth refresh uses the native provider and serialized credential storage.
 Subscription allowance snapshots are isolated by saved account.
 
+When a turn stops because a sign-in no longer works (a refused renewal, a
+rejected key, or none stored), Desk sends one phone notice for that sign-in on
+that computer, also for Home and for conversations with watches set, whose
+later wakes would fail the same way. Once the stored sign-in changes, renewed in
+Desk, in Pi or by another conversation, Desk carries on each turn it stopped with
+a note to the agent, reopening a sleeping conversation for it. Helpers are not
+carried on: they reported the failure to the agent that started them.
+
 Sign-in operations have durable receipts. An interrupted or unconfirmed sign-in
 is not restarted automatically. Cancelling an unconfirmed attempt fences its
 operation ID against late admission. Verification codes and pending prompt

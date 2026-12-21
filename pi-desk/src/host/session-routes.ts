@@ -124,7 +124,7 @@ export async function sessionRoute(core: HostCore, saved: () => SavedSessionInde
 				if (data.keep !== true) for (const file of managed.view.asleep?.files ?? []) rmSync(file.path, { force: true });
 				if (data.keep !== true) core.endWatches(managed.view.agentId ?? managed.view.snapshot?.id, REMOVED);
 				managed.view = { ...managed.view, state: "closed", interrupted: false, error: undefined, kept: data.keep === true || undefined,
-					...(data.keep === true ? {} : { wakes: undefined, watching: undefined, watchEvery: undefined, asleep: undefined, waiting: undefined, questions: undefined }),
+					...(data.keep === true ? {} : { wakes: undefined, watching: undefined, watchEvery: undefined, asleep: undefined, waiting: undefined, questions: undefined, signIn: undefined }),
 					controls: interruptedControls(managed.view.controls), snapshot: undefined, ui: undefined, inputs: core.inputs.pending(managed.view.key) };
 				core.persist(true);
 				core.emit({ type: "session", session: managed.view });
