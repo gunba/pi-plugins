@@ -9,6 +9,7 @@ import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { ChatBlock, ChatMessage, HistoryPage, NestedCall } from "../shared/protocol.ts";
 import { LEDGER_ENTRY, readLedger } from "../../../pi-context-ledger/model.ts";
 import type { ArtifactStore } from "../../../pi-output-budget/extensions/artifacts.ts";
+import { isContextNote } from "../../../pi-compaction-context/extensions/context-note.ts";
 import { LocalFiles } from "./local-files.ts";
 import { projectFileLinks } from "./file-links.ts";
 import { receivedNotice } from "./received-notice.ts";
@@ -224,6 +225,7 @@ export class Transcript {
 			const block = record(item);
 			if (block.type === "text" || block.type === "thinking") {
 				const text = String(block.type === "thinking" ? block.thinking ?? "" : block.text ?? "");
+				if (role === "tool" && isContextNote(text)) continue;
 				blocks.push({
 					type: block.type, text: text.slice(0, 16_000), truncated: text.length > 16_000,
 					...(text.length > 16_000 ? { full: this.asset(text, "text/plain; charset=utf-8") } : {}),
