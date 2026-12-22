@@ -2,7 +2,7 @@ import { calculateContextTokens, estimateTokens, type ExtensionAPI, type Extensi
 import { compactionThreshold } from "./ahead.ts";
 import { contextNote } from "./context-note.ts";
 
-const SUMMARISED = "Your tool results end with how many tokens are left before this conversation is summarised automatically. Go by that number, not by your own sense of how full the context is. "
+const SUMMARISED = "Your tool results end with how many tokens are left before this conversation is summarised automatically. Go by the newest number, not by your own sense of how full the context is; one kept from before a summary no longer holds. "
   + "The summary doesn't end the task: you carry on from it with the same plan, files and watches. So never stop early, hand work back, or skip steps or checks to save context. "
   + "Once fewer than about 40,000 are left, put what a summary could lose (exact values, decisions, what comes next) in the plan if there is one, and leave large reads until after the summary.";
 const UNSUMMARISED = "Your tool results end with how many tokens are left in this conversation's context. Go by that number, not by your own sense of how full the context is. "
