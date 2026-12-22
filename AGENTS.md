@@ -71,9 +71,9 @@ every 15 minutes in a watch; it starts the workflow once for each new pair and
 wakes the conversation when the proposal or a failure issue appears. Passing
 tests do not show that Desk supports a release. For each one, read Pi's CHANGELOG entry and check every change that touches
 codemode, the extension API, tools, providers or models against the plugins; add
-new models to `pi-context-window/config.ts` and support their features; have a
-Gemini Neon helper review the update. Check private Pi hooks, queue handling,
-tool visibility and compaction in new, resumed and child sessions. Document
+new models to `pi-context-window/config.ts` and support their features. Check
+private Pi hooks, queue handling, tool visibility and compaction in new, resumed
+and child sessions. Document
 the results on the PR and run CI on its final commit before merging. Only then
 follow the release steps above and confirm the fixes in a new conversation.
 
@@ -94,7 +94,8 @@ Do not:
 - report progress in abbreviations, hashes or PIDs. Use plain sentences.
 
 Desk deletes runtime versions nothing uses before preparing another. A process
-that runs a version from outside Desk must be listed first:
+that runs a version from outside Desk must be listed first, which keeps the
+version until 14 days after another is installed:
 `node pi-desk/manage/deploy.ts prune --keep <runtime id prefix>`.
 
 When a fix is meant to change behaviour Jordan sees (a prompt, a block, a

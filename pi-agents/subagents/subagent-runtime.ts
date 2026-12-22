@@ -6,6 +6,7 @@ import { FOLLOWUP_MESSAGE, type FollowupInput } from "./followup-delivery.ts";
 import type { PresentationScope, UiTranscriptSource } from "../../pi-ui/index.ts";
 import { SessionLease, attachOwnership, releaseOwnership, sessionPath } from "../../pi-session-ownership/lease.ts";
 import type { ChildPolicySource } from "./child-policies.ts";
+import { readStateEntries } from "./state-entries.ts";
 import {
 	mkdirSync,
 	readdirSync,
@@ -47,6 +48,8 @@ export { DEFAULT_MAX_ACTIVE } from "./limits.ts";
 export const DEFAULT_OPEN_TIMEOUT_MS = 120_000;
 /** An agent whose watch news started no turn when it was opened for it is not opened for it again before this. */
 const ATTEND_RETRY_MS = 60_000;
+/** How often histories of children with nothing left to do are looked for and let go (releaseHistories). */
+const RELEASE_HISTORIES_MS = 30_000;
 export const MAX_PARENT_NOTICE_BYTES = 32 * 1024;
 
 export type ThinkingLevel =
@@ -303,7 +306,8 @@ type ChildRecord = {
 	workId?: string;
 	disposing?: Promise<unknown | undefined>;
 	descriptor: ChildDescriptor;
-	manager: SessionManager;
+	/** Its history, which is in memory only while used: see SubagentRuntime.history. */
+	file: string;
 	queue: QueueItem[];
 	activation?: Activation;
 	opening?: AbortController;
@@ -551,10 +555,9 @@ export function parseDescriptor(value: unknown): ChildDescriptor {
 	};
 }
 
-function launchIds(manager: Pick<SessionManager, "getBranch" | "getSessionId">): Set<string> {
-	const parentId = manager.getSessionId();
+function launchIds(parentId: string, entries: readonly SessionEntry[]): Set<string> {
 	const ids = new Set<string>();
-	for (const entry of manager.getBranch()) {
+	for (const entry of entries) {
 		if (entry.type !== "custom" || entry.customType !== LAUNCH_ENTRY || !isRecord(entry.data))
 			continue;
 		if (entry.data.parentSessionId === parentId && typeof entry.data.childId === "string")
@@ -919,7 +922,9 @@ export class SubagentRuntime {
 	private readonly records = new Map<string, ChildRecord>();
 	private readonly closingChildren = new Set<string>();
 	private readonly leases = new Map<string, SessionLease>();
-	private readonly ownedManagers = new Map<string, SessionManager>();
+	/** The children's histories in memory, by file. */
+	private readonly histories = new Map<string, SessionManager>();
+	private releaseTimer?: ReturnType<typeof setTimeout>;
 	private readonly openingFiles = new Map<string, number>();
 	private shutdownFinished = false;
 	private initialized = false;
@@ -961,10 +966,11 @@ export class SubagentRuntime {
 		if (this.initialized || this.closing) throw new Error("Subagent runtime has already been initialized or closed.");
 		this.initialized = true;
 		mkdirSync(this.sessionDir, { recursive: true });
-		this.loadCatalog();
+		const states = this.loadCatalog();
 		for (const record of this.records.values()) {
-			for (const notice of undispatchedNotices(record.manager.getBranch())) this.batchFor(record).add(notice);
-			for (const entry of record.manager.getBranch()) {
+			const entries = states.get(record)!;
+			for (const notice of undispatchedNotices(entries)) this.batchFor(record).add(notice);
+			for (const entry of entries) {
 				if (entry.type !== "custom" || entry.customType !== DELIVERY_ENTRY || !isRecord(entry.data) ||
 					entry.data.action !== "finished" || entry.data.backgroundBilling !== true || typeof entry.data.messageId !== "string") continue;
 				const usage = parseUsage(entry.data.usage);
@@ -987,10 +993,10 @@ export class SubagentRuntime {
 		const record = this.records.get(childId);
 		if (!record) throw new Error("Child transcript is unavailable.");
 		return {
-			cwd: () => record.manager.getCwd(),
+			cwd: () => this.history(record).getCwd(),
 			branch: () => {
 				if (this.closing) throw new Error("The child conversation has closed.");
-				return record.manager.getBranch();
+				return this.history(record).getBranch();
 			},
 			subscribe: listener => {
 				if (this.closing) throw new Error("The child conversation has closed.");
@@ -1006,10 +1012,48 @@ export class SubagentRuntime {
 		for (const listener of this.listeners) listener();
 	}
 
+	/**
+	 * A child's history, read from its file unless it is in memory. Don't keep it past the current step unless the
+	 * child is busy: releaseHistories lets it go, and a later call returns another manager of the same file.
+	 */
+	private history(record: ChildRecord): SessionManager {
+		const loaded = this.histories.get(record.file);
+		if (loaded) return loaded;
+		const lease = this.leases.get(record.file);
+		if (!lease) throw new Error("The child conversation has closed.");
+		return this.holdHistory(record.file, SessionManager.open(record.file, this.sessionDir), lease);
+	}
+
+	private holdHistory(file: string, manager: SessionManager, lease: SessionLease): SessionManager {
+		attachOwnership(manager, lease, true);
+		this.histories.set(file, manager);
+		this.scheduleRelease();
+		return manager;
+	}
+
+	private scheduleRelease(): void {
+		if (this.releaseTimer || this.closing) return;
+		this.releaseTimer = setTimeout(() => {
+			this.releaseTimer = undefined;
+			this.releaseHistories();
+			if (this.histories.size) this.scheduleRelease();
+		}, RELEASE_HISTORIES_MS);
+		this.releaseTimer.unref();
+	}
+
+	/** Drops the histories no turn, queue or open transcript uses. Their leases stay, so no other process can write them. */
+	private releaseHistories(): void {
+		for (const record of this.records.values()) {
+			if (record.activation || record.opening || record.pump || record.disposing || record.queue.length
+				|| this.openingFiles.has(record.file) || this.transcriptListeners.has(record.descriptor.childSessionId)) continue;
+			this.histories.delete(record.file);
+		}
+	}
+
 	private releaseFile(file: string): void {
-		const manager = this.ownedManagers.get(file);
+		const manager = this.histories.get(file);
 		if (manager) releaseOwnership(manager);
-		this.ownedManagers.delete(file);
+		this.histories.delete(file);
 		this.leases.get(file)?.close();
 		this.leases.delete(file);
 	}
@@ -1063,19 +1107,23 @@ export class SubagentRuntime {
 			throw Error(`An agent named ${name} already exists under ${this.agentPath(parentId)}`);
 	}
 
-	private loadCatalog(): void {
+	/** Finds this conversation's children and returns the state entries of each one's history. */
+	private loadCatalog(): Map<ChildRecord, SessionEntry[]> {
 		this.records.clear();
 		this.diagnostics.clear();
-		const candidates: ChildRecord[] = [];
+		const candidates: ChildRecord[] = [], states = new Map<ChildRecord, SessionEntry[]>();
 		for (const name of readdirSync(this.sessionDir)) {
 			if (!name.endsWith(".jsonl")) continue;
 			const file = join(this.sessionDir, name);
 			let lease: SessionLease | undefined;
 			try {
 				lease = new SessionLease(file);
-				const manager = SessionManager.open(file, this.sessionDir);
-				const sessionId = manager.getSessionId();
-				const branch = manager.getBranch();
+				let state = readStateEntries(file);
+				if (!state) {
+					const manager = SessionManager.open(file, this.sessionDir);
+					state = { sessionId: manager.getSessionId(), entries: manager.getBranch() };
+				}
+				const { sessionId, entries: branch } = state;
 				const entry = branch.find(
 					(candidate) => candidate.type === "custom" && candidate.customType === DESCRIPTOR_ENTRY,
 				);
@@ -1115,10 +1163,10 @@ export class SubagentRuntime {
 					? validateTaskName(requiredString(isRecord(named.data) ? named.data : {}, "name"))
 					: historicalTaskName(sessionId);
 				const recovered = recoverChildState(branch);
-				candidates.push({
+				const record: ChildRecord = {
 					...(recovered.workId ? { workId: recovered.workId } : {}),
 					descriptor,
-					manager,
+					file,
 					taskName,
 					queue: recovered.queue,
 					parked: recovered.parked,
@@ -1132,7 +1180,9 @@ export class SubagentRuntime {
 					pendingSettlement: (descriptor.mode === "continuable" || recovered.maintenanceSettlement) && recovered.needsSettlement,
 					maintenanceSettlement: recovered.maintenanceSettlement,
 					pendingSettlementNotices: recovered.pendingSettlementNotices,
-				});
+				};
+				candidates.push(record);
+				states.set(record, branch);
 				this.leases.set(file, lease);
 			} catch {
 				const header = readHeaderFallback(file);
@@ -1170,7 +1220,7 @@ export class SubagentRuntime {
 					parent &&
 					valid.has(parent.descriptor.childSessionId) &&
 					descriptor.depth === parent.descriptor.depth + 1 &&
-					sameSessionFile(descriptor.parentSessionFile, parent.manager.getSessionFile())
+					sameSessionFile(descriptor.parentSessionFile, parent.file)
 				) {
 					valid.add(descriptor.childSessionId);
 					lineageChanged = true;
@@ -1187,7 +1237,7 @@ export class SubagentRuntime {
 				if (descriptor.parentSessionId === this.host.rootSessionId) continue;
 				const parent = byId.get(descriptor.parentSessionId);
 				if (!parent || !allowed.has(parent.descriptor.childSessionId)) continue;
-				if (launchIds(parent.manager).has(descriptor.childSessionId)) {
+				if (launchIds(descriptor.parentSessionId, states.get(parent)!).has(descriptor.childSessionId)) {
 					allowed.add(descriptor.childSessionId);
 					changed = true;
 				}
@@ -1201,7 +1251,7 @@ export class SubagentRuntime {
 			for (const record of candidates) {
 				const id = record.descriptor.childSessionId;
 				if (!expectedParent.has(id)) continue;
-				for (const childId of launchIds(record.manager)) {
+				for (const childId of launchIds(id, states.get(record)!)) {
 					if (expectedParent.has(childId)) continue;
 					expectedParent.set(childId, id);
 					allowed.add(childId);
@@ -1233,15 +1283,11 @@ export class SubagentRuntime {
 				reason: "unavailable",
 			});
 		}
-		const retained = new Set([...this.records.values()].map(record => record.manager.getSessionFile()!));
+		const retained = new Set([...this.records.values()].map(record => record.file));
 		for (const [file, lease] of this.leases) {
 			if (!retained.has(file)) { lease.close(); this.leases.delete(file); }
 		}
-		for (const record of this.records.values()) {
-			const file = record.manager.getSessionFile()!;
-			attachOwnership(record.manager, this.leases.get(file)!, true);
-			this.ownedManagers.set(file, record.manager);
-		}
+		return states;
 	}
 
 	private recordLaunch(parent: ParentInvocation, childId: string): void {
@@ -1251,7 +1297,7 @@ export class SubagentRuntime {
 		}
 		const parentRecord = this.records.get(parent.authority.sessionId);
 		if (!parentRecord) throw new Error("live child parent has no durable record");
-		parentRecord.manager.appendCustomEntry(LAUNCH_ENTRY, {
+		this.history(parentRecord).appendCustomEntry(LAUNCH_ENTRY, {
 			parentSessionId: parent.authority.sessionId,
 			childId,
 			createdAt: Date.now(),
@@ -1319,8 +1365,7 @@ export class SubagentRuntime {
 					this.leases.set(file, lease);
 				},
 			);
-			attachOwnership(manager, this.leases.get(claimedFile!)!, true);
-			this.ownedManagers.set(claimedFile!, manager);
+			this.holdHistory(claimedFile!, manager, this.leases.get(claimedFile!)!);
 			const forkBoundaryEntryId =
 				request.context === "fork"
 					? copyCompletedParentTurns(
@@ -1358,7 +1403,7 @@ export class SubagentRuntime {
 			record = {
 				taskName,
 				descriptor,
-				manager,
+				file: claimedFile!,
 				queue: [],
 				parked: false,
 				activeDurationMs: 0,
@@ -1432,7 +1477,7 @@ export class SubagentRuntime {
 			acceptedAt: Date.now(),
 			started: false,
 		};
-		record.manager.appendCustomEntry(INBOX_ENTRY, {
+		this.history(record).appendCustomEntry(INBOX_ENTRY, {
 			action: "accepted",
 			messageId: item.messageId,
 			content,
@@ -1447,7 +1492,7 @@ export class SubagentRuntime {
 
 	private setParked(record: ChildRecord, parked: boolean): void {
 		if (record.parked === parked) return;
-		record.manager.appendCustomEntry(CONTROL_ENTRY, {
+		this.history(record).appendCustomEntry(CONTROL_ENTRY, {
 			action: parked ? "parked" : "unparked",
 			at: Date.now(),
 		});
@@ -1468,7 +1513,7 @@ export class SubagentRuntime {
 			content: `Message from ${this.agentPath(caller.sessionId)} (${caller.sessionId}):\n${content}`,
 		};
 		if (sender) {
-			sender.manager.appendCustomEntry(SETTLEMENT_ENTRY, { action: "pending", notice, createdAt: Date.now() });
+			this.history(sender).appendCustomEntry(SETTLEMENT_ENTRY, { action: "pending", notice, createdAt: Date.now() });
 			sender.pendingSettlementNotices.push(notice);
 			this.retryPendingSettlements(sender);
 		} else if (!this.deliverNotice(recipientId, notice)) throw Error("Message could not be admitted");
@@ -1534,7 +1579,7 @@ export class SubagentRuntime {
 		}
 		const parent = this.records.get(parentId);
 		if (!parent) return false;
-		const alreadyAccepted = parent.manager.getBranch().some(
+		const alreadyAccepted = this.history(parent).getBranch().some(
 			(entry) => entry.type === "custom" && isRecord(entry.data) &&
 				entry.data.messageId === notice.messageId &&
 				(entry.customType === NOTICE_ENTRY ||
@@ -1542,7 +1587,7 @@ export class SubagentRuntime {
 		);
 		if (alreadyAccepted) return true;
 		// ACK each individual notice only after its inbox receipt is durable.
-		parent.manager.appendCustomEntry(NOTICE_ENTRY, notice);
+		this.history(parent).appendCustomEntry(NOTICE_ENTRY, notice);
 		this.batchFor(parent).add(notice);
 		if (this.records.has(notice.childId) && this.agentPath(notice.childId).startsWith(`${this.agentPath(parentId)}/`)
 			&& !this.holdsReports(parentId, [notice])) this.wakeForReports(parent);
@@ -1602,15 +1647,14 @@ export class SubagentRuntime {
 		let batcher = this.noticeBatchers.get(id);
 		if (batcher) return batcher;
 		batcher = new NoticeBatcher((notices) => {
-			const pendingIds = new Set(undispatchedNotices(parent.manager.getBranch()).map((notice) => notice.messageId));
+			// Cold and idle recipients retain their native inbox without a new prompt.
+			const driver = parent.activation?.driver;
+			if (!driver) return;
+			const pendingIds = new Set(undispatchedNotices(this.history(parent).getBranch()).map((notice) => notice.messageId));
 			notices = notices.filter((notice) => pendingIds.has(notice.messageId));
 			if (!notices.length) return;
-			const driver = parent.activation?.driver;
-			if (driver) {
-				if (driver.receiveNotices) driver.receiveNotices(notices);
-				else for (const notice of notices) driver.receiveNotice(notice);
-			}
-			// Cold and idle recipients retain their native inbox without a new prompt.
+			if (driver.receiveNotices) driver.receiveNotices(notices);
+			else for (const notice of notices) driver.receiveNotice(notice);
 		}, (error) => { parent.lastError = error instanceof Error ? error.message : String(error); }, () => {
 			if (parent.pump || this.closing) return;
 			void this.maybeSettle(parent).catch((error) => { parent.lastError = error instanceof Error ? error.message : String(error); });
@@ -1627,7 +1671,7 @@ export class SubagentRuntime {
 			if (blocked.has(recipient)) continue;
 			try {
 				if (!this.deliverNotice(recipient, notice)) { blocked.add(recipient); continue; }
-				record.manager.appendCustomEntry(SETTLEMENT_ENTRY, {
+				this.history(record).appendCustomEntry(SETTLEMENT_ENTRY, {
 					action: "delivered",
 					messageId: notice.messageId,
 					deliveredAt: Date.now(),
@@ -1644,7 +1688,7 @@ export class SubagentRuntime {
 
 	private activeCount(): number {
 		return [...this.records.values()].filter((record) => record.activation || record.opening || record.pump || record.disposing
-			|| this.openingFiles.has(record.manager.getSessionFile()!)).length;
+			|| this.openingFiles.has(record.file)).length;
 	}
 
 	/**
@@ -1668,7 +1712,7 @@ export class SubagentRuntime {
 
 	private startPump(record: ChildRecord): void {
 		if (record.pump || record.parked || this.closing || this.host.isSuspended?.()) return;
-		if (!record.activation && this.openingFiles.has(record.manager.getSessionFile()!)) return;
+		if (!record.activation && this.openingFiles.has(record.file)) return;
 		if (!record.activation && record.queue.length > 0 && this.activeCount() >= this.maxActive) return;
 		record.pump = this.pump(record)
 			.catch(async (error) => {
@@ -1706,7 +1750,7 @@ export class SubagentRuntime {
 			: [{ item: undefined, messageId: `runtime-${randomUUID()}` }];
 		for (const failure of failures) {
 			try {
-				record.manager.appendCustomEntry(DELIVERY_ENTRY, {
+				this.history(record).appendCustomEntry(DELIVERY_ENTRY, {
 					action: "failed",
 					messageId: failure.messageId,
 					workId: record.workId,
@@ -1745,7 +1789,7 @@ export class SubagentRuntime {
 				authority,
 				record.descriptor.mode,
 			);
-			const file = record.manager.getSessionFile()!;
+			const file = record.file;
 			this.openingFiles.set(file, (this.openingFiles.get(file) ?? 0) + 1);
 			const driver = await openWithCancellation(() => this.driverFactory.open({
 				descriptor: record.descriptor,
@@ -1756,11 +1800,11 @@ export class SubagentRuntime {
 						const input = record.queue.find(item => item.messageId === id && item.delivery === "boundary" && !item.started);
 						if (!input) continue;
 						input.started = true; input.startedAt = Date.now();
-						record.manager.appendCustomEntry(DELIVERY_ENTRY, { action: "started", messageId: id, startedAt: input.startedAt });
+						this.history(record).appendCustomEntry(DELIVERY_ENTRY, { action: "started", messageId: id, startedAt: input.startedAt });
 					}
 					this.emit();
 				},
-				sessionManager: record.manager,
+				sessionManager: this.history(record),
 				authority,
 				customTools,
 				intrinsicToolNames: [],
@@ -1811,7 +1855,7 @@ export class SubagentRuntime {
 		record.lastError = undefined;
 		record.updatedAt = finishedAt;
 		record.finishedAt = finishedAt;
-		record.manager.appendCustomEntry(DELIVERY_ENTRY, {
+		this.history(record).appendCustomEntry(DELIVERY_ENTRY, {
 			action: "finished",
 			messageId: item.messageId,
 			workId: record.workId,
@@ -1844,7 +1888,7 @@ export class SubagentRuntime {
 		record.settlementOutcome = mergeSettlementOutcome(record.settlementOutcome, record.lastOutcome);
 		for (const item of queued) {
 			try {
-				record.manager.appendCustomEntry(DELIVERY_ENTRY, {
+				this.history(record).appendCustomEntry(DELIVERY_ENTRY, {
 					action: "failed",
 					messageId: item.messageId,
 					workId: record.workId,
@@ -1893,7 +1937,7 @@ export class SubagentRuntime {
 			const begin = () => {
 				item.started = true;
 				item.startedAt = Date.now();
-				record.manager.appendCustomEntry(DELIVERY_ENTRY, {
+				this.history(record).appendCustomEntry(DELIVERY_ENTRY, {
 					action: "started",
 					messageId: item.messageId,
 					workId: record.workId,
@@ -1936,7 +1980,7 @@ export class SubagentRuntime {
 			record.finishedAt = record.updatedAt;
 			if (item.startedAt !== undefined)
 				record.activeDurationMs += Math.max(0, record.finishedAt - item.startedAt);
-			record.manager.appendCustomEntry(DELIVERY_ENTRY, {
+			this.history(record).appendCustomEntry(DELIVERY_ENTRY, {
 				action: "finished",
 				messageId: item.messageId,
 				workId: record.workId,
@@ -2018,7 +2062,7 @@ export class SubagentRuntime {
 			};
 			record.settlementOutcome = mergeSettlementOutcome(record.settlementOutcome, record.lastOutcome);
 			record.pendingSettlement = record.descriptor.mode === "continuable";
-			record.manager.appendCustomEntry(DELIVERY_ENTRY, {
+			this.history(record).appendCustomEntry(DELIVERY_ENTRY, {
 				action: "failed",
 				messageId: `cleanup-${randomUUID()}`,
 				workId: record.workId,
@@ -2036,7 +2080,7 @@ export class SubagentRuntime {
 			const outcome = record.settlementOutcome;
 			const errorDetail = outcome.errorMessage ? `\nError: ${outcome.errorMessage}` : "";
 			const hash = createHash("sha256").update(outcome.output).digest("hex");
-			const branch = record.manager.getBranch();
+			const branch = this.history(record).getBranch();
 			const delivered = new Set(branch.flatMap(entry => entry.type === "custom" && entry.customType === SETTLEMENT_ENTRY && isRecord(entry.data) && entry.data.action === "delivered" ? [entry.data.messageId] : []));
 			const reported = branch.some(entry => entry.type === "custom" && entry.customType === SETTLEMENT_ENTRY && isRecord(entry.data) && entry.data.action === "pending" && isRecord(entry.data.notice)
 				&& entry.data.notice.kind === "report" && entry.data.notice.outputHash === hash && entry.data.notice.workId === record.workId
@@ -2053,7 +2097,7 @@ export class SubagentRuntime {
 					`${record.descriptor.mode === "one-shot" ? "Resumed foreground" : "Background"} subagent ${this.agentPath(record.descriptor.childSessionId)} settled with ${outcome.stopReason}.${errorDetail}${detail}`,
 				),
 			};
-			record.manager.appendCustomEntry(SETTLEMENT_ENTRY, {
+			this.history(record).appendCustomEntry(SETTLEMENT_ENTRY, {
 				action: "pending",
 				notice,
 				createdAt: Date.now(),
@@ -2155,7 +2199,7 @@ export class SubagentRuntime {
 				else if (!record.parked && record.queue.length)
 					state = "waiting";
 				else state = statusForOutcome(record.lastOutcome);
-				const activity = record.opening ? "starting" : !record.activation && this.openingFiles.has(record.manager.getSessionFile()!) ? "closing cancelled initialization" :
+				const activity = record.opening ? "starting" : !record.activation && this.openingFiles.has(record.file) ? "closing cancelled initialization" :
 					record.activation?.driver.activity ?? record.activation?.current?.source;
 				const activeDurationMs = record.activeDurationMs +
 					(record.activation?.current?.startedAt !== undefined
@@ -2178,7 +2222,7 @@ export class SubagentRuntime {
 					...(record.finishedAt ? { finishedAt: record.finishedAt } : {}),
 					model: `${record.descriptor.model.provider}/${record.descriptor.model.id}`,
 					thinkingLevel: record.descriptor.thinkingLevel,
-					sessionFile: record.manager.getSessionFile(),
+					sessionFile: record.file,
 					...(record.lastOutcome?.output
 						? { lastOutput: record.lastOutcome.output }
 						: {}),
@@ -2212,7 +2256,7 @@ export class SubagentRuntime {
 	}
 
 	getSessionFile(childId: string): string | undefined {
-		return this.records.get(childId)?.manager.getSessionFile();
+		return this.records.get(childId)?.file;
 	}
 
 	toolNamesFor(caller: Authority): string[] {
@@ -2229,6 +2273,7 @@ export class SubagentRuntime {
 	async shutdown(): Promise<void> {
 		if (this.closing) return;
 		this.closing = true;
+		clearTimeout(this.releaseTimer);
 		for (const batcher of this.noticeBatchers.values()) batcher.close();
 		this.noticeBatchers.clear();
 		const active = [...this.records.values()]

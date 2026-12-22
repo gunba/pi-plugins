@@ -96,8 +96,10 @@ export async function createIsolatedJiti(id: string, virtualModules: Record<stri
 		fsCache: true,
 		// Framework subpaths and native addons retain native identity. Public
 		// package roots/legacy names are routed through virtualModules first.
+		// proper-lockfile's exit handler (signal-exit) stays registered on process,
+		// so a private copy would keep its whole graph in memory after the child ends.
 		nativeModules: ["@earendil-works/pi-coding-agent", "@earendil-works/pi-agent-core",
-			"@earendil-works/pi-ai", "@earendil-works/pi-tui", "typebox"],
+			"@earendil-works/pi-ai", "@earendil-works/pi-tui", "typebox", "proper-lockfile"],
 		alias: {},
 		virtualModules,
 	};

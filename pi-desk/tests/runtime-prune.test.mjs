@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -7,7 +7,31 @@ import { pruneRuntimes } from "../manage/prune.ts";
 import { SessionLease } from "../../pi-session-ownership/lease.ts";
 
 const id = n => String(n).repeat(64);
+const daysAgo = async (file, days) => { const at = new Date(Date.now() - days * 86_400_000); await utimes(file, at, at); };
 const archive = n => `a${n.toString(16).padStart(63, "0")}`;
+
+test("a stopped worker's record and an outdated keep entry stop holding a runtime slot", async () => {
+	const root = await mkdtemp(join(tmpdir(), "desk-prune-")), home = join(root, "runtime"), data = join(root, "data");
+	let lease;
+	try {
+		// Installed 40, 30, 20, 5 and 0 days ago: 3 was replaced 5 days ago, 1 and 2 more than 14 days ago.
+		for (const [n, days] of [[1, 40], [2, 30], [3, 20], [4, 5], [5, 0]]) {
+			await mkdir(join(home, "versions", id(n), "source"), { recursive: true });
+			await daysAgo(join(home, "versions", id(n)), days);
+		}
+		await writeFile(join(home, "state.json"), JSON.stringify({ format: 1, source: root, active: id(5) }));
+		await writeFile(join(home, "installation.json"), JSON.stringify({ format: 1, directory: data, agentDir: root, cwd: root, port: 0 }));
+		await writeFile(join(home, "keep"), [1, 3].map(id).join("\n"));
+		for (const [key, n] of [["running", 2], ["stopped", 4]]) {
+			await mkdir(join(data, "workers", key), { recursive: true });
+			await writeFile(join(data, "workers", key, "worker.json"), JSON.stringify({ runtimeDirectory: join(home, "versions", id(n)) }));
+			await daysAgo(join(data, "workers", key, "worker.json"), 1);
+		}
+		lease = new SessionLease(join(data, "workers", "running", "actor"));
+		assert.deepEqual((await pruneRuntimes(home)).removed.sort(), [1, 4].map(id));
+		assert.deepEqual((await readdir(join(home, "versions"))).sort(), [2, 3, 5].map(id));
+	} finally { lease?.close(); await rm(root, { recursive: true, force: true }); }
+});
 
 test("unused runtime slots and archives are removed; selected, rollback, actor-pinned and listed slots stay", async () => {
 	const root = await mkdtemp(join(tmpdir(), "desk-prune-")), home = join(root, "runtime"), data = join(root, "data");

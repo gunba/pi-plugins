@@ -3,7 +3,8 @@
 //   node pi-desk/manage/deploy.ts website            Wait until the workspace server serves this computer's Desk version.
 //   node pi-desk/manage/deploy.ts relay              Report the relay's version.
 //   node pi-desk/manage/deploy.ts prune [--keep id]   Remove runtime versions nothing can use (updates also do this).
-//                                                     --keep adds a version id/prefix to <runtime>/keep permanently.
+//                                                     --keep adds a version id/prefix to <runtime>/keep, which keeps
+//                                                     it until 14 days after another version is installed.
 // The workspace server (the Perth server) publishes the website and installs the relay and account service from the Desk
 // version it runs, so they update when its Desk does (pi-desk-services-update on that server).
 import { appendFile, readFile } from "node:fs/promises";

@@ -138,7 +138,8 @@ export default function party(pi: ExtensionAPI): void {
 		try { return (await operations().wait(request.id, signal)).result?.text ?? `${name} has no handbook.`; }
 		catch (error) { throw Error((error instanceof Error ? error.message : String(error)).replace(/ Receipt: \S+$/, "")); }
 	};
-	provideHandbookReader(readHandbook);
+	// A managed child shares its conversation's process, and its own reader would stop working when it ends.
+	if (!isManagedChild(pi)) provideHandbookReader(readHandbook);
 	const publish = () => {
 		const self = member();
 		if (!self || self.owner !== owner || !store) { chat?.close(); remote?.close(); remote = undefined; source?.set(undefined); return; }
