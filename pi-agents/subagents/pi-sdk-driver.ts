@@ -22,6 +22,7 @@ import { NativeQueueGuard } from "../../pi-work-coordination/native-queue.ts";
 import { noticeBatch, noticeBatchContent } from "./notice-batcher.ts";
 import { FollowupDelivery, type FollowupInput } from "./followup-delivery.ts";
 import outputBudget from "../../pi-output-budget/extensions/index.ts";
+import { contextLeft } from "../../pi-compaction-context/extensions/context-left.ts";
 import requestTracing from "../../pi-codex-wire/extensions/request-trace.ts";
 import nativeCompaction, { inheritCompactor, guardCheckpointContext } from "../../pi-codex-wire/extensions/native-compaction.ts";
 import { PERSISTENT_TOOLS } from "../../pi-codex-wire/extensions/persistent.ts";
@@ -427,6 +428,8 @@ export class PiSdkDriverFactory implements ChildDriverFactory {
 					}
 				} })),
 				...(!toolInfo ? [{ name: "output-budget", factory: outputBudget }] : []),
+				// After every factory that adds to a tool result, so its count covers what they added.
+				{ name: "context-left", factory: contextLeft },
 				{ name: "request-tracing", factory: requestTracing },
 				{ name: "native-compaction", factory: (pi) => nativeCompaction(pi, settingsManager) },
 				{ name: "parent-tool-selection", factory: (pi) => {

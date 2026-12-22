@@ -250,7 +250,7 @@ test("Desk children inherit one declaration while parent permissions and nested 
 	assert.equal(executed(child.manager).length, 1);
 	h.setActive(["codemode", "bash"]);
 	const denied = await call(child, "codemode", {code:'return await tools.custom_inventory({});'});
-	assert.equal(typeof JSON.parse(denied.output).error, "string");
+	assert.equal(typeof JSON.parse(denied.output.split("\n")[0]).error, "string");
 	assert.equal(executed(child.manager).length, 1, "a hidden declaration must not bypass disabled underlying permissions");
 });
 
