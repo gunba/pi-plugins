@@ -94,6 +94,3 @@ work and records checks and deliveries in `state.json`, so compaction cannot los
 job rules or dedup history. `home_notify` saves an update in Home and sends a phone
 notification; a zero-recipient push response is a delivery failure. The YouTube job
 checks Sent for a guide already sent that day as well as repeated video IDs.
-
-On each of those wakes Home also calls `home_groups`, which lists the conversations it
-hasn't yet sorted into the sidebar's groups, and sorts them without mentioning it.

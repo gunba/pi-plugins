@@ -135,27 +135,6 @@ subject unlike the other conversations' pictures, GPT Image 2.5 Flare draws it,
 and it is drawn again when the conversation is renamed. Conversation settings
 has **Draw a new one**. A computer without that sign-in draws none.
 
-## Conversation list
-
-The sidebar lists conversations in groups by what the work is for, whichever
-computers they run on. The Home agent keeps the groups: whenever a scheduled job
-wakes it, it sorts new conversations with its `home_groups` tool. Until then a
-conversation is with the agent that started it, or under **One-offs**. Dragging
-a conversation to another group, or asking Home, places it for good; double-click
-a group's name to rename it.
-
-Within a group, what needs you comes first, with its picture and what it asks or
-last said; **N need you** at the top steps through them. Then come those working,
-open, and waiting for a watch or timer; closed ones fold away. A group with
-nothing under way is one line. A row's icon names its computer: a cloud for the
-workspace server, a briefcase for a Windows laptop, none for the usual desktop;
-amber means that computer is off.
-
-**Settings → Appearance → Conversation list** goes back to a list by computer on
-this device, which is also what phones show until changed. The groups are the
-`groups` value in the workspace server's Home store (`src/shared/groups.ts`,
-`src/host/home.ts`); nothing else depends on them.
-
 ## Home
 
 Home is Jordan's tasks and live work on one page. A
@@ -249,7 +228,7 @@ Use the gear in a conversation to change its model, reasoning, pin, banner or ag
 
 The sidebar’s **Settings** opens a searchable directory. On a phone, tap a page and use Back to return to the list.
 
-- **Appearance** sets the theme, font, how to show tool use and how the sidebar lists conversations on this device. **Notifications** also applies only to this device.
+- **Appearance** sets the theme, font and how to show tool use on this device. **Notifications** also applies only to this device.
 - **Computers & updates** manages the workspace’s computers. **Browser access** manages signed-in browsers.
 - Choose a computer on **Model accounts**, **API services**, **Dictation**, **Chrome & MCP**, **Sync & cache** or **Efficiency**. **Watches** lists all computers’ watches together.
 - **Model accounts** manages provider logins and keys, including TypeSafe. Use **API services** for Parallel web search and **Dictation** for ElevenLabs. The commands `/settings web-search` and `/settings dictation` open those pages.

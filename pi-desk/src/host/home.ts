@@ -7,7 +7,6 @@ import type { SessionView } from "../shared/protocol.ts";
 import { HOME_MODEL, HOME_THINKING, type HomeSnapshot, type HomeWatch, type HomeWork, type HomeRun } from "../shared/home.ts";
 import type { HostCore, ManagedSession } from "./host-core.ts";
 import { openQuestions, planStatus } from "../shared/attention.ts";
-import { changeGroups, type ConversationGroups, type GroupChange } from "../shared/groups.ts";
 import { HomeStore } from "./home-store.ts";
 
 /**
@@ -45,18 +44,6 @@ export function homeWatches(view: SessionView | undefined): HomeWatch[] {
 	return (watches?.items ?? []).map(item => ({ id: item.id, title: item.title, ...(typeof item.at === "number" ? { at: item.at } : {}) }));
 }
 
-/** A conversation Home sorts into the sidebar's groups: about is its agent's own description of it. */
-export interface SortableConversation { id: string; title: string; folder: string; computer: string; about?: string }
-
-/** What Home's tool answers: conversations not sorted yet, and the groups, with IDs only when all of them are asked for. */
-export function groupListing(groups: ConversationGroups, conversations: SortableConversation[], all: boolean) {
-	const fresh = conversations.filter(item => !groups.members[item.id]);
-	if (!fresh.length && !all) return { new: [], groups: groups.order };
-	const listed = (group: string) => conversations.filter(item => groups.members[item.id]?.group === group)
-		.map(item => all ? { id: item.id, title: item.title, ...(groups.members[item.id]!.fixed ? { placedByJordan: true } : {}) } : item.title);
-	return { new: fresh, groups: groups.order.map(name => ({ name, conversations: listed(name) })), onTheirOwn: listed("") };
-}
-
 /** Owns one normal Desk conversation; all browsers address the same workspace-server instance. */
 export class Home {
 	readonly store: HomeStore;
@@ -73,9 +60,6 @@ export class Home {
 	private notify?: (notice: { title: string; body: string; tag: string; session: string }) => Promise<unknown>;
 	/** Whether Home may start its conversation unasked: on the workspace server. Elsewhere opening Home starts it. */
 	startsAlone: () => boolean = () => false;
-	/** The conversations on all computers that the sidebar's groups can hold. */
-	conversations: () => SortableConversation[] = () => [];
-	private grouping?: ConversationGroups;
 	constructor(core: HostCore, enabled: () => boolean, remote: () => HomeWork[], notify?: Home["notify"]) {
 		this.notify = notify;
 		this.core = core; this.enabled = enabled; this.remote = remote;
@@ -83,21 +67,6 @@ export class Home {
 		this.timer = setInterval(() => void this.tick(), 1000); this.timer.unref();
 	}
 	private current(): ManagedSession | undefined { const key = this.store.get<string>("session"); return key ? this.core.sessions.get(key) : undefined; }
-	/** The sidebar's groups, on the computer that keeps them. */
-	groups(): ConversationGroups | undefined {
-		if (!this.enabled()) return;
-		return this.grouping ??= this.closed ? undefined : this.store.get<ConversationGroups>("groups") ?? { order: [], members: {} };
-	}
-	/** Changes the groups and tells every browser. Returns the conversations left where Jordan had put them. */
-	changeGroups(change: GroupChange, jordan: boolean): string[] {
-		this.assertEnabled();
-		const { groups, kept } = changeGroups(this.groups()!, change, jordan);
-		if (JSON.stringify(groups) !== JSON.stringify(this.grouping)) {
-			this.store.set("groups", groups); this.grouping = groups;
-			this.core.emit({ type: "state", state: this.core.state() });
-		}
-		return kept;
-	}
 	private assertEnabled(): void { if (!this.enabled() || this.closed) throw Error("Home runs on the workspace server, the computer that keeps conversation copies."); }
 	private ensure(): Promise<ManagedSession> {
 		this.assertEnabled();
@@ -188,10 +157,6 @@ export class Home {
 						await this.notify({ title,
 							body: text.replace(/\s+/g, " ").slice(0, 500), tag: `home:${request.id}`, session: "home" });
 						this.store.settle(request.id, { value: { delivered: true, message: request.id } });
-					} else {
-						const { change, asked, all } = request.command, kept = this.changeGroups(change, asked);
-						this.store.settle(request.id, { value: { ...groupListing(this.groups()!, this.conversations(), all),
-							...(kept.length ? { leftWhereJordanPutThem: kept } : {}) } });
 					}
 				}
 				catch (error) { this.store.settle(request.id, { error: error instanceof Error ? error.message : String(error) }); }

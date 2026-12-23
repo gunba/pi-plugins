@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { chooseTextFont, TEXT_FONTS, textFont } from "./fonts.ts";
 import { Icon } from "./icons.tsx";
-import { chooseSidebarMode, useSidebarMode } from "./sidebar-mode.ts";
 import { chooseToolUse, useToolUse } from "./tool-use.ts";
 
 function ThemeSample({ dark }: { dark: boolean }) {
@@ -20,7 +19,7 @@ function ThemeSample({ dark }: { dark: boolean }) {
 export function Appearance() {
 	const [theme, setTheme] = useState(document.documentElement.dataset.theme ?? "dark");
 	const [font, setFont] = useState(textFont);
-	const tools = useToolUse(), sidebar = useSidebarMode();
+	const tools = useToolUse();
 	return <div className="settings-page appearance">
 		<fieldset><legend>Theme</legend>
 			<div className="appearance-choices">{(["light", "dark"] as const).map(value =>
@@ -31,18 +30,6 @@ export function Appearance() {
 						localStorage.setItem("pi-desk:theme", value);
 					}} />{value === "dark" ? "Dark" : "Light"}</span>
 				</label>)}</div>
-		</fieldset>
-		<fieldset><legend>Conversation list</legend>
-			<div className="appearance-choices">{(["groups", "computers"] as const).map(value =>
-				<label key={value}>
-					<span className="tool-sample" aria-hidden="true">
-						{value === "groups" ? <><b>Tax agent</b><span>Benchmark Agent</span><span>AutoRego <Icon name="briefcase" /></span></>
-							: <><span><Icon name="computer" /><b>Desktop</b></span><span>Benchmark Agent</span><span><Icon name="briefcase" /><b>Laptop</b></span></>}
-					</span>
-					<span className="choice-name"><input type="radio" name="sidebar-list" checked={sidebar === value}
-						onChange={() => chooseSidebarMode(value)} />{value === "groups" ? "By group" : "By computer"}</span>
-				</label>)}</div>
-			<p>Home keeps the groups. Drag a conversation to another group, or ask Home, and it stays there.</p>
 		</fieldset>
 		<fieldset><legend>Tool use</legend>
 			<div className="appearance-choices">{(["each", "runs"] as const).map(value =>

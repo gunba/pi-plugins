@@ -1,7 +1,6 @@
 import { HOUR_MINUTE, localDate, localDateTime, localTime } from "./local-format.ts";
-import type { UiDetails } from "../../../pi-ui/index.ts";
 import type { SessionView } from "../shared/protocol.ts";
-import { asksInBackground, openQuestions, planStatus } from "../shared/attention.ts";
+import { asksInBackground, openQuestions } from "../shared/attention.ts";
 import { agentInventory } from "./agent-inventory.ts";
 
 export function sessionActivity(session: Pick<SessionView, "state" | "snapshot" | "ui" | "interrupted" | "reconnecting" | "updating" | "kept" | "controls" | "unanswered">): string {
@@ -101,24 +100,4 @@ export function sidebarGroup(session: Parameters<typeof backgroundWork>[0] & Pic
 	if (session.state === "closed" || session.state === "failed") return session.kept && (session.wakes || session.watching) ? 1 : 2;
 	const waits = backgroundWork(session)?.kind;
 	return waits === "wake" || waits === "watch" ? 1 : 0;
-}
-
-/**
- * Where a group in the sidebar lists a conversation, loudest first: it needs the user (a question, news no one has
- * looked at, or something it can't get past alone); it is working, or agents it started are; it is open with nothing
- * under way; a watch or timer will wake it; it is closed.
- */
-export type RowPlace = "needs" | "working" | "idle" | "later" | "closed";
-export function rowPlace(session: Parameters<typeof rowStatus>[0] & Pick<SessionView, "signIn">, unseen: boolean): RowPlace {
-	const activity = sessionActivity(session), group = sidebarGroup(session);
-	if (openQuestions(session).length || session.signIn || rowStatus(session, unseen).finished || ["failed", "interrupted", "unanswered"].includes(activity)) return "needs";
-	if (group) return group === 1 ? "later" : "closed";
-	return backgroundWork(session) || !["idle", "ready", "error"].includes(activity) ? "working" : "idle";
-}
-
-/** How much of its plan's steps a conversation has done, 0 to 1, while the plan is under way. */
-export function planProgress(session: Pick<SessionView, "ui">): number | undefined {
-	const view = session.ui?.views.find(item => planStatus(item)?.phase === "active");
-	const items = (view?.data as UiDetails | undefined)?.items;
-	return items?.length ? items.filter(item => item.status === "completed").length / items.length : undefined;
 }

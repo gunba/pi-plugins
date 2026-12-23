@@ -14,13 +14,8 @@ export const REGISTRATION_HELD = "This session is already connected from another
  * for the conversation that owns the watch, which need not be open, so it has no owner to prove itself with.
  */
 export const FOR_WATCH: unique symbol = Symbol("for a watch's conversation");
-/** What a conversation without a name is called. */
-export const UNTITLED = "Untitled conversation";
-/**
- * How many of a computer's closed conversations it lists to the others, and for how long: named ones for a year, as
- * they stay in Desk's sidebar, before those without a name.
- */
-const CLOSED_LISTED_MS = 365 * 86_400_000, UNTITLED_LISTED_MS = 30 * 86_400_000, CLOSED_LISTED = 200;
+/** How long, and how many of, a computer's closed conversations it lists to the others. */
+const CLOSED_LISTED_MS = 30 * 86_400_000, CLOSED_LISTED = 200;
 /** A name compared as agents type it: case and runs of spaces don't matter. */
 export const nameKey = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
 
@@ -46,7 +41,7 @@ export function agentHandles(agents: readonly Pick<Member, "session" | "label" |
 	}
 	const handles = new Map<string, string>();
 	for (const agent of agents) {
-		const key = nameKey(agent.label), label = agent.label.trim() || UNTITLED;
+		const key = nameKey(agent.label), label = agent.label.trim() || "Untitled conversation";
 		handles.set(agent.session, named.get(key) === 1 ? label : placed.get(place(key, agent)) === 1 ? `${label} on ${computerName(agent.computer ?? undefined)}`
 			: `${label} [${nativeId(agent.session).slice(-8)}]`);
 	}
@@ -241,14 +236,14 @@ export class PartyStore {
 			.all(this.now() - LEASE_MS, NETWORK_LIMIT) as unknown as Member[];
 	}
 	/**
-	 * Conversations other computers may message: those running, and those closed within the limits above that kept a
-	 * session file, so they can be found, messaged and reopened from elsewhere.
+	 * Conversations other computers may message: those running, and those closed in the last CLOSED_LISTED_MS that kept
+	 * a session file, so they can be found, messaged and reopened from elsewhere.
 	 */
 	networkDirectory(): NetworkMember[] {
 		const now = this.now(), live = this.localMembers().filter(member => member.kind === "session" || member.kind === "child");
 		const closed = this.db.prepare(`SELECT m.* FROM members m JOIN session_files f ON f.session=m.session
-			WHERE m.kind='session' AND m.heartbeat<=? AND m.seen>IIF(m.label=?, ?, ?) ORDER BY m.label=?, m.seen DESC, m.session LIMIT ?`)
-			.all(now - LEASE_MS, UNTITLED, now - UNTITLED_LISTED_MS, now - CLOSED_LISTED_MS, UNTITLED, Math.min(CLOSED_LISTED, NETWORK_LIMIT - live.length)) as unknown as Member[];
+			WHERE m.kind='session' AND m.heartbeat<=? AND m.seen>? ORDER BY m.seen DESC, m.session LIMIT ?`)
+			.all(now - LEASE_MS, now - CLOSED_LISTED_MS, Math.min(CLOSED_LISTED, NETWORK_LIMIT - live.length)) as unknown as Member[];
 		return networkMembers([...live, ...closed], now, LEASE_MS);
 	}
 	setNetworkScope(scope: string): void {
