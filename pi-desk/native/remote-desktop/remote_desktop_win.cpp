@@ -14,6 +14,7 @@
 #include <mfidl.h>
 #include <mftransform.h>
 #include <mferror.h>
+#include <icodecapi.h>
 #include <codecapi.h>
 #include <wincodec.h>
 #include <objidl.h>
