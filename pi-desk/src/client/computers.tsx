@@ -49,6 +49,7 @@ function ComputerCard({ computer }: { computer: Computer }) {
 		{computer.presence && !computer.presence.online && <p className="muted">No recent contact. Last seen {new Date(computer.presence.seen).toLocaleString()}.</p>}
 		{computer.connection === "upgrade" && <p>This app is newer than the computer expects. <button className="quiet-action" onClick={() => location.reload()}>Reload app</button></p>}
 		<SoftwareUpdate computer={computer} />
+		<GitHubProxyControl computer={computer} />
 		<details className="computer-more"><summary>Name and removal</summary>
 			<form className="computer-rename" onSubmit={event => { event.preventDefault(); run(() => renameComputer(computer.id, name)); }}>
 				<input aria-label="Computer name" maxLength={100} value={name} onChange={event => setName(event.target.value)} required />
@@ -158,6 +159,24 @@ export function SoftwareUpdate({ computer }: { computer: Pick<Computer, "name" |
 		{error && <p role="alert" className="error-text">{error}</p>}
 		{confirmation.dialog}
 	</section>;
+}
+export function GitHubProxyControl({ computer }: { computer: Pick<Computer, "connected" | "githubProxy"> & { id?: string } }) {
+	const [busy, setBusy] = useState(false), [error, setError] = useState("");
+	const proxy = computer.githubProxy;
+	if (!proxy) return null;
+	return <>
+		<label className="setting-control">
+			<span>GitHub proxy<small>Listen on 127.0.0.1:{proxy.port} so git and Desk updates reach GitHub through Node.{proxy.enabled && proxy.listening ? " Listening." : ""}</small></span>
+			<input type="checkbox" role="switch" checked={proxy.enabled} disabled={busy || !computer.connected}
+				onChange={event => {
+					setBusy(true); setError("");
+					void api("/github-proxy", { enabled: event.target.checked }, computer.id)
+						.catch(err => setError(String(err))).finally(() => setBusy(false));
+				}} />
+		</label>
+		{proxy.error && <p role="alert" className="error-text">{proxy.error}</p>}
+		{error && <p role="alert" className="error-text">{error}</p>}
+	</>;
 }
 function AccountBrowsers({ account }: { account: BrowserAccount }) {
 	const [devices, setDevices] = useState<AccountDirectory["devices"]>([]), [error, setError] = useState(""), [busy, setBusy] = useState(false);

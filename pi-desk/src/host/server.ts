@@ -54,6 +54,7 @@ import { HostUpdates } from "./host-updates.ts";
 import { asksInBackground, settle } from "../shared/attention.ts";
 import { WATCHES, WatchService } from "./watches.ts";
 import { Pictures } from "./pictures.ts";
+import { GitHubProxy } from "./github-proxy.ts";
 
 /** wakeDue's mark for reopening a conversation to give its agent an answer the user gave while it was closed. */
 const ANSWERED = -2;
@@ -94,6 +95,7 @@ export class DeskHost {
 	private watches?: WatchService;
 	private pictures?: Pictures;
 	private dictation?: Dictation;
+	private githubProxy?: GitHubProxy;
 	private catalogTimer?: ReturnType<typeof setTimeout>;
 	private sessions = new Map<string, ManagedSession>();
 	private startupWaits = new Set<() => void>();
@@ -185,7 +187,7 @@ export class DeskHost {
 		this.api = new HostApi(this.core, { access: () => this.access, runtimeHome: () => this.runtimeHome, logins: () => this.logins, home: () => this.home,
 			dictation: () => this.dictation, folders: () => this.folders!, saved: () => this.saved!, teleport: () => this.teleport, search: () => this.search,
 			account: this.account, agents: this.agents, moves: this.moves, updates: this.updates, efficiency: this.efficiency, events: this.events,
-			presence: () => this.presence, watches: () => this.watches, pictures: () => this.pictures });
+			presence: () => this.presence, watches: () => this.watches, pictures: () => this.pictures, githubProxy: () => this.githubProxy });
 		this.http = new HostHttp(this.core, { access: () => this.access, control: () => this.control, status: () => this.hostStatus(), checkpoints: () => this.checkpoints,
 			runtime: () => this.runtime, runtimeHome: () => this.runtimeHome, signingIn,
 			stop: preserveWorkers => {
@@ -203,6 +205,8 @@ export class DeskHost {
 		this.dictation = new Dictation(directory, this.options.agentDir);
 		this.updates.load();
 		mkdirSync(directory, { recursive: true, mode: 0o700 });
+		this.githubProxy = new GitHubProxy(directory, () => { if (!this.closing) this.events.emit({ type: "state", state: this.state() }); });
+		await this.githubProxy.start();
 		this.presence = new Presence(directory, () => this.events.emit({ type: "state", state: this.state() }));
 		this.hostLease = new SessionLease(join(directory, "host"));
 		try {
@@ -340,6 +344,7 @@ export class DeskHost {
 			return { origin: this.origin, pairingUrl: `${this.origin}/#pair=${this.access.invite()}` };
 		} catch (error) {
 			clearInterval(this.heartbeat); clearInterval(this.stalls); this.presence?.close();
+			await this.githubProxy?.close();
 			this.updates.close();
 			await this.saved?.close();
 			this.checkpoints?.dispose(); await this.checkpoints?.settled();
@@ -386,7 +391,8 @@ export class DeskHost {
 			...(this.updates.cacheCompaction ? { cacheCompaction: this.updates.cacheCompaction } : {}),
 			...(this.settingsSync?.last ? { settingsSync: this.settingsSync.last } : {}),
 			...(this.teleport ? { teleport: { ...this.teleport.settings, copies: this.moves.keptCopies() } } : {}),
-			...(this.watches ? { watches: this.watches.list() } : {}) };
+			...(this.watches ? { watches: this.watches.list() } : {}),
+			...(this.githubProxy ? { githubProxy: this.githubProxy.view } : {}) };
 	}
 
 	private refreshParties(): void {
@@ -1139,6 +1145,7 @@ export class DeskHost {
 		try { await this.search?.close(); } catch (error) { errors.push(error); }
 		try { await this.watches?.close(); } catch (error) { errors.push(error); }
 		try { await this.pictures?.close(); } catch (error) { errors.push(error); }
+		try { await this.githubProxy?.close(); } catch (error) { errors.push(error); }
 		try { this.home?.close(); this.partyOperations?.stopHost(); this.partyOperations?.close(); this.parties?.close(); } catch (error) { errors.push(error); }
 		try { await this.saved?.close(); } catch (error) { errors.push(error); }
 		this.events.end();

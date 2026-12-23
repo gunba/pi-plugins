@@ -5,7 +5,7 @@ import type { ViewSnapshot, WorkerCommand } from "../shared/protocol.ts";
 import { RELEASE } from "../shared/release.ts";
 import type { BrowserAccount } from "./account.ts";
 import { Appearance } from "./appearance.tsx";
-import { BrowserAccess, Computers, SoftwareUpdate } from "./computers.tsx";
+import { BrowserAccess, Computers, GitHubProxyControl, SoftwareUpdate } from "./computers.tsx";
 import { DetailsView } from "./details-view.tsx";
 import { Devices } from "./devices.tsx";
 import { DictationKey } from "./dictation.tsx";
@@ -165,7 +165,8 @@ export function Settings({ request, host, account, online, sending, close, invok
 								<button className="quiet-action" onClick={() => location.reload()}><Icon name="refresh" />Reload app</button></Row></section>
 							{account ? <Computers computers={host.computers ?? []} /> : <section className="panel-card">
 								<h3>{host.name} · Desk {host.release.version} · Pi {host.release.engine}</h3>
-								<SoftwareUpdate computer={{ name: host.name, connected, updates: host.updates }} /></section>}
+								<SoftwareUpdate computer={{ name: host.name, connected, updates: host.updates }} />
+								<GitHubProxyControl computer={{ connected, githubProxy: host.githubProxy }} /></section>}
 						</>}
 						{id === "access" && (account ? <BrowserAccess account={account} /> : <Devices />)}
 						{id === "accounts" && <>

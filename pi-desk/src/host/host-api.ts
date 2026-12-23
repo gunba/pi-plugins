@@ -23,6 +23,7 @@ import type { HostEvents } from "./host-events.ts";
 import type { HostUpdates } from "./host-updates.ts";
 import type { Logins } from "./logins.ts";
 import type { Pictures } from "./pictures.ts";
+import type { GitHubProxy } from "./github-proxy.ts";
 import type { Presence } from "./presence.ts";
 import type { RemoteAccess } from "./relay-connector.ts";
 import { CatalogChanged, type SavedSessionIndex } from "./saved-sessions.ts";
@@ -43,6 +44,7 @@ interface ApiHost {
 	search?(): ConversationSearch | undefined;
 	watches?(): WatchService | undefined;
 	pictures?(): Pictures | undefined;
+	githubProxy?(): GitHubProxy | undefined;
 	account: AccountConnection;
 	agents: AgentOperations;
 	moves: ConversationMoves;
@@ -232,6 +234,12 @@ export class HostApi {
 			const threshold = data.threshold === null || data.threshold === undefined ? undefined : Number(data.threshold);
 			updates.setCacheCompaction(threshold);
 			return reply({ threshold: threshold ?? null });
+		}
+		if (url.pathname === "/api/github-proxy" && request.method === "POST") {
+			const proxy = this.host.githubProxy?.();
+			if (!proxy) return reply({ error: "GitHub proxy is not available on this host." }, 404);
+			if (typeof data.enabled !== "boolean") return reply({ error: "Provide enabled as a boolean." }, 400);
+			return reply({ githubProxy: await proxy.setEnabled(data.enabled) });
 		}
 		if (url.pathname === "/api/runtime/automatic" && request.method === "POST") {
 			const next = { host: typeof data.host === "boolean" ? data.host : updates.automatic.host,

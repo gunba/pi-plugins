@@ -1,4 +1,5 @@
 import { request } from "node:https";
+import { connect } from "node:net";
 import { createWriteStream } from "node:fs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -20,12 +21,38 @@ export class GitHubStatusError extends Error {
 	readonly status: number;
 	constructor(status: number, message: string) { super(message); this.status = status; }
 }
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+
+function canConnect(host: string, port: number, timeoutMs = 500): Promise<boolean> {
+	return new Promise(resolve => {
+		const socket = connect({ host, port });
+		let done = false;
+		const finish = (ok: boolean) => { if (done) return; done = true; socket.destroy(); resolve(ok); };
+		socket.setTimeout(timeoutMs, () => finish(false));
+		socket.once("connect", () => finish(true));
+		socket.once("error", () => finish(false));
+	});
+}
+
+/** Drop a loopback git proxy that nothing is listening on so Node can connect directly instead of failing ECONNREFUSED. */
+export async function reachableProxy(proxy: string | undefined): Promise<string | undefined> {
+	if (!proxy) return undefined;
+	try {
+		const url = new URL(proxy);
+		if (!LOOPBACK.has(url.hostname.toLowerCase())) return proxy;
+		const port = url.port ? Number(url.port) : url.protocol === "https:" ? 443 : 80;
+		if (!Number.isInteger(port) || port < 1 || port > 65535) return proxy;
+		const host = url.hostname.startsWith("[") && url.hostname.endsWith("]") ? url.hostname.slice(1, -1) : url.hostname;
+		return await canConnect(host, port) ? proxy : undefined;
+	} catch { return proxy; }
+}
+
 /** Reuse the configured GitHub proxy without changing Git or account settings. */
 export async function githubProxy(source: string): Promise<string | undefined> {
 	try {
 		const value = (await execute("git", ["config", "--get-urlmatch", "http.proxy", "https://github.com/gunba/pi-plugins"],
 			{ cwd: source, encoding: "utf8", windowsHide: true, timeout: 5000 })).stdout.trim();
-		return value || undefined;
+		return await reachableProxy(value || undefined);
 	} catch { return undefined; }
 }
 export class ReleaseNetwork {
