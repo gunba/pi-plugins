@@ -51,6 +51,7 @@ export default function RemoteDesktopPage({ computerId }: Props) {
 	const decoderRef = useRef<VideoDecoder | undefined>(undefined);
 	const decoderCodecRef = useRef<string>("");
 	const decoderWaitingKeyRef = useRef(true);
+	const decoderSwOnlyRef = useRef(false);
 	const cursorUrlRef = useRef<string | undefined>(undefined);
 	const lastClipboardRef = useRef<string>("");
 	const frameCountRef = useRef(0);
@@ -115,6 +116,7 @@ export default function RemoteDesktopPage({ computerId }: Props) {
 					const dec = new VideoDecoder({
 						output: vf => renderVideoFrame(vf),
 						error: () => {
+							decoderSwOnlyRef.current = true;
 							closeDecoder();
 							clientRef.current?.sendCommand("keyframe");
 						},
@@ -123,7 +125,7 @@ export default function RemoteDesktopPage({ computerId }: Props) {
 						codec,
 						codedWidth: frame.width,
 						codedHeight: frame.height,
-						hardwareAcceleration: "prefer-hardware",
+						hardwareAcceleration: decoderSwOnlyRef.current ? "prefer-software" : "no-preference",
 						optimizeForLatency: true,
 						avc: { format: "annexb" },
 					} as VideoDecoderConfig);

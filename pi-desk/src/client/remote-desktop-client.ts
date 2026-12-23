@@ -148,6 +148,8 @@ export class RemoteDesktopClient {
 		this.transport = transport;
 		this.callbacks.onPhase("connected", transport.route === "lan" ? "Direct LAN" : "Relay");
 		this.startPingLoop();
+		this.sendCommand("refresh-monitors");
+		this.sendCommand("keyframe");
 	}
 
 	private closeTransport(): void {
@@ -226,6 +228,15 @@ export class RemoteDesktopClient {
 		const ws = new WebSocket(wsUrl);
 		ws.binaryType = "arraybuffer";
 
+		const earlyFrames: Uint8Array[] = [];
+		let attached = false;
+		ws.onmessage = event => {
+			if (!(event.data instanceof ArrayBuffer)) return;
+			const bytes = new Uint8Array(event.data);
+			if (attached) this.handleIncoming(bytes);
+			else earlyFrames.push(bytes);
+		};
+
 		await new Promise<void>((resolve, reject) => {
 			const timer = setTimeout(() => { ws.close(); reject(new Error("Local bridge socket timed out.")); }, 2_000);
 			ws.onopen = () => { clearTimeout(timer); resolve(); };
@@ -242,9 +253,6 @@ export class RemoteDesktopClient {
 			throw error;
 		}
 
-		ws.onmessage = event => {
-			if (event.data instanceof ArrayBuffer) this.handleIncoming(new Uint8Array(event.data));
-		};
 		ws.onclose = () => {
 			if (this.transport?.route === "lan" && !this.closed) {
 				this.closeTransport();
@@ -254,6 +262,13 @@ export class RemoteDesktopClient {
 		ws.onerror = () => {
 			try { ws.close(); } catch { /* ignore */ }
 		};
+
+		// Replay frames that arrived over the 1-3 ms LAN bridge before connect-lan's relay HTTP response returned.
+		attached = true;
+		for (const frame of earlyFrames) {
+			if (this.closed) break;
+			this.handleIncoming(frame);
+		}
 
 		return {
 			route: "lan",
