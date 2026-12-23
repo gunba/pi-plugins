@@ -24,6 +24,8 @@ import type { HostUpdates } from "./host-updates.ts";
 import type { Logins } from "./logins.ts";
 import type { Pictures } from "./pictures.ts";
 import type { GitHubProxy } from "./github-proxy.ts";
+import type { RemoteDesktopHost } from "./remote-desktop.ts";
+import type { RemoteDesktopBridge } from "./remote-desktop-lan.ts";
 import type { Presence } from "./presence.ts";
 import type { RemoteAccess } from "./relay-connector.ts";
 import { CatalogChanged, type SavedSessionIndex } from "./saved-sessions.ts";
@@ -45,6 +47,8 @@ interface ApiHost {
 	watches?(): WatchService | undefined;
 	pictures?(): Pictures | undefined;
 	githubProxy?(): GitHubProxy | undefined;
+	remoteDesktop?(): RemoteDesktopHost | undefined;
+	remoteDesktopBridge?(): RemoteDesktopBridge | undefined;
 	account: AccountConnection;
 	agents: AgentOperations;
 	moves: ConversationMoves;
@@ -82,6 +86,12 @@ export class HostApi {
 				// this host, which listens on loopback only, or the account app connected over the loopback port.
 				if (typeof device !== "string" && !device.local) return reply({ error: "Only a window on this computer can open files on it." }, 403);
 				return reply(await this.openHere.command(object(data.command) as OpenHereCommand));
+			}
+			if (url.pathname === "/api/remote-desktop/bridge" && request.method === "POST") {
+				if (typeof device !== "string" && !device.local) return reply({ error: "LAN bridge can only be opened on a local host." }, 403);
+				const bridge = this.host.remoteDesktopBridge?.();
+				if (!bridge) return reply({ error: "LAN bridge is not available on this host." }, 404);
+				return reply(await bridge.createBridge());
 			}
 			if (url.pathname === "/api/conversations/search" && request.method === "POST") {
 				const search = this.host.search?.();
@@ -240,6 +250,23 @@ export class HostApi {
 			if (!proxy) return reply({ error: "GitHub proxy is not available on this host." }, 404);
 			if (typeof data.enabled !== "boolean") return reply({ error: "Provide enabled as a boolean." }, 400);
 			return reply({ githubProxy: await proxy.setEnabled(data.enabled) });
+		}
+		if (url.pathname === "/api/remote-desktop/power" && request.method === "POST") {
+			const rd = this.host.remoteDesktop?.();
+			if (!rd) return reply({ error: "Remote desktop is not available on this host." }, 404);
+			const keepAwake = typeof data.keepAwake === "boolean" ? data.keepAwake : undefined;
+			const preventLock = typeof data.preventLock === "boolean" ? data.preventLock : undefined;
+			if (keepAwake === undefined && preventLock === undefined) return reply({ error: "Provide keepAwake or preventLock." }, 400);
+			return reply({ remoteDesktop: rd.setPower({ keepAwake, preventLock }) });
+		}
+
+		if (url.pathname === "/api/remote-desktop/connect-lan" && request.method === "POST") {
+			const rd = this.host.remoteDesktop?.();
+			if (!rd) return reply({ error: "Remote desktop is not available on this host." }, 404);
+			const addresses = Array.isArray(data.addresses) ? data.addresses.filter((a): a is string => typeof a === "string") : [];
+			const port = Number(data.port);
+			const key = typeof data.key === "string" ? data.key : "";
+			return reply(await rd.connectLan({ addresses, port, key }));
 		}
 		if (url.pathname === "/api/runtime/automatic" && request.method === "POST") {
 			const next = { host: typeof data.host === "boolean" ? data.host : updates.automatic.host,

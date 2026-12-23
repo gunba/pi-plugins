@@ -15,6 +15,7 @@ import { sessionChanges, stateChanges } from "../shared/session-patch.ts";
 import { API_VERSION, RELEASE, apiMatches } from "../shared/release.ts";
 import { AccountSignInRequired } from "./account-errors.ts";
 import { MAX_NETWORK_PACKET } from "../../../pi-agents/network.ts";
+import type { RemoteDesktopSink } from "./remote-desktop-lan.ts";
 
 interface Peer {
 	id: string; purpose: ChannelPurpose; initiator?: boolean; handshake?: ClientHandshake; device?: DeviceCredential; channel?: SecureChannel; ready: boolean;
@@ -27,6 +28,8 @@ interface Peer {
 	 * browser ("session-patch-2") also takes compact changes and the workspace state as changes against `state`.
 	 */
 	patches?: boolean; compact?: boolean; sent?: Map<string, SessionView>; state?: HostState;
+	/** Dedicated remote-desktop peer: carries binary screen/input frames without chat/state events. */
+	remoteDesktop?: { receive: (frame: Uint8Array) => void; notifyClose: () => void };
 }
 /** An event as this browser receives it: a conversation or state it already has comes as its changes. */
 function forBrowser(peer: Peer, event: HostEvent): HostEvent | SessionPatchEvent | StatePatchEvent {
@@ -60,6 +63,8 @@ interface Options {
 		connected: (id: string, send: (payload: unknown) => Promise<void>, close: () => void) => () => void;
 		receive: (id: string, payload: unknown) => void | Promise<void>;
 	};
+	/** Attach a dedicated remote-desktop browser peer over the relay. */
+	remoteDesktop?: (sink: RemoteDesktopSink) => () => void;
 	/** The loopback port where a browser on this computer can connect directly (see {@link RelayConnector.direct}). */
 	direct?: number;
 }
@@ -366,6 +371,34 @@ export class RelayConnector {
 				if (!this.valid(peer)) peer.unwatch();
 				return;
 			}
+			if (!peer.initiator && Array.isArray(message.features) && message.features.includes("remote-desktop")) {
+				if (!this.options.remoteDesktop) { this.drop(peer.id, true, 4004); return; }
+				let onFrame: ((frame: Uint8Array) => void) | undefined;
+				const closeHandlers = new Set<() => void>();
+				let closed = false;
+				const notifyClose = () => {
+					if (closed) return;
+					closed = true;
+					for (const fn of closeHandlers) { try { fn(); } catch { /* ignore */ } }
+					closeHandlers.clear();
+				};
+				const getSocket = () => peer.local ?? this.socket;
+				const sink: RemoteDesktopSink = {
+					get bufferedAmount() { return getSocket()?.bufferedAmount ?? 0; },
+					send: (frame: Uint8Array) => {
+						if (closed || !this.valid(peer)) return;
+						void peer.channel!.send({ type: "rd", d: Buffer.from(frame).toString("base64") } satisfies RemotePayload)
+							.catch(() => this.drop(peer.id, true, 1013));
+					},
+					onFrame: handler => { onFrame = handler; },
+					onClose: handler => { if (closed) handler(); else closeHandlers.add(handler); },
+					close: () => { notifyClose(); this.drop(peer.id, true, 1000); },
+				};
+				peer.remoteDesktop = { receive: frame => onFrame?.(frame), notifyClose };
+				peer.unwatch = this.options.remoteDesktop(sink);
+				if (!this.valid(peer)) { notifyClose(); peer.unwatch(); }
+				return;
+			}
 			// Changes are worked out as each event is sent, against what this browser actually received: waiting
 			// snapshots of a conversation may be merged before then, which changes alone could not be.
 			peer.delivery = new EventDelivery(peer.events, (sequence, event) =>
@@ -397,6 +430,11 @@ export class RelayConnector {
 			if (!Number.isSafeInteger(message.id)) throw new Error("Invalid ping.");
 			await peer.channel!.send({ type: "pong", id: message.id as number } satisfies RemotePayload); return;
 		}
+		if (peer.remoteDesktop) {
+			if (message.type !== "rd" || typeof message.d !== "string" || message.d.length > 24 * 1024 * 1024) throw new Error("Invalid remote desktop frame.");
+			peer.remoteDesktop.receive(Buffer.from(message.d, "base64"));
+			return;
+		}
 		if (message.type === "events_ack") { peer.events.acknowledge(message.sequence); peer.delivery?.resume(); return; }
 		if (message.type !== "request" || !validId(message.id) || peer.pending >= 32) throw new Error("Invalid remote request.");
 		const request = object(message.request);
@@ -413,7 +451,7 @@ export class RelayConnector {
 	private drop(id: string, notify = false, code = 4001): void {
 		const peer = this.peers.get(id);
 		if (!peer) return;
-		this.peers.delete(id); clearTimeout(peer.timer); peer.delivery?.close(); peer.handshake?.close(); peer.channel?.close(); peer.unwatch?.();
+		this.peers.delete(id); clearTimeout(peer.timer); peer.delivery?.close(); peer.handshake?.close(); peer.channel?.close(); peer.remoteDesktop?.notifyClose(); peer.unwatch?.();
 		if (peer.local) { if (peer.local.readyState === WebSocket.OPEN || peer.local.readyState === WebSocket.CONNECTING) peer.local.close(code); return; }
 		if (notify && this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify({ type: peer.purpose === "party" ? "party-close" : "close", peer: id, code }));
 	}

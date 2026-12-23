@@ -19,6 +19,7 @@ import type { SettingsSync } from "./settings-sync.ts";
 import type { ConversationSearch } from "./conversation-search.ts";
 import type { Teleport } from "./teleport.ts";
 import type { WatchService } from "./watches.ts";
+import type { RemoteDesktopSink } from "./remote-desktop-lan.ts";
 
 /** How often a host checks the account service for a moved relay. */
 const ACCOUNT_FOLLOW_MS = 10 * 60_000;
@@ -36,6 +37,8 @@ interface AccountHost {
 	request(access: RemoteAccess, request: ApiRequest): Promise<ApiResponse>;
 	/** Send host events to a remote browser, starting with the current state, until the returned function is called. */
 	watch(handler: (event: HostEvent) => void): () => void;
+	/** Attach a dedicated remote-desktop browser peer over the relay. */
+	remoteDesktop?(sink: RemoteDesktopSink): () => void;
 }
 
 /**
@@ -142,7 +145,9 @@ export class AccountConnection {
 			this.partyNetwork = network;
 			this.relayConnector = new RelayConnector({ account: identity, appOrigin: saved.appOrigin, proxy: this.core.options.proxy, direct: Number(new URL(this.core.origin).port),
 				request: (access, request) => this.host.request(access, request),
-				watch: handler => this.host.watch(handler), status: update, party: {
+				watch: handler => this.host.watch(handler),
+				...(this.host.remoteDesktop ? { remoteDesktop: sink => this.host.remoteDesktop!(sink) } : {}),
+				status: update, party: {
 					connected: (id, send, close) => network.connected(id, send, close),
 					receive: (id, packet) => network.receive(id, packet),
 				},

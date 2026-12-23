@@ -49,6 +49,7 @@ function ComputerCard({ computer }: { computer: Computer }) {
 		{computer.presence && !computer.presence.online && <p className="muted">No recent contact. Last seen {new Date(computer.presence.seen).toLocaleString()}.</p>}
 		{computer.connection === "upgrade" && <p>This app is newer than the computer expects. <button className="quiet-action" onClick={() => location.reload()}>Reload app</button></p>}
 		<SoftwareUpdate computer={computer} />
+		<RemoteDesktopControl computer={computer} />
 		<GitHubProxyControl computer={computer} />
 		<details className="computer-more"><summary>Name and removal</summary>
 			<form className="computer-rename" onSubmit={event => { event.preventDefault(); run(() => renameComputer(computer.id, name)); }}>
@@ -159,6 +160,43 @@ export function SoftwareUpdate({ computer }: { computer: Pick<Computer, "name" |
 		{error && <p role="alert" className="error-text">{error}</p>}
 		{confirmation.dialog}
 	</section>;
+}
+export function RemoteDesktopControl({ computer }: { computer: Pick<Computer, "connected" | "remoteDesktop"> & { id?: string } }) {
+	const [busy, setBusy] = useState(false), [error, setError] = useState("");
+	const rd = computer.remoteDesktop;
+	if (!rd || (!rd.available && !rd.error)) return null;
+	const setPower = (patch: { keepAwake?: boolean; preventLock?: boolean }) => {
+		setBusy(true); setError("");
+		void api("/remote-desktop/power", patch, computer.id)
+			.catch(err => setError(String(err))).finally(() => setBusy(false));
+	};
+	const openViewer = () => {
+		const target = computer.id ?? "local";
+		const url = new URL(location.href);
+		url.search = `?remote=${encodeURIComponent(target)}`;
+		url.hash = "";
+		window.open(url.toString(), "_blank", "noopener");
+	};
+	return <>
+		{rd.available && <>
+			<div className="setting-control">
+				<span>Remote desktop<small>{rd.viewing > 0 ? `${rd.viewing} viewer connected.` : "Direct LAN at home, relay away from home."}</small></span>
+				<button type="button" disabled={!computer.connected} onClick={openViewer}>Open desktop</button>
+			</div>
+			<label className="setting-control">
+				<span>Keep awake<small>Prevent this Windows PC from going to sleep.</small></span>
+				<input type="checkbox" role="switch" checked={rd.keepAwake} disabled={busy || !computer.connected}
+					onChange={event => setPower({ keepAwake: event.target.checked })} />
+			</label>
+			<label className="setting-control">
+				<span>Prevent idle lock<small>Keep the screen unlocked with a subtle periodic nudge.</small></span>
+				<input type="checkbox" role="switch" checked={rd.preventLock} disabled={busy || !computer.connected}
+					onChange={event => setPower({ preventLock: event.target.checked })} />
+			</label>
+		</>}
+		{rd.error && <p role="alert" className="error-text">{rd.error}</p>}
+		{error && <p role="alert" className="error-text">{error}</p>}
+	</>;
 }
 export function GitHubProxyControl({ computer }: { computer: Pick<Computer, "connected" | "githubProxy"> & { id?: string } }) {
 	const [busy, setBusy] = useState(false), [error, setError] = useState("");

@@ -1,6 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { Loading } from "./loading.tsx";
-import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from "react";
+import { Component, Suspense, lazy, useEffect, useState, type ErrorInfo, type ReactNode } from "react";
 import { App } from "./app.tsx";
 import { AccountGate } from "./account-gate.tsx";
 import type { BrowserAccount } from "./account.ts";
@@ -10,7 +10,9 @@ import { startUpdateChecks } from "./app-update.ts";
 import "./style.css";
 import "./settings.css";
 
+const RemoteDesktopPage = lazy(() => import("./remote-desktop.tsx"));
 function Workspace({ account }: { account?: BrowserAccount }) {
+	const remoteId = new URLSearchParams(location.search).get("remote");
 	const [ready, setReady] = useState(false), [error, setError] = useState(""), [attempt, setAttempt] = useState(0);
 	useEffect(() => {
 		let active = true;
@@ -23,6 +25,7 @@ function Workspace({ account }: { account?: BrowserAccount }) {
 		return () => { active = false; dispose(); };
 	}, [account, attempt]);
 	// Inside the workspace, so a crash in the app leaves the connections up to report it.
+	if (ready && remoteId) return <Crash><Suspense fallback={<main className="account-page"><Loading label="Opening remote desktop…" /></main>}><RemoteDesktopPage computerId={remoteId} /></Suspense></Crash>;
 	if (ready) return <Crash><App account={account} /></Crash>;
 	return <main className="account-page"><div className="brand-mark">π</div><h1>Pi Desk</h1>
 		{error ? <><p role="alert">{error}</p><button onClick={() => setAttempt(value => value + 1)}>Try again</button></>

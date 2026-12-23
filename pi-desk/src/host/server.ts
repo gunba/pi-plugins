@@ -55,6 +55,8 @@ import { asksInBackground, settle } from "../shared/attention.ts";
 import { WATCHES, WatchService } from "./watches.ts";
 import { Pictures } from "./pictures.ts";
 import { GitHubProxy } from "./github-proxy.ts";
+import { RemoteDesktopHost } from "./remote-desktop.ts";
+import { RemoteDesktopBridge } from "./remote-desktop-lan.ts";
 
 /** wakeDue's mark for reopening a conversation to give its agent an answer the user gave while it was closed. */
 const ANSWERED = -2;
@@ -96,6 +98,8 @@ export class DeskHost {
 	private pictures?: Pictures;
 	private dictation?: Dictation;
 	private githubProxy?: GitHubProxy;
+	private remoteDesktop?: RemoteDesktopHost;
+	private remoteDesktopBridge?: RemoteDesktopBridge;
 	private catalogTimer?: ReturnType<typeof setTimeout>;
 	private sessions = new Map<string, ManagedSession>();
 	private startupWaits = new Set<() => void>();
@@ -173,7 +177,8 @@ export class DeskHost {
 			watch: handler => {
 				const remove = this.events.addBrowser(handler); handler({ type: "state", state: this.state() });
 				return remove;
-			} });
+			},
+			remoteDesktop: sink => this.remoteDesktop ? this.remoteDesktop.attachViewer(sink, "relay") : (sink.close(), () => {}) });
 		this.notices = new PhoneNotices({ directory: () => this.directory, computer: () => this.account.identity?.device.id,
 			send: async notice => { await this.account.identity?.notify(notice); } });
 		this.events.watch(event => this.notices.observe(event));
@@ -187,7 +192,8 @@ export class DeskHost {
 		this.api = new HostApi(this.core, { access: () => this.access, runtimeHome: () => this.runtimeHome, logins: () => this.logins, home: () => this.home,
 			dictation: () => this.dictation, folders: () => this.folders!, saved: () => this.saved!, teleport: () => this.teleport, search: () => this.search,
 			account: this.account, agents: this.agents, moves: this.moves, updates: this.updates, efficiency: this.efficiency, events: this.events,
-			presence: () => this.presence, watches: () => this.watches, pictures: () => this.pictures, githubProxy: () => this.githubProxy });
+			presence: () => this.presence, watches: () => this.watches, pictures: () => this.pictures, githubProxy: () => this.githubProxy,
+			remoteDesktop: () => this.remoteDesktop, remoteDesktopBridge: () => this.remoteDesktopBridge });
 		this.http = new HostHttp(this.core, { access: () => this.access, control: () => this.control, status: () => this.hostStatus(), checkpoints: () => this.checkpoints,
 			runtime: () => this.runtime, runtimeHome: () => this.runtimeHome, signingIn,
 			stop: preserveWorkers => {
@@ -207,6 +213,13 @@ export class DeskHost {
 		mkdirSync(directory, { recursive: true, mode: 0o700 });
 		this.githubProxy = new GitHubProxy(directory, () => { if (!this.closing) this.events.emit({ type: "state", state: this.state() }); });
 		await this.githubProxy.start();
+		this.remoteDesktop = new RemoteDesktopHost(directory, () => { if (!this.closing) this.events.emit({ type: "state", state: this.state() }); });
+		this.remoteDesktopBridge = new RemoteDesktopBridge(() => {
+			const origins = new Set<string>();
+			if (this.origin) origins.add(this.origin);
+			if (this.account.status?.appOrigin) origins.add(this.account.status.appOrigin);
+			return origins;
+		});
 		this.presence = new Presence(directory, () => this.events.emit({ type: "state", state: this.state() }));
 		this.hostLease = new SessionLease(join(directory, "host"));
 		try {
@@ -292,7 +305,10 @@ export class DeskHost {
 				directories: () => [...new Set([...this.sessions.values()].flatMap(({ view }) =>
 					view.file ? [dirname(view.file)] : []))],
 			});
-			this.server.on("upgrade", (request, socket, head) => this.account.upgrade(request, socket as Socket, head));
+			this.server.on("upgrade", (request, socket, head) => {
+				if (this.remoteDesktopBridge?.upgrade(request, socket as Socket, head)) return;
+				this.account.upgrade(request, socket as Socket, head);
+			});
 			await new Promise<void>((resolve, reject) => {
 				this.server.once("error", reject);
 				this.server.listen(this.options.port ?? 8910, "127.0.0.1", () => {
@@ -345,6 +361,7 @@ export class DeskHost {
 		} catch (error) {
 			clearInterval(this.heartbeat); clearInterval(this.stalls); this.presence?.close();
 			await this.githubProxy?.close();
+			this.remoteDesktop?.close(); this.remoteDesktopBridge?.close();
 			this.updates.close();
 			await this.saved?.close();
 			this.checkpoints?.dispose(); await this.checkpoints?.settled();
@@ -392,7 +409,8 @@ export class DeskHost {
 			...(this.settingsSync?.last ? { settingsSync: this.settingsSync.last } : {}),
 			...(this.teleport ? { teleport: { ...this.teleport.settings, copies: this.moves.keptCopies() } } : {}),
 			...(this.watches ? { watches: this.watches.list() } : {}),
-			...(this.githubProxy ? { githubProxy: this.githubProxy.view } : {}) };
+			...(this.githubProxy ? { githubProxy: this.githubProxy.view } : {}),
+			...(this.remoteDesktop ? { remoteDesktop: this.remoteDesktop.view } : {}) };
 	}
 
 	private refreshParties(): void {
@@ -1146,6 +1164,7 @@ export class DeskHost {
 		try { await this.watches?.close(); } catch (error) { errors.push(error); }
 		try { await this.pictures?.close(); } catch (error) { errors.push(error); }
 		try { await this.githubProxy?.close(); } catch (error) { errors.push(error); }
+		try { this.remoteDesktop?.close(); this.remoteDesktopBridge?.close(); } catch (error) { errors.push(error); }
 		try { this.home?.close(); this.partyOperations?.stopHost(); this.partyOperations?.close(); this.parties?.close(); } catch (error) { errors.push(error); }
 		try { await this.saved?.close(); } catch (error) { errors.push(error); }
 		this.events.end();

@@ -22,6 +22,7 @@ export interface Computer {
 	settingsSync?: HostState["settingsSync"];
 	watches?: HostState["watches"];
 	githubProxy?: HostState["githubProxy"];
+	remoteDesktop?: HostState["remoteDesktop"];
 }
 export interface WorkspaceSession extends SessionView { computer?: string }
 export interface WorkspaceState extends HostState { sessions: WorkspaceSession[]; computers?: Computer[]; directoryError?: string }

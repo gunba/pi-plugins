@@ -39,7 +39,7 @@ function workspace(): WorkspaceState {
 			id, name: remote.device.name, cwd: remote.state?.cwd ?? "", connected: remote.client.connected, connection: remote.client.state, loaded: !!remote.state,
 			latency: remote.client.latency, direct: remote.client.direct,
 			platform: remote.state?.platform, epoch: remote.epoch, error: remote.client.error, relay: remote.state?.relay,
-			release: remote.state?.release, operator: remote.state?.operator, updates: remote.state?.updates, storageError: remote.state?.storageError, parties: remote.state?.parties, dictation: remote.state?.dictation, cacheCompaction: remote.state?.cacheCompaction, settingsSync: remote.state?.settingsSync, teleport: remote.state?.teleport, watches: remote.state?.watches, githubProxy: remote.state?.githubProxy, diagnostics: remote.client.diagnostics,
+			release: remote.state?.release, operator: remote.state?.operator, updates: remote.state?.updates, storageError: remote.state?.storageError, parties: remote.state?.parties, dictation: remote.state?.dictation, cacheCompaction: remote.state?.cacheCompaction, settingsSync: remote.state?.settingsSync, teleport: remote.state?.teleport, watches: remote.state?.watches, githubProxy: remote.state?.githubProxy, remoteDesktop: remote.state?.remoteDesktop, diagnostics: remote.client.diagnostics,
 			presence: { online: remote.device.online, seen: remote.device.seen, checked: remote.checked },
 		})).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
 	};
@@ -272,6 +272,44 @@ const pictureBlobs = new BlobPool(4, 64);
 /** A conversation's banner picture (SessionView.picture); the URL lasts until every lease on it is released. */
 export function acquirePicture(session: string, version: string): BlobLease {
 	return pictureBlobs.acquire(`${session}/${version}`, () => pictureBlob(session, version));
+}
+export interface RemoteDesktopContext {
+	targetName: string;
+	targetHost?: { id: string; thumbprint: string };
+	account?: BrowserAccount;
+	localBridge?: { computerId?: string; wsBase: string };
+}
+export function getRemoteDesktopContext(computerId: string): RemoteDesktopContext | undefined {
+	if (mode === "local") {
+		return { targetName: "This computer", localBridge: { wsBase: location.origin.replace(/^http/, "ws") } };
+	}
+	const target = remotes.get(computerId);
+	if (!target) return undefined;
+	let localBridge: { computerId?: string; wsBase: string } | undefined;
+	for (const [id, remote] of remotes) {
+		const port = remote.client.localPort;
+		if (port) { localBridge = { computerId: id, wsBase: `ws://127.0.0.1:${port}` }; break; }
+	}
+	return {
+		targetName: target.device.name,
+		targetHost: { id: target.device.id, thumbprint: target.device.thumbprint },
+		account,
+		localBridge,
+	};
+}
+export async function waitForRemoteDesktopReady(computerId: string, timeoutMs = 4_000): Promise<RemoteDesktopContext | undefined> {
+	if (mode === "local") return getRemoteDesktopContext(computerId);
+	const start = performance.now();
+	while (performance.now() - start < timeoutMs) {
+		const target = remotes.get(computerId);
+		const hasDirectHint = [...remotes.values()].some(r => r.client.hasDirectHint);
+		const hasDirectReady = [...remotes.values()].some(r => !!r.client.localPort);
+		if (target?.client.connected && (hasDirectReady || !hasDirectHint || performance.now() - start >= 1_200)) {
+			return getRemoteDesktopContext(computerId);
+		}
+		await new Promise(resolve => setTimeout(resolve, 50));
+	}
+	return getRemoteDesktopContext(computerId);
 }
 /** A banner picture already loaded, and when it loaded (performance.now()). */
 export function loadedPicture(session: string, version: string): { url: string; at: number } | undefined {

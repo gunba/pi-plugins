@@ -246,6 +246,8 @@ export interface HostState { release: ReleaseInfo; operator?: import("./operator
 	watches?: import("./watches.ts").WatchSummary[];
 	/** Built-in loopback CONNECT proxy for GitHub HTTPS traffic (host github-proxy.ts). */
 	githubProxy?: { enabled: boolean; listening: boolean; port: number; error?: string };
+	/** Built-in native Windows remote desktop and keep-awake status (host remote-desktop.ts). */
+	remoteDesktop?: import("./remote-desktop.ts").RemoteDesktopHostState;
 	relay?: { origin: string; appOrigin: string; state: "connecting" | "online" | "offline"; error?: string } }
 /** A computer's dictation settings as the settings page sees them; the ElevenLabs key never leaves the computer. */
 export interface DictationSettings { configured: boolean; keyterms: string[]; hourlyRate?: number; keytermHourlyRate?: number }

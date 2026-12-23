@@ -21,7 +21,8 @@ export type RemotePayload =
 	| { type: "request"; id: string; request: ApiRequest }
 	| { type: "response"; id: string; response: ApiResponse }
 	| { type: "event"; sequence: number; event: HostEvent | SessionPatchEvent | StatePatchEvent }
-	| { type: "events_ack"; sequence: number };
+	| { type: "events_ack"; sequence: number }
+	| { type: "rd"; d: string };
 
 export function relayOrigin(value: string): string {
 	const url = new URL(value);

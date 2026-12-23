@@ -135,6 +135,10 @@ export class RemoteClient {
 	get latency(): number | undefined { return this.online && this.valid() ? this.rtt : undefined; }
 	/** Whether this browser reaches the host on its own computer rather than through the relay. */
 	get direct(): boolean { return this.online && this.via === "direct"; }
+	/** Loopback HTTP/WS port of this host when connected directly on the same computer. */
+	get localPort(): number | undefined { return this.direct ? this.directPort() : undefined; }
+	/** Whether this browser remembers a loopback port for this host from a prior connection. */
+	get hasDirectHint(): boolean { return this.directPort() !== undefined; }
 	private ping(): void {
 		if (!this.pingable || !this.online || !this.valid() || document.hidden || !this.channel) return;
 		if (this.pingSent && performance.now() - this.pingSent.at < 30_000) return;

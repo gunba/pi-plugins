@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "n
 import { isBuiltin } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildRemoteDesktopNative } from "./native/remote-desktop/build-native.mjs";
 
 const root = dirname(fileURLToPath(import.meta.url));
 rmSync(resolve(root, "dist/host"), { recursive: true, force: true });
@@ -32,6 +33,7 @@ if (undeclared.size) throw new Error(`Undeclared host runtime dependencies: ${[.
 // pi-watch's engine, bundled into the host, starts each command watch's runner from runner.mjs beside its own module,
 // which is now a chunk in dist/host.
 copyFileSync(resolve(root, "../pi-watch/runner.mjs"), resolve(root, "dist/host/runner.mjs"));
+buildRemoteDesktopNative();
 await build({
   absWorkingDir: root,
   entryPoints: { "gmail-send": "manage/gmail-send.mjs" },
