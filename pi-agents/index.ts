@@ -7,7 +7,7 @@ import { Type } from "typebox";
 import { ensureWorkUi, safeWorkText, type WorkUiSource } from "../pi-work-ui/index.ts";
 import { isManagedChild } from "../pi-work-coordination/index.ts";
 import { nativePromptPreparing } from "../pi-work-coordination/native-queue.ts";
-import { FOR_WATCH, INLINE_FILE_BYTES, LEASE_MS, REGISTRATION_HELD, MAX_MESSAGE_FILE_BYTES, MAX_MESSAGE_FILES, MESSAGE_PARTS, PartyStore, sendNames, type Member, type MessageFile, type PartyMessage } from "./store.ts";
+import { FOR_WATCH, INLINE_FILE_BYTES, LEASE_MS, REGISTRATION_HELD, MAX_MESSAGE_FILE_BYTES, MAX_MESSAGE_FILES, MESSAGE_PARTS, PartyStore, sendNames, UNTITLED, type Member, type MessageFile, type PartyMessage } from "./store.ts";
 import { PartyChat } from "./chat.ts";
 import { renderPartyNotice } from "./render.ts";
 import { getPresentation } from "../pi-ui/index.ts";
@@ -78,7 +78,7 @@ export default function party(pi: ExtensionAPI): void {
 		return [watchAgent, FOR_WATCH];
 	};
 
-	const label = () => pi.getSessionName() || "Untitled conversation";
+	const label = () => pi.getSessionName() || UNTITLED;
 	const database = () => store ??= new PartyStore(directory);
 	const signal = () => { writeFileSync(join(directory, "changed"), randomUUID(), { mode: 0o600 }); };
 	const operations = () => { database(); return lifecycle ??= new PartyOperations(directory); };

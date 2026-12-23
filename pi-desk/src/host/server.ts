@@ -7,6 +7,7 @@ import { homedir, hostname } from "node:os";
 import { SessionLease } from "../../../pi-session-ownership/lease.ts";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { PartyOperations } from "../../../pi-agents/operations.ts";
+import { LEASE_MS, UNTITLED } from "../../../pi-agents/store.ts";
 import { agentId } from "../../../pi-agents/network.ts";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { AccessStore } from "./access.ts";
@@ -27,7 +28,7 @@ import { SettingsSync } from "./settings-sync.ts";
 import { UpdateCheckpoints } from "./checkpoints.ts";
 import { liveSupervisor } from "./login-supervisor.ts";
 import { Presence } from "./presence.ts";
-import { lastReply, PhoneNotices } from "./phone-notices.ts";
+import { gist, lastReply, PhoneNotices } from "./phone-notices.ts";
 import { credentialStamp, failedSignIn, signedInNote } from "./sign-ins.ts";
 import type { UpdateCheckpoint } from "../shared/checkpoint.ts";
 import { Attachments } from "./attachments.ts";
@@ -41,7 +42,7 @@ import { Dictation } from "./dictation.ts";
 import { ConversationSearch } from "./conversation-search.ts";
 import { configuredSessionDirectory } from "./session-directories.ts";
 import { Teleport } from "./teleport.ts";
-import { Home, homeWork } from "./home.ts";
+import { Home, homeWork, type SortableConversation } from "./home.ts";
 import { AccountConnection } from "./account-connection.ts";
 import { AgentOperations, applyModelChoice } from "./agent-operations.ts";
 import { ConversationMoves } from "./conversation-moves.ts";
@@ -51,7 +52,7 @@ import { chooseConversation, sameFile, type HostCore, type HostOptions, type Man
 import { HostEvents } from "./host-events.ts";
 import { HostHttp } from "./host-http.ts";
 import { HostUpdates } from "./host-updates.ts";
-import { asksInBackground, settle } from "../shared/attention.ts";
+import { asksInBackground, settle, unseen } from "../shared/attention.ts";
 import { WATCHES, WatchService } from "./watches.ts";
 import { Pictures } from "./pictures.ts";
 
@@ -280,6 +281,9 @@ export class DeskHost {
 					return result;
 				});
 			this.home.startsAlone = () => !!this.teleport?.settings.hold;
+			this.home.conversations = () => this.sortableConversations();
+			// Those that finished before Desk kept what a reply says.
+			for (const managed of this.sessions.values()) if (unseen(managed.view) && !managed.view.says) void this.checkReply(managed);
 			this.refreshParties();
 			this.folders = new Folders({ cwd: this.options.cwd, agentDir: this.options.agentDir, sessionDir: this.options.sessionDir,
 				recent: () => [...this.saved!.recentProjects(), ...[...this.sessions.values()].map(({ view }) => ({
@@ -379,6 +383,7 @@ export class DeskHost {
 	}
 
 	state(): HostState {
+		const groups = this.home?.groups();
 		return { release: RELEASE, operator: this.presence?.view, name: hostname(), platform: process.platform, cwd: this.options.cwd,
 			sessions: [...this.sessions.values()].map(item => item.view).filter(isOpenSession),
 			parties: this.parties?.snapshot, relay: this.account.status, updates: this.updates.state, storageError: this.storageError,
@@ -386,7 +391,25 @@ export class DeskHost {
 			...(this.updates.cacheCompaction ? { cacheCompaction: this.updates.cacheCompaction } : {}),
 			...(this.settingsSync?.last ? { settingsSync: this.settingsSync.last } : {}),
 			...(this.teleport ? { teleport: { ...this.teleport.settings, copies: this.moves.keptCopies() } } : {}),
-			...(this.watches ? { watches: this.watches.list() } : {}) };
+			...(this.watches ? { watches: this.watches.list() } : {}), ...(groups ? { groups } : {}) };
+	}
+
+	/** Every computer's named conversations, from the agent directory, and open ones without a name, by their opening message. */
+	private sortableConversations(): SortableConversation[] {
+		const store = this.parties?.store, found: SortableConversation[] = [], home = new Set([...this.sessions.values()].filter(item => item.view.home).map(item => item.view.agentId));
+		if (!store) return found;
+		const openings = new Map(this.moves.keptCopies().map(copy => [copy.session, copy.title?.slice(0, 120)]));
+		for (let offset: number | undefined = 0; offset !== undefined;) {
+			const page = store.discover("", true, offset);
+			// Another computer's agent is listed as id@computer.
+			for (const member of page.agents) {
+				if (member.kind !== "session" || home.has(member.session)) continue;
+				const id = member.session.split("@")[0]!, title = member.label !== UNTITLED ? member.label : member.heartbeat > Date.now() - LEASE_MS ? openings.get(id) : undefined;
+				if (title) found.push({ id, title, folder: member.cwd, computer: store.computerName(member.computer), ...(member.description ? { about: member.description } : {}) });
+			}
+			offset = page.nextOffset;
+		}
+		return found;
 	}
 
 	private refreshParties(): void {
@@ -502,7 +525,7 @@ export class DeskHost {
 		}
 		else {
 			// A turn ended, perhaps faster than snapshots are sent; the next snapshot says whether it finished (shared/attention.ts).
-			if (message.type === "event" && (message.event as { type?: string }).type === "agent_end") { managed.settling = true; void this.checkSignIn(managed); }
+			if (message.type === "event" && (message.event as { type?: string }).type === "agent_end") { managed.settling = true; managed.view = { ...managed.view, says: undefined }; void this.checkReply(managed); }
 			this.events.emit({ type: "worker", key, message }); return;
 		}
 		if (message.type === "snapshot" && managed.view.resumedAt) {
@@ -553,21 +576,23 @@ export class DeskHost {
 	}
 
 	/**
-	 * Marks a conversation whose turn just stopped because this computer's sign-in to its provider failed
-	 * (SessionView.signIn), and clears the mark when a turn ends otherwise. Read from its history file, so it works with
-	 * conversations still running an older Desk.
+	 * Reads the reply that ended a conversation's turn: keeps what it says (SessionView.says), and marks the conversation
+	 * when the turn stopped because this computer's sign-in to its provider failed (SessionView.signIn), clearing that mark
+	 * when a turn ends otherwise. Read from its history file, so it works with conversations still running an older Desk.
 	 */
-	private async checkSignIn(managed: ManagedSession): Promise<void> {
+	private async checkReply(managed: ManagedSession): Promise<void> {
 		// Only the newest check counts: a turn that ended later, or a carrying on, settles it.
-		const check = managed.signInCheck = (managed.signInCheck ?? 0) + 1;
+		const check = managed.replyCheck = (managed.replyCheck ?? 0) + 1;
 		const reply = await lastReply(managed.view.file ?? managed.view.snapshot?.file).catch(() => undefined);
 		const provider = reply?.error ? failedSignIn(reply.error, reply.provider) : undefined;
 		const name = provider ? await this.providerName(provider) : undefined;
 		const { view } = managed, stamp = provider ? credentialStamp(provider, join(this.options.agentDir, "auth.json")) : undefined;
-		if (this.sessions.get(view.key) !== managed || managed.signInCheck !== check || (provider ? view.signIn?.at === reply!.at : !view.signIn)) return;
+		if (this.sessions.get(view.key) !== managed || managed.replyCheck !== check) return;
+		const said = reply?.text || reply?.error, says = said && !view.home ? gist(said) || undefined : undefined, heard = says !== view.says;
+		if ((provider ? view.signIn?.at === reply!.at : !view.signIn) && !heard) return;
 		// One asleep again by now still counts; one removed or moved away doesn't.
 		if (provider && (!isOpenSession(view) || view.moved)) return;
-		managed.view = { ...view, signIn: provider ? { provider, name: name!, error: reply!.error!, at: reply!.at ?? Date.now(), stamp: stamp ?? "unknown" } : undefined };
+		managed.view = { ...view, says, signIn: provider ? { provider, name: name!, error: reply!.error!, at: reply!.at ?? Date.now(), stamp: stamp ?? "unknown" } : undefined };
 		this.events.emit({ type: "session", session: managed.view }); this.persistEvent(true);
 	}
 	private async providerName(id: string): Promise<string> {
@@ -591,7 +616,7 @@ export class DeskHost {
 			const activity = view.snapshot?.activity, running = activity === "running" || activity === "waiting";
 			// Starting or closing: tried again next time.
 			if (managed.worker && (view.state !== "ready" || view.controls?.some(control => control.kind === "close" && control.state === "running")) && !running) continue;
-			managed.signInCheck = (managed.signInCheck ?? 0) + 1;
+			managed.replyCheck = (managed.replyCheck ?? 0) + 1;
 			managed.view = { ...view, signIn: undefined };
 			this.events.emit({ type: "session", session: managed.view }); this.persistEvent(true);
 			// Someone has carried it on already, or it isn't Desk's to carry on.

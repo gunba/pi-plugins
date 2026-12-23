@@ -21,6 +21,7 @@ export interface Computer {
 	cacheCompaction?: number;
 	settingsSync?: HostState["settingsSync"];
 	watches?: HostState["watches"];
+	groups?: HostState["groups"];
 }
 export interface WorkspaceSession extends SessionView { computer?: string }
 export interface WorkspaceState extends HostState { sessions: WorkspaceSession[]; computers?: Computer[]; directoryError?: string }

@@ -326,8 +326,13 @@ test("network discovery lists running agents and recently closed conversations t
 		"conversations without a session file cannot be reopened and are not listed");
 	assert.ok(a.member(closed).seen > 0);
 	assert.ok(directory.every(peer => !("owner" in peer) && !("heartbeat" in peer)));
+	const unnamed = "dddddddd-dddd-4ddd-addd-dddddddddddd";
+	a.register(unnamed, "unnamed-owner", "Untitled conversation", "/repo", "session", "/sessions/unnamed.jsonl"); a.release(unnamed, "unnamed-owner");
+	assert.deepEqual(a.networkDirectory().map(peer => peer.session).sort(), [unnamed, closed, live]);
 	advance(31 * 86_400_000); a.touch(live, "live-owner", "idle");
-	assert.deepEqual(a.networkDirectory().map(peer => peer.session), [live], "conversations closed over 30 days ago are not listed");
+	assert.deepEqual(a.networkDirectory().map(peer => peer.session), [closed, live], "without a name, conversations closed over 30 days ago are not listed");
+	advance(335 * 86_400_000); a.touch(live, "live-owner", "idle");
+	assert.deepEqual(a.networkDirectory().map(peer => peer.session), [live], "nor are named ones after a year");
 });
 
 test("direct history is participant-only and exact IDs take precedence over prefixes", t => {

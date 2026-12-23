@@ -1,10 +1,13 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { GroupChange } from "../shared/groups.ts";
 import type { HomeMessage, HomeRun } from "../shared/home.ts";
 
 /** Shared by the host and its Home worker: Home's messages, runs and delivery requests. */
-export type HomeRequest = { action: "notify"; title: string; text: string };
+export type HomeRequest = { action: "notify"; title: string; text: string }
+	/** Changes the sidebar's groups and lists them; all: with every conversation, not only what is new. */
+	| { action: "groups"; change: GroupChange; asked: boolean; all: boolean };
 export class HomeStore {
 	private db: DatabaseSync;
 	constructor(directory: string) {

@@ -1,0 +1,63 @@
+/* The sidebar's conversations in groups (group-list.tsx). Titles wrap: they are never cut. */
+.app:has(.group-list) { --sidebar-pane: clamp(250px, 18vw, 360px); }
+.group-list > section + section { margin-top:9px; }
+.group-list > section { border-radius:10px; }
+.group-list > .group-over { background:color-mix(in srgb, var(--accent) 12%, transparent); box-shadow:0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent); }
+.group-heading { display:flex; align-items:center; gap:6px; min-height:30px; padding:0 4px 0 10px; }
+.group-name { display:flex; flex:1; min-width:0; align-items:center; gap:7px; padding:4px 0; border:0; background:none; color:inherit; text-align:left; }
+.group-name:hover { background:none; }
+.group-name > strong { font-size:15px; font-weight:650; overflow-wrap:anywhere; }
+.group-name[aria-expanded="false"] > strong { color:var(--muted); font-weight:600; }
+.group-name > .ui-icon { flex:none; width:12px; height:12px; color:var(--muted); opacity:0; transition:transform .15s, opacity .15s; }
+.group-name[aria-expanded="false"] > .ui-icon { transform:rotate(-90deg); }
+.group-heading:hover .ui-icon, .group-name:focus-visible > .ui-icon, .group-name[aria-expanded="false"] > .ui-icon { opacity:1; }
+.group-name > small { margin-left:auto; padding-right:6px; color:var(--muted); font-size:12px; white-space:nowrap; }
+.group-heading > .computer-create { opacity:0; }
+.group-heading:hover > .computer-create, .group-heading > .computer-create:focus-visible { opacity:1; }
+
+.group-item { position:relative; isolation:isolate; display:block; width:100%; padding:5px 10px; border:0; border-radius:7px; background:none; color:var(--text); text-align:left; line-height:1.35; overflow:hidden; }
+.group-row:hover .group-item:not(.selected) { background:var(--hover); }
+.group-line { display:flex; align-items:baseline; gap:10px; }
+.group-line > strong { flex:1; min-width:0; font-size:14px; font-weight:450; overflow-wrap:anywhere; text-wrap:pretty; }
+.group-side { display:inline-flex; flex:none; align-items:center; gap:7px; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
+.group-side > .status-dot { width:8px; height:8px; margin:0 2px; }
+/* Where some rows of a group name their computer, the others keep the icon's place, so times line up. */
+.group-list > section:has(.group-computer) .group-side:not(:has(.group-computer))::after { content:""; width:14px; }
+.group-computer { display:inline-grid; }
+.group-computer .ui-icon { width:14px; height:14px; }
+.group-computer.off { color:#d08a2c; }
+.group-row:is(.later, .closed) .group-line > strong { color:var(--muted); }
+.group-row.off .group-item { opacity:.62; }
+.group-row.dragged { opacity:.4; }
+.group-item.selected { background:color-mix(in srgb, var(--accent) 19%, var(--sidebar)); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
+.group-item.selected .group-line > strong { color:var(--text); }
+.group-progress { position:absolute; left:10px; right:10px; bottom:1px; height:2px; border-radius:2px; background:color-mix(in srgb, #5ca9ed 22%, transparent); }
+.group-progress > i { display:block; height:100%; border-radius:inherit; background:#5ca9ed; }
+
+/* What needs the user is the only thing shown large: its picture, and what it asks or says. */
+.group-row.needs { margin:4px 0; }
+.group-row.needs .group-item { padding:9px 11px 10px; border-radius:9px; background:var(--accent-soft); }
+.group-row.needs .group-line > strong { font-weight:650; }
+.group-row.needs .group-side { color:var(--text); }
+.group-need { display:-webkit-box; margin-top:2px; overflow:hidden; font-size:13px; line-height:1.4; -webkit-box-orient:vertical; -webkit-line-clamp:4; overflow-wrap:anywhere; }
+.group-row.needs .session-picture::after { background:linear-gradient(90deg, color-mix(in srgb, var(--sidebar) 95%, transparent) 40%, color-mix(in srgb, var(--sidebar) 62%, transparent) 100%); }
+:root:not([data-theme="dark"]) .group-row.needs .session-picture::after { background:linear-gradient(90deg, color-mix(in srgb, var(--sidebar) 96%, transparent) 45%, color-mix(in srgb, var(--sidebar) 74%, transparent) 100%); }
+.group-row.needs .group-item:has(> .session-picture) :is(strong, .group-need, .group-side) { text-shadow:0 1px 3px var(--sidebar); }
+.group-row.needs .group-item.selected { box-shadow:inset 0 0 0 2px var(--accent); }
+
+.group-actions { position:absolute; top:3px; right:4px; display:flex; gap:1px; padding:0 1px; border-radius:7px; background:var(--surface); opacity:0; pointer-events:none; }
+.group-row:hover > .group-actions, .group-row:focus-within > .group-actions:focus-within { opacity:1; pointer-events:auto; }
+.group-actions .icon-button { position:static; transform:none; display:grid; place-items:center; min-width:24px; min-height:24px; width:24px; height:24px; padding:4px; border:0; border-radius:6px; background:none; color:var(--muted); opacity:1; pointer-events:auto; }
+.group-actions .icon-button:hover:not(:disabled) { color:var(--text); background:var(--hover); }
+.group-actions .ui-icon { width:14px; height:14px; }
+.group-closed { margin:1px 0 0; padding:3px 10px; border:0; background:none; color:var(--muted); font-size:12px; }
+.group-closed:hover { background:none; color:var(--text); }
+.group-machine .computer-heading strong { font-size:13px; font-weight:500; }
+.group-machine .quiet-action { margin-left:auto; font-size:12px; }
+.needs-next { display:flex; align-items:center; justify-content:space-between; padding:6px 11px; border:1px solid color-mix(in srgb, var(--input-needed) 45%, var(--border)); border-radius:8px; background:color-mix(in srgb, var(--input-needed) 10%, var(--sidebar)); font-size:13px; font-weight:600; }
+.needs-next .ui-icon { width:13px; height:13px; transform:rotate(-90deg); color:var(--muted); }
+@media (hover:none), (pointer:coarse) {
+  .group-item { padding-block:9px; }
+  .group-actions { display:none; }
+  .group-heading > .computer-create { opacity:1; }
+}

@@ -4,12 +4,16 @@ import { api } from "./connection.ts";
 import { rowStatus, sidebarGroup } from "./activity.ts";
 import { useAppUpdate } from "./app-update.ts";
 import { CloseConversationButton } from "./close-conversation.tsx";
-import { connectionLabel, connectionTone, isOffline } from "./connection-state.ts";
+import { connectionLabel, connectionTone } from "./connection-state.ts";
 import { VersionTag } from "./conversation-version.tsx";
 
 import { Icon, ProviderIcon } from "./icons.tsx";
 import type { MoveRequest } from "./move-conversation.tsx";
+import type { NewConversation } from "./new-conversation.tsx";
 import { OsIcon } from "./os-icon.tsx";
+import { ComputerNotices, keptCopies, SidebarRename, useToggled } from "./sidebar-parts.tsx";
+import { useSidebarMode } from "./sidebar-mode.ts";
+import { GroupList, useGroups } from "./group-list.tsx";
 import { Banner } from "./picture.tsx";
 
 import type { SessionView } from "../shared/protocol.ts";
@@ -17,37 +21,10 @@ import { unseen } from "../shared/attention.ts";
 import { Navigation } from "./surfaces.tsx";
 import { conversationTitle, folderName, type Computer, type WorkspaceState } from "./workspace.ts";
 
-/** Computers whose section, or one of its folded groups, has been toggled; kept per browser under `key`. */
-function useComputerSet(key: string): [Set<string>, (id: string) => void] {
-  const [ids, setIds] = useState<Set<string>>(() => { try { return new Set(JSON.parse(localStorage.getItem(key) ?? "[]")); } catch { return new Set(); } });
-  const toggle = (id: string) => setIds(previous => {
-    const next = new Set(previous); if (!next.delete(id)) next.add(id);
-    localStorage.setItem(key, JSON.stringify([...next])); return next;
-  });
-  return [ids, toggle];
-}
-
-/** Renames a conversation in place in the sidebar: Enter saves, Escape or leaving the field cancels. */
-function SidebarRename({ title, rename, close }: { title: string; rename: (name: string) => Promise<unknown>; close: () => void }) {
-  const [draft, setDraft] = useState(title), [saving, setSaving] = useState(false), [error, setError] = useState("");
-  const save = async () => {
-    if (saving) return;
-    if (!draft.trim() || draft.trim() === title) { close(); return; }
-    setSaving(true); setError("");
-    try { await rename(draft.trim()); close(); }
-    catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); setSaving(false); }
-  };
-  return <form className="session-rename-form" onSubmit={event => { event.preventDefault(); void save(); }}>
-    <input autoFocus aria-label="Conversation name" maxLength={300} value={draft} disabled={saving} onFocus={event => event.currentTarget.select()}
-      onChange={event => setDraft(event.target.value)} onBlur={() => { if (!saving && !error) close(); }}
-      onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); } }} />
-    {error && <small className="error-text" role="alert">{error}</small>}
-  </form>;
-}
-
 /**
- * The conversation list: Home, then each computer's conversations, with copies of an off computer's
- * conversations to move elsewhere; a drawer on phones.
+ * The conversation list: Home, then the conversations in groups (group-list.tsx) or by computer, as chosen in
+ * Settings → Appearance (sidebar-mode.ts), with copies of an off computer's conversations to move elsewhere; a drawer
+ * on phones.
  */
 export function Sidebar({ open, close, host, connected, transportConnected, selected, sending, select, newConversation, resume, openSettings, move, moves, report, closed }: {
   open: boolean; close: () => void; host: WorkspaceState; connected: boolean;
@@ -56,7 +33,7 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
   selected: string; sending: boolean;
   /** Shows a conversation or Home. */
   select: (key: string) => void;
-  newConversation: (computer?: string) => void; resume: () => void; openSettings: (section: string, key?: string) => void;
+  newConversation: NewConversation; resume: () => void; openSettings: (section: string, key?: string) => void;
   move: (request: MoveRequest) => void; report: (error: string) => void;
   /** Conversations on their way to a computer, by that computer's id. */
   moves: { id: string; title: string; computer: string; recovery: boolean }[];
@@ -64,24 +41,15 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
   closed: (key: string) => void;
 }) {
   const homeSelected = selected === "home", appUpdate = useAppUpdate();
+  const groups = useGroups(host), grouped = useSidebarMode() === "groups" && groups;
   /** The conversation being renamed. */
   const [renaming, setRenaming] = useState("");
-  /** An off computer's conversations that another computer keeps copies of, for recovery. */
-  const keptFor = (computer: { id?: string; connected?: boolean; loaded?: boolean; presence?: { online: boolean } }) => {
-    // Only once it is known to be off: a computer reconnecting for a moment still has its own list.
-    if (!computer.id || computer.loaded || computer.connected || !isOffline(computer)) return [];
-    const seen = new Set<string>();
-    return (host.computers ?? []).flatMap(holder => holder.connected ? (holder.teleport?.copies ?? []).map(copy => ({ ...copy, holder: holder.id })) : [])
-      .sort((a, b) => b.updated - a.updated || b.size - a.size)
-      .filter(copy => copy.computer === computer.id && !copy.moved && !seen.has(copy.session) && !!seen.add(copy.session))
-      .sort((a, b) => Number(!!b.open) - Number(!!a.open) || b.updated - a.updated);
-  };
   // Sections folded away; and off computers whose closed conversations are listed too.
-  const [folded, toggleFolded] = useComputerSet("pi-desk-folded-computers");
+  const [folded, toggleFolded] = useToggled("pi-desk-folded-computers");
   const [closedShown, setClosedShown] = useState<Set<string>>(() => new Set());
   // Conversations waiting for a watch or timer, and closed ones, each fold under a heading per computer unless shown.
-  const [waitingShown, toggleWaiting] = useComputerSet("pi-desk-resting-shown");
-  const [closedRowsShown, toggleClosedRows] = useComputerSet("pi-desk-closed-shown");
+  const [waitingShown, toggleWaiting] = useToggled("pi-desk-resting-shown");
+  const [closedRowsShown, toggleClosedRows] = useToggled("pi-desk-closed-shown");
   const computers = host.computers ?? [{ id: undefined, name: host.name, platform: host.platform, connected, updates: host.updates, storageError: host.storageError,
     connection: connected ? "connected" as const : "reconnecting" as const, parties: host.parties, release: host.release }];
   /** A conversation's row in its computer's list. */
@@ -133,6 +101,8 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
         <Icon name="clock" /> Resume
       </button>
     </div>
+    {grouped ? <GroupList host={host} computers={computers} groups={grouped} selected={selected} sending={sending} select={select}
+      newConversation={newConversation} openSettings={openSettings} move={move} moves={moves} report={report} closed={closed} /> :
     <div className="sidebar-scroll">
     <nav className="session-list" aria-label="Computers">
       {computers.map(computer => <section key={computer.id ?? "local"} aria-label={computer.name}>
@@ -151,16 +121,7 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
           disabled={!computer.connected} onClick={() => newConversation(computer.id)}><Icon name="plus" /></button>
       </div>
       {!folded.has(computer.id ?? "local") && <>
-      {computer.storageError && <details className="computer-storage-error"><summary><Icon name="warning" />Session save delayed</summary>
-        <p>{computer.storageError}</p><button disabled={!computer.connected} onClick={() => void api("/storage/retry", {}, computer.id).catch(error => console.error("Catalog retry failed:", error))}>Retry saving</button>
-      </details>}
-      {(computer.updates?.available || computer.updates?.pending || computer.updates?.phase === "preparing") &&
-        <button className="sidebar-update" onClick={() => openSettings("computers")}>
-          {computer.updates.phase === "applying" ? "Applying update…" : computer.updates.phase === "preparing" ? "Preparing update…"
-            : computer.updates.pending ? "Update ready" : "Update available"} →
-        </button>}
-      {computer.connection === "upgrade" && <div className="sidebar-hint upgrade-hint"><p>Update this computer and the app. Native conversations are retained.</p>
-        <button onClick={() => location.reload()}>Reload app</button></div>}
+      <ComputerNotices computer={computer} openSettings={openSettings} />
       {(() => {
         // Within each group, open ones first.
         const rows = host.sessions.filter(item => !item.home && item.computer === computer.id)
@@ -186,22 +147,22 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
         </>;
       })()}
       {computer.connection !== "upgrade" && !host.sessions.some(item => item.computer === computer.id) &&
-        (keptFor(computer).length > 0 ? <>{keptFor(computer).filter(copy => copy.open || closedShown.has(computer.id!)).map(copy => <div className="session-row kept-copy" key={copy.session}>
+        (keptCopies(host, computer).length > 0 ? <>{keptCopies(host, computer).filter(copy => copy.open || closedShown.has(computer.id!)).map(copy => <div className="session-row kept-copy" key={copy.session}>
           <span className="kept-copy-name" title={`${copy.cwd} · last active ${localDateTime(copy.updated)}`}>
             <strong>{copy.title || folderName(copy.cwd)}</strong><small>{folderName(copy.cwd)} · {new Date(copy.updated).toLocaleDateString([], { day: "numeric", month: "short" })}</small></span>
           <button type="button" className="quiet-action" onClick={() => move({ source: computer as Computer, session: copy.session, title: copy.title || folderName(copy.cwd), cwd: copy.cwd, copy: { holder: copy.holder, updated: copy.updated } })}>Recover a copy…</button>
         </div>)}
         {/* Only what was open there is listed; the rest of what is kept, on asking. */}
-        {keptFor(computer).some(copy => !copy.open) && <button type="button" className="quiet-action kept-more"
+        {keptCopies(host, computer).some(copy => !copy.open) && <button type="button" className="quiet-action kept-more"
           onClick={() => setClosedShown(previous => { const next = new Set(previous); if (!next.delete(computer.id!)) next.add(computer.id!); return next; })}>
-          {closedShown.has(computer.id!) ? "Hide closed conversations" : `Closed conversations (${keptFor(computer).filter(copy => !copy.open).length})…`}</button>}</> :
+          {closedShown.has(computer.id!) ? "Hide closed conversations" : `Closed conversations (${keptCopies(host, computer).filter(copy => !copy.open).length})…`}</button>}</> :
         <p className="sidebar-hint">{"loaded" in computer && computer.loaded === false && computer.presence?.online !== false
           ? <span className="sidebar-loading"><span className="loading-spinner" aria-hidden="true" />Loading conversations…</span>
           : computer.connected ? "No open sessions." : "Connect to see open sessions."}</p>)}
       </>}
       </section>)}
     </nav>
-    </div>
+    </div>}
     <div className="sidebar-bottom">
       {appUpdate && <button className="sidebar-update" title="It loads by itself when this tab has been out of sight for a few minutes."
         onClick={() => location.reload()}><Icon name="update" /><span>New version of Desk: reload</span></button>}

@@ -155,6 +155,13 @@ export class HostApi {
 		if (url.pathname === "/api/home/open" && request.method === "POST") return reply(await home.open());
 		if (url.pathname === "/api/home/messages" && request.method === "POST") return reply(await home.message(
 			string(data.id, 36), string(data.text, 32_000), Array.isArray(data.attachments) ? data.attachments.map(file => string(file, 64)) : undefined));
+		if (url.pathname === "/api/home/groups" && request.method === "POST") {
+			// Jordan's own change, made in the sidebar.
+			const names = (value: unknown) => Array.isArray(value) ? value.map(item => string(item, 200)) : undefined;
+			home.changeGroups({ ...(data.group !== undefined ? { place: [{ conversations: names(data.conversations) ?? [], group: string(data.group, 200) }] } : {}),
+				...(data.from !== undefined ? { rename: [{ from: string(data.from, 200), to: string(data.to, 200) }] } : {}) }, true);
+			return reply({ groups: home.groups() });
+		}
 		if (url.pathname === "/api/home/page" && request.method === "POST") {
 			const saved = home.savePage(string(data.version, 64), string(data.text, 200_000));
 			return saved ? reply(saved) : reply({ error: "Home's page changed before your change was saved, so it wasn't. Make it again on the page as it is now." }, 409);

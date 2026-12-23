@@ -190,6 +190,8 @@ export interface SessionView {
 	finished?: number;
 	/** When someone last looked at it, on any device. */
 	seen?: number;
+	/** What its last reply asks or tells the user, in a sentence or two (host/phone-notices.ts gist); shown while it waits for them. */
+	says?: string;
 	/** The model and reasoning it last ran with, kept while it isn't running; Pi resumes it with them. */
 	lastModel?: { provider: string; id: string; name: string; thinking?: string };
 	/** Native state; presentation data is carried once in ui below. */
@@ -240,6 +242,8 @@ export interface HostState { release: ReleaseInfo; operator?: import("./operator
 	settingsSync?: { key: string; from: string; at: number };
 	/** Conversation copies and moves (host teleport.ts): this computer's switches, and the copies it keeps of other computers' conversations. */
 	teleport?: { hold: boolean; send: boolean; copies: ConversationCopy[] };
+	/** The sidebar's groups, from the computer that keeps them: the workspace server, or a computer without a workspace. */
+	groups?: import("./groups.ts").ConversationGroups;
 	/** This computer has an ElevenLabs key for dictation; browsers send recordings to a computer that does. */
 	dictation?: boolean;
 	/** The watches this computer runs, and those its agents asked other computers to run (host watches.ts). */

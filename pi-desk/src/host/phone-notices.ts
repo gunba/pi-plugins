@@ -25,6 +25,19 @@ const name = (view: SessionView) => view.name || view.title || view.snapshot?.na
 const excerpt = (text: string, max = 300) => { const flat = text.replace(/\s+/g, " ").trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };
 
 /**
+ * What a reply asks or tells the user, in a sentence or two of plain text: the question its last paragraph ends on, or
+ * else how it opens, where agents put the outcome.
+ */
+export function gist(reply: string, max = 180): string {
+	const paragraphs = reply.replace(/```[\s\S]*?(```|$)/g, "\n\n").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").split(/\n\s*\n/)
+		.map(part => part.split("\n").filter(line => !/^\s*(#|\||[-*_]{3,}\s*$)/.test(line)).map(line => line.replace(/^\s*(?:[-*+>]|\d+[.)])\s+/, "")).join(" ").replace(/[*`]{1,3}(?=\S)|(?<=\S)[*`]{1,3}|(?<!\w)_+(?=\w)|(?<=\w)_+(?!\w)/g, "").replace(/\s+/g, " ").trim())
+		.filter(Boolean);
+	const sentences = (text: string) => text.split(/(?<=[.!?]["'”’)]?)\s+/);
+	const asked = sentences(paragraphs.at(-1) ?? "").filter(item => item.endsWith("?"));
+	return excerpt(asked.length ? asked.join(" ") : sentences(paragraphs[0] ?? "").slice(0, 2).join(" "), max);
+}
+
+/**
  * The last message in a native history file, read from its end, when it is the agent's reply: its text, or the error
  * it stopped with, its provider and when. Undefined when the last message is another's, or too long to read here.
  */
