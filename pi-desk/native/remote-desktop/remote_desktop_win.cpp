@@ -178,9 +178,35 @@ class PowerController {
 	std::mutex mu_;
 	std::thread thread_;
 	HANDLE wakeEvent_ = nullptr;
+	HANDLE powerReq_ = INVALID_HANDLE_VALUE;
+	bool reqActive_ = false;
 	bool keepAwake_ = false;
 	bool preventLock_ = false;
 	bool stop_ = false;
+
+	void sync_power_request_locked(bool want) {
+		if (want && !reqActive_) {
+			if (powerReq_ == INVALID_HANDLE_VALUE) {
+				REASON_CONTEXT ctx{};
+				ctx.Version = POWER_REQUEST_CONTEXT_VERSION;
+				ctx.Flags = POWER_REQUEST_CONTEXT_SIMPLE_STRING;
+				ctx.Reason.SimpleReasonString = const_cast<LPWSTR>(L"Pi Desk Keep Awake");
+				powerReq_ = PowerCreateRequest(&ctx);
+			}
+			if (powerReq_ != INVALID_HANDLE_VALUE) {
+				// Hold both System and ExecutionRequired so Modern Standby (S0ix) laptops stay awake even with display off.
+				PowerSetRequest(powerReq_, PowerRequestSystemRequired);
+				PowerSetRequest(powerReq_, PowerRequestExecutionRequired);
+				reqActive_ = true;
+			}
+		} else if (!want && reqActive_) {
+			if (powerReq_ != INVALID_HANDLE_VALUE) {
+				PowerClearRequest(powerReq_, PowerRequestExecutionRequired);
+				PowerClearRequest(powerReq_, PowerRequestSystemRequired);
+			}
+			reqActive_ = false;
+		}
+	}
 
 	void ensure_thread_locked() {
 		if (thread_.joinable()) return;
@@ -230,6 +256,7 @@ public:
 			std::lock_guard<std::mutex> lock(mu_);
 			keepAwake_ = keepAwake;
 			preventLock_ = preventLock;
+			sync_power_request_locked(keepAwake_ || preventLock_);
 			if (keepAwake_ || preventLock_) {
 				ensure_thread_locked();
 				if (wakeEvent_) SetEvent(wakeEvent_);
@@ -245,6 +272,11 @@ public:
 	void shutdown() {
 		set(false, false);
 		std::lock_guard<std::mutex> lock(mu_);
+		sync_power_request_locked(false);
+		if (powerReq_ != INVALID_HANDLE_VALUE) {
+			CloseHandle(powerReq_);
+			powerReq_ = INVALID_HANDLE_VALUE;
+		}
 		if (wakeEvent_) {
 			CloseHandle(wakeEvent_);
 			wakeEvent_ = nullptr;
