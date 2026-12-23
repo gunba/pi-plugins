@@ -1,11 +1,14 @@
 .rd-shell{position:fixed;inset:0;background:#0b0d10;color:#eef1f5;display:flex;flex-direction:column;overflow:hidden;user-select:none;font-family:var(--font-sans,system-ui,sans-serif)}
-.rd-stage{flex:1;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;outline:none}
+.rd-stage{flex:1;min-height:0;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;outline:none}
 .rd-stage.rd-scale-native{overflow:auto;align-items:flex-start;justify-content:flex-start}
 .rd-canvas{display:block;background:#000;outline:none;touch-action:none}
 .rd-stage.rd-scale-fit .rd-canvas{max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain}
-.rd-toolbar-hover-zone{position:fixed;top:0;left:50%;transform:translateX(-50%);z-index:30;padding:0 24px 12px;display:flex;flex-direction:column;align-items:center}
-.rd-toolbar-handle{width:56px;height:5px;border-radius:0 0 6px 6px;background:#ffffff40;cursor:pointer}
-.rd-toolbar{margin-top:4px;display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:10px;background:#12161ceb;border:1px solid #ffffff24;box-shadow:0 8px 28px #00000080;backdrop-filter:blur(10px);font-size:12px;white-space:nowrap;transition:opacity 150ms,transform 150ms}
+.rd-toolbar-dock{flex:0 0 auto;display:flex;align-items:center;justify-content:center;padding:4px 10px;background:#12161c;border-bottom:1px solid #ffffff1c;z-index:30}
+.rd-toolbar-dock .rd-toolbar{margin:0;padding:2px 6px;background:transparent;border:0;box-shadow:none;backdrop-filter:none}
+.rd-toolbar-float{position:fixed;top:0;left:50%;transform:translateX(-50%);z-index:30;display:flex;flex-direction:column;align-items:center;pointer-events:none}
+.rd-toolbar-handle{pointer-events:auto;width:44px;height:6px;padding:0;border:0;border-radius:0 0 6px 6px;background:#ffffff38;cursor:pointer;transition:height 120ms,background 120ms}
+.rd-toolbar-handle:hover{height:10px;background:#ffffff80}
+.rd-toolbar{pointer-events:auto;margin-top:4px;display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:10px;background:#12161ceb;border:1px solid #ffffff24;box-shadow:0 8px 28px #00000080;backdrop-filter:blur(10px);font-size:12px;white-space:nowrap;transition:opacity 150ms,transform 150ms}
 .rd-toolbar.rd-hidden{opacity:0;transform:translateY(-110%);pointer-events:none}
 .rd-title{font-weight:600;color:#fff;padding:0 4px}
 .rd-pill{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-variant-numeric:tabular-nums;font-size:11px;font-weight:500;background:#ffffff14;color:#cbd5e1}
@@ -17,7 +20,7 @@
 .rd-btn.rd-active{background:#3b82f647;border-color:#60a5faa6;color:#dbeafe}
 .rd-btn.rd-danger:hover{background:#ef444440;border-color:#f8717199}
 .rd-select option{background:#14181f;color:#eef1f5}
-.rd-banner{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:25;padding:8px 14px;border-radius:8px;background:#b45309eb;color:#fffbeb;font-size:13px}
+.rd-banner{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:25;padding:8px 14px;border-radius:8px;background:#b45309eb;color:#fffbeb;font-size:13px;pointer-events:none}
 .rd-overlay{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#0b0d10e0;text-align:center;padding:24px}
 .rd-overlay h2{margin:0;font-size:18px;font-weight:600}
 .rd-overlay p{margin:0;font-size:13px;color:#94a3b8;max-width:420px}

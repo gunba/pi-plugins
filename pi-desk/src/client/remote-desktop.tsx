@@ -40,8 +40,8 @@ export default function RemoteDesktopPage({ computerId }: Props) {
 	const [scale, setScale] = useState<"fit" | "native">("fit");
 	const [fullscreen, setFullscreen] = useState(false);
 	const [preventLock, setPreventLock] = useState(true);
-	const [toolbarPinned, setToolbarPinned] = useState(true);
-	const [toolbarHover, setToolbarHover] = useState(false);
+	const [toolbarDocked, setToolbarDocked] = useState(false);
+	const [toolbarOpen, setToolbarOpen] = useState(true);
 	const [hasFrame, setHasFrame] = useState(false);
 	const [attempt, setAttempt] = useState(0);
 
@@ -62,10 +62,10 @@ export default function RemoteDesktopPage({ computerId }: Props) {
 		document.title = `${targetName} · Pi Desk Remote`;
 	}, [targetName]);
 
-	// Auto-hide toolbar 4 seconds after the first frame arrives (can be pinned or revealed by hovering top-center).
+	// Auto-hide floating toolbar 2.5 seconds after the first frame arrives (click the top handle to reopen, or Dock to keep it above the screen).
 	useEffect(() => {
 		if (!hasFrame) return;
-		const timer = setTimeout(() => setToolbarPinned(false), 4_000);
+		const timer = setTimeout(() => setToolbarOpen(false), 2_500);
 		return () => clearTimeout(timer);
 	}, [hasFrame]);
 
@@ -320,6 +320,7 @@ export default function RemoteDesktopPage({ computerId }: Props) {
 
 	const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
 		e.preventDefault();
+		if (toolbarOpen && !toolbarDocked) setToolbarOpen(false);
 		canvasRef.current?.focus();
 		e.currentTarget.setPointerCapture(e.pointerId);
 		const pt = mapPoint(e.clientX, e.clientY);
@@ -380,65 +381,83 @@ export default function RemoteDesktopPage({ computerId }: Props) {
 		clientRef.current?.sendConfig({ monitor: index, requestKeyframe: true });
 	};
 
-	const toolbarVisible = toolbarPinned || toolbarHover || phase !== "connected";
+	const toolbarVisible = toolbarDocked || toolbarOpen || phase !== "connected";
 	const routeLabel = info?.route === "lan" ? "LAN" : info?.route === "relay" ? "Relay" : phase === "connecting-lan" ? "LAN…" : "Relay…";
+	const toolbarEl = (
+		<div className={`rd-toolbar ${toolbarVisible ? "" : "rd-hidden"}`}>
+			<span className="rd-title">{targetName}</span>
+			<span className={`rd-pill ${info?.route === "lan" ? "rd-lan" : info?.route === "relay" ? "rd-relay" : ""}`}>
+				{routeLabel}{rtt !== undefined ? ` · ${rtt} ms` : ""}
+			</span>
+			{hasFrame && <span className="rd-pill">{fps} fps</span>}
+			{info && info.monitors.length > 1 && (
+				<>
+					<span className="rd-sep" />
+					<select
+						className="rd-select"
+						aria-label="Monitor"
+						value={info.activeMonitor}
+						onChange={e => switchMonitor(Number(e.target.value))}
+					>
+						{info.monitors.map(m => (
+							<option key={m.index} value={m.index}>
+								Display {m.index + 1} ({m.width}×{m.height}){m.primary ? " ★" : ""}
+							</option>
+						))}
+					</select>
+				</>
+			)}
+			<span className="rd-sep" />
+			<button className={`rd-btn ${scale === "fit" ? "rd-active" : ""}`} onClick={() => setScale(s => s === "fit" ? "native" : "fit")}>
+				{scale === "fit" ? "Fit" : "1:1"}
+			</button>
+			<button
+				className={`rd-btn ${preventLock ? "rd-active" : ""}`}
+				onClick={togglePreventLock}
+				title="Keep Windows from locking the screen while idle"
+			>
+				{preventLock ? "Prevent lock: On" : "Prevent lock: Off"}
+			</button>
+			<button className="rd-btn" onClick={() => clientRef.current?.sendCommand("keyframe")} title="Refresh crisp frame">
+				Refresh
+			</button>
+			<button className={`rd-btn ${fullscreen ? "rd-active" : ""}`} onClick={toggleFullscreen}>
+				{fullscreen ? "Exit fullscreen" : "Fullscreen"}
+			</button>
+			<button
+				className={`rd-btn ${toolbarDocked ? "rd-active" : ""}`}
+				onClick={() => { setToolbarDocked(d => !d); setToolbarOpen(false); }}
+				title="Dock toolbar above the remote desktop instead of floating over it"
+			>
+				{toolbarDocked ? "Float" : "Dock"}
+			</button>
+			{!toolbarDocked && (
+				<button className="rd-btn" onClick={() => setToolbarOpen(false)} title="Hide toolbar (click top handle to reopen)">
+					Hide
+				</button>
+			)}
+			<button className="rd-btn rd-danger" onClick={() => window.close()}>
+				Close
+			</button>
+		</div>
+	);
 
 	return (
 		<div className="rd-shell" ref={shellRef}>
-			<div
-				className="rd-toolbar-hover-zone"
-				onMouseEnter={() => setToolbarHover(true)}
-				onMouseLeave={() => setToolbarHover(false)}
-			>
-				<div className="rd-toolbar-handle" onClick={() => setToolbarPinned(p => !p)} title="Show or pin toolbar" />
-				<div className={`rd-toolbar ${toolbarVisible ? "" : "rd-hidden"}`}>
-					<span className="rd-title">{targetName}</span>
-					<span className={`rd-pill ${info?.route === "lan" ? "rd-lan" : info?.route === "relay" ? "rd-relay" : ""}`}>
-						{routeLabel}{rtt !== undefined ? ` · ${rtt} ms` : ""}
-					</span>
-					{hasFrame && <span className="rd-pill">{fps} fps</span>}
-					{info && info.monitors.length > 1 && (
-						<>
-							<span className="rd-sep" />
-							<select
-								className="rd-select"
-								aria-label="Monitor"
-								value={info.activeMonitor}
-								onChange={e => switchMonitor(Number(e.target.value))}
-							>
-								{info.monitors.map(m => (
-									<option key={m.index} value={m.index}>
-										Display {m.index + 1} ({m.width}×{m.height}){m.primary ? " ★" : ""}
-									</option>
-								))}
-							</select>
-						</>
-					)}
-					<span className="rd-sep" />
-					<button className={`rd-btn ${scale === "fit" ? "rd-active" : ""}`} onClick={() => setScale(s => s === "fit" ? "native" : "fit")}>
-						{scale === "fit" ? "Fit" : "1:1"}
-					</button>
+			{toolbarDocked ? (
+				<div className="rd-toolbar-dock">{toolbarEl}</div>
+			) : (
+				<div className="rd-toolbar-float">
 					<button
-						className={`rd-btn ${preventLock ? "rd-active" : ""}`}
-						onClick={togglePreventLock}
-						title="Keep Windows from locking the screen while idle"
-					>
-						{preventLock ? "Prevent lock: On" : "Prevent lock: Off"}
-					</button>
-					<button className="rd-btn" onClick={() => clientRef.current?.sendCommand("keyframe")} title="Refresh crisp frame">
-						Refresh
-					</button>
-					<button className={`rd-btn ${fullscreen ? "rd-active" : ""}`} onClick={toggleFullscreen}>
-						{fullscreen ? "Exit fullscreen" : "Fullscreen"}
-					</button>
-					<button className="rd-btn" onClick={() => setToolbarPinned(p => !p)} title="Pin toolbar">
-						{toolbarPinned ? "Unpin" : "Pin"}
-					</button>
-					<button className="rd-btn rd-danger" onClick={() => window.close()}>
-						Close
-					</button>
+						type="button"
+						className="rd-toolbar-handle"
+						aria-label={toolbarOpen ? "Hide remote desktop toolbar" : "Show remote desktop toolbar"}
+						title={toolbarOpen ? "Hide toolbar" : "Show toolbar"}
+						onClick={() => setToolbarOpen(o => !o)}
+					/>
+					{toolbarEl}
 				</div>
-			</div>
+			)}
 
 			<div className={`rd-stage ${scale === "fit" ? "rd-scale-fit" : "rd-scale-native"}`}>
 				<canvas
