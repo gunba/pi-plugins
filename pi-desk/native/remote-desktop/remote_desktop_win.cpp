@@ -26,8 +26,10 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -57,6 +59,7 @@ static const GUID kAVLowLatencyMode = { STATIC_CODECAPI_AVLowLatencyMode };
 static const GUID kAVEncCommonRateControlMode = { STATIC_CODECAPI_AVEncCommonRateControlMode };
 static const GUID kAVEncCommonQuality = { STATIC_CODECAPI_AVEncCommonQuality };
 static const GUID kAVEncMPVGOPSize = { STATIC_CODECAPI_AVEncMPVGOPSize };
+static const GUID kAVEncMPVDefaultBPictureCount = { STATIC_CODECAPI_AVEncMPVDefaultBPictureCount };
 static const GUID kAVEncVideoForceKeyFrame = { STATIC_CODECAPI_AVEncVideoForceKeyFrame };
 
 static uint64_t now_ms() {
@@ -516,7 +519,9 @@ class MfH264Encoder {
 	ComPtr<IMFMediaEventGenerator> events_;
 	ComPtr<ICodecAPI> codecApi_;
 	bool async_ = false;
+	bool hardware_ = false;
 	bool providesSamples_ = false;
+	int pendingNeedInput_ = 0;
 	DWORD outputBufSize_ = 0;
 	uint32_t width_ = 0;
 	uint32_t height_ = 0;
@@ -554,6 +559,8 @@ class MfH264Encoder {
 			api->SetValue(&kAVEncCommonQuality, &v);
 			v.vt = VT_UI4; v.ulVal = 120;
 			api->SetValue(&kAVEncMPVGOPSize, &v);
+			v.vt = VT_UI4; v.ulVal = 0;
+			api->SetValue(&kAVEncMPVDefaultBPictureCount, &v);
 		}
 
 		ComPtr<IMFMediaType> outType;
@@ -591,6 +598,8 @@ class MfH264Encoder {
 		events_ = evGen;
 		codecApi_ = api;
 		async_ = isAsync;
+		hardware_ = isHardware;
+		pendingNeedInput_ = 0;
 		providesSamples_ = (info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES)) != 0;
 		outputBufSize_ = std::max<DWORD>(info.cbSize, width * height);
 		width_ = width;
@@ -655,7 +664,7 @@ class MfH264Encoder {
 	}
 
 public:
-	bool init(uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrateKbps) {
+	bool init(uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrateKbps, bool allowHardware = true) {
 		reset();
 		MFT_REGISTER_TYPE_INFO inInfo = { MFMediaType_Video, MFVideoFormat_NV12 };
 		MFT_REGISTER_TYPE_INFO outInfo = { MFMediaType_Video, MFVideoFormat_H264 };
@@ -664,7 +673,7 @@ public:
 			MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
 			MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER,
 		};
-		for (int pass = 0; pass < 2; pass++) {
+		for (int pass = allowHardware ? 0 : 1; pass < 2; pass++) {
 			IMFActivate** activates = nullptr;
 			UINT32 count = 0;
 			if (SUCCEEDED(MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER, modes[pass], &inInfo, &outInfo, &activates, &count)) && activates) {
@@ -689,10 +698,13 @@ public:
 		events_.Reset();
 		mft_.Reset();
 		async_ = false;
+		hardware_ = false;
+		pendingNeedInput_ = 0;
 		name_ = "none";
 	}
 
 	const std::string& name() const { return name_; }
+	bool is_hardware() const { return hardware_; }
 	bool ready() const { return mft_ != nullptr; }
 
 	void force_keyframe() {
@@ -703,7 +715,7 @@ public:
 		codecApi_->SetValue(&kAVEncVideoForceKeyFrame, &v);
 	}
 
-	bool encode_bgra(const uint8_t* bgra, uint32_t stride, bool wantKeyframe, std::vector<uint8_t>& outBytes, bool& isKeyframe) {
+	bool encode_bgra(const uint8_t* bgra, uint32_t stride, bool wantKeyframe, const std::atomic<bool>& stop, std::vector<uint8_t>& outBytes, bool& isKeyframe) {
 		if (!mft_) return false;
 		outBytes.clear();
 		isKeyframe = false;
@@ -727,11 +739,22 @@ public:
 		frameIndex_++;
 
 		if (async_) {
-			// Pump events to wait for NeedInput, submit sample, then collect HaveOutput.
+			// Non-blocking event pump: never block indefinitely on GetEvent(0), and preserve NeedInput tokens.
 			bool fed = false;
-			for (int guard = 0; guard < 16; guard++) {
+			if (pendingNeedInput_ > 0) {
+				pendingNeedInput_--;
+				if (FAILED(mft_->ProcessInput(0, sample.Get(), 0))) return false;
+				fed = true;
+			}
+			uint64_t deadline = now_ms() + 200;
+			while (!stop.load() && now_ms() < deadline) {
 				ComPtr<IMFMediaEvent> ev;
-				HRESULT hr = events_->GetEvent(0, &ev);
+				HRESULT hr = events_->GetEvent(MF_EVENT_FLAG_NO_WAIT, &ev);
+				if (hr == MF_E_NO_EVENTS_AVAILABLE) {
+					if (fed && !outBytes.empty()) return true;
+					Sleep(1);
+					continue;
+				}
 				if (FAILED(hr) || !ev) return false;
 				MediaEventType type = MEUnknown;
 				ev->GetType(&type);
@@ -740,15 +763,21 @@ public:
 						if (FAILED(mft_->ProcessInput(0, sample.Get(), 0))) return false;
 						fed = true;
 					} else {
-						// Encoder buffered this frame without producing output yet; return cleanly.
+						pendingNeedInput_++;
+						// Encoder asked for another input frame before emitting output; return without losing token.
 						return true;
 					}
 				} else if (type == METransformHaveOutput) {
-					read_output(outBytes, isKeyframe);
+					std::vector<uint8_t> chunk;
+					bool kf = false;
+					if (read_output(chunk, kf)) {
+						if (kf) isKeyframe = true;
+						outBytes.insert(outBytes.end(), chunk.begin(), chunk.end());
+					}
 					if (fed && !outBytes.empty()) return true;
 				}
 			}
-			return !outBytes.empty();
+			return fed && !outBytes.empty();
 		} else {
 			HRESULT hr = mft_->ProcessInput(0, sample.Get(), 0);
 			if (FAILED(hr)) return false;
@@ -785,6 +814,10 @@ static void tsfn_call_js(napi_env env, napi_value js_cb, void*, void* data) {
 
 class CaptureSession {
 	std::mutex mu_;
+	std::mutex tsfnMu_;
+	std::mutex doneMu_;
+	std::condition_variable doneCv_;
+	bool running_ = false;
 	std::thread thread_;
 	napi_threadsafe_function tsfn_ = nullptr;
 	std::atomic<bool> stop_{false};
@@ -799,6 +832,8 @@ class CaptureSession {
 	uint32_t seq_ = 1;
 
 	void emit(std::vector<uint8_t> bytes) {
+		if (stop_.load()) return;
+		std::lock_guard<std::mutex> lk(tsfnMu_);
 		if (!tsfn_ || stop_.load()) return;
 		auto* pkt = new OutPacket{ std::move(bytes) };
 		if (napi_call_threadsafe_function(tsfn_, pkt, napi_tsfn_nonblocking) != napi_ok) {
@@ -978,7 +1013,8 @@ class CaptureSession {
 			uint32_t encW = width & ~1u;
 			uint32_t encH = height & ~1u;
 			MfH264Encoder encoder;
-			bool hasH264 = (encW >= 64 && encH >= 64) && encoder.init(encW, encH, static_cast<uint32_t>(maxFps_.load()), static_cast<uint32_t>(bitrateKbps_.load()));
+			bool hasH264 = (encW >= 64 && encH >= 64) && encoder.init(encW, encH, static_cast<uint32_t>(maxFps_.load()), static_cast<uint32_t>(bitrateKbps_.load()), true);
+			int h264Stalls = 0;
 			{
 				std::lock_guard<std::mutex> lock(mu_);
 				activeEncoder_ = hasH264 ? encoder.name() : "wic-png";
@@ -1072,7 +1108,9 @@ class CaptureSession {
 							if (hasH264) {
 								std::vector<uint8_t> h264;
 								bool isKey = false;
-								if (encoder.encode_bgra(src, mapped.RowPitch, needKeyframe, h264, isKey) && !h264.empty()) {
+								bool encOk = encoder.encode_bgra(src, mapped.RowPitch, needKeyframe, stop_, h264, isKey);
+								if (encOk && !h264.empty()) {
+									h264Stalls = 0;
 									std::vector<uint8_t> frame(14 + h264.size());
 									frame[0] = RD_H264;
 									frame[1] = isKey ? 1 : 0;
@@ -1091,6 +1129,20 @@ class CaptureSession {
 												src + static_cast<size_t>(y) * mapped.RowPitch, width * 4);
 										}
 										stillPending = true;
+									}
+								} else if (!encOk || ++h264Stalls >= 4) {
+									// Hardware async MFT stalled or failed -> seamlessly fall back to sync SW H.264, then WIC PNG.
+									bool wasHw = encoder.is_hardware();
+									h264Stalls = 0;
+									if (wasHw && encoder.init(encW, encH, static_cast<uint32_t>(maxFps_.load()), static_cast<uint32_t>(bitrateKbps_.load()), false)) {
+										{ std::lock_guard<std::mutex> lock(mu_); activeEncoder_ = encoder.name(); }
+										emit_status(std::string("{\"encoder\":\"") + encoder.name() + "\",\"width\":" + std::to_string(encW) + ",\"height\":" + std::to_string(encH) + "}");
+										forceKeyframe_.store(true);
+									} else {
+										encoder.reset();
+										hasH264 = false;
+										{ std::lock_guard<std::mutex> lock(mu_); activeEncoder_ = "wic-png"; }
+										emit_status("{\"encoder\":\"wic-png\"}");
 									}
 								}
 							} else {
@@ -1120,6 +1172,11 @@ class CaptureSession {
 
 		MFShutdown();
 		CoUninitialize();
+		{
+			std::lock_guard<std::mutex> lk(doneMu_);
+			running_ = false;
+		}
+		doneCv_.notify_all();
 	}
 
 public:
@@ -1135,9 +1192,17 @@ public:
 
 		napi_value name = nullptr;
 		napi_create_string_utf8(env, "pi-desk-rd-frame", NAPI_AUTO_LENGTH, &name);
-		if (napi_create_threadsafe_function(env, callback, nullptr, name, 64, 1, nullptr, nullptr, nullptr, tsfn_call_js, &tsfn_) != napi_ok) {
-			tsfn_ = nullptr;
+		napi_threadsafe_function created = nullptr;
+		if (napi_create_threadsafe_function(env, callback, nullptr, name, 64, 1, nullptr, nullptr, nullptr, tsfn_call_js, &created) != napi_ok) {
 			return false;
+		}
+		{
+			std::lock_guard<std::mutex> lk(tsfnMu_);
+			tsfn_ = created;
+		}
+		{
+			std::lock_guard<std::mutex> lk(doneMu_);
+			running_ = true;
 		}
 		thread_ = std::thread([this]() { run(); });
 		return true;
@@ -1157,10 +1222,19 @@ public:
 
 	void stop() {
 		stop_.store(true);
-		if (thread_.joinable()) thread_.join();
-		if (tsfn_) {
-			napi_release_threadsafe_function(tsfn_, napi_tsfn_abort);
+		napi_threadsafe_function oldTsfn = nullptr;
+		{
+			std::lock_guard<std::mutex> lk(tsfnMu_);
+			oldTsfn = tsfn_;
 			tsfn_ = nullptr;
+		}
+		if (oldTsfn) napi_release_threadsafe_function(oldTsfn, napi_tsfn_abort);
+		if (thread_.joinable()) {
+			std::unique_lock<std::mutex> lk(doneMu_);
+			bool finished = doneCv_.wait_for(lk, std::chrono::milliseconds(1500), [this]() { return !running_; });
+			lk.unlock();
+			if (finished) thread_.join();
+			else thread_.detach();
 		}
 		release_all_keys();
 	}

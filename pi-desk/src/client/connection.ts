@@ -304,7 +304,7 @@ export async function waitForRemoteDesktopReady(computerId: string, timeoutMs = 
 		const target = remotes.get(computerId);
 		const hasDirectHint = [...remotes.values()].some(r => r.client.hasDirectHint);
 		const hasDirectReady = [...remotes.values()].some(r => !!r.client.localPort);
-		if (target?.client.connected && (hasDirectReady || !hasDirectHint || performance.now() - start >= 1_200)) {
+		if (target?.client.connected && (hasDirectReady || !hasDirectHint || performance.now() - start >= 2_500)) {
 			return getRemoteDesktopContext(computerId);
 		}
 		await new Promise(resolve => setTimeout(resolve, 50));
