@@ -14,6 +14,8 @@ export interface GitHubProxyState { enabled: boolean; listening: boolean; port: 
 
 export interface GitHubProxyOptions {
 	port?: number;
+	/** Delay before retrying a failed bind (e.g. EADDRINUSE while an old proxy exits). */
+	retryMs?: number;
 	/** Override upstream connection (used in tests). */
 	dial?: (host: string, port: number) => Socket;
 }
@@ -52,6 +54,8 @@ export class GitHubProxy {
 	private enabled = false;
 	private listening = false;
 	private port: number;
+	private retryMs: number;
+	private retryTimer?: ReturnType<typeof setTimeout>;
 	private error?: string;
 	private serial: Promise<void> = Promise.resolve();
 	private closed = false;
@@ -60,6 +64,7 @@ export class GitHubProxy {
 		this.directory = directory;
 		this.changed = changed;
 		this.port = options?.port ?? GITHUB_PROXY_PORT;
+		this.retryMs = options?.retryMs ?? 10_000;
 		this.dial = options?.dial ?? ((host, port) => connect({ host, port }));
 	}
 
@@ -86,7 +91,23 @@ export class GitHubProxy {
 
 	async close(): Promise<void> {
 		this.closed = true;
+		this.clearRetry();
 		await this.run(() => this.stopServer());
+	}
+
+	private clearRetry(): void {
+		if (!this.retryTimer) return;
+		clearTimeout(this.retryTimer);
+		this.retryTimer = undefined;
+	}
+
+	private scheduleRetry(): void {
+		if (this.closed || !this.enabled || this.listening || this.retryTimer || this.retryMs <= 0) return;
+		this.retryTimer = setTimeout(() => {
+			this.retryTimer = undefined;
+			if (!this.closed && this.enabled && !this.listening) void this.run(() => this.listen());
+		}, this.retryMs);
+		this.retryTimer.unref();
 	}
 
 	private run(work: () => Promise<void>): Promise<void> {
@@ -124,15 +145,18 @@ export class GitHubProxy {
 				: `Could not listen on 127.0.0.1:${this.port}${code ? ` (${code})` : ""}.`;
 			this.listening = false;
 			server.close();
+			this.scheduleRetry();
 			this.changed();
 			return;
 		}
+		this.clearRetry();
 		const address = server.address();
 		if (address && typeof address === "object") this.port = address.port;
 		server.on("error", error => {
 			const code = (error as NodeJS.ErrnoException)?.code;
 			this.error = `Proxy listener error${code ? ` (${code})` : ""}.`;
 			this.listening = false;
+			this.scheduleRetry();
 			this.changed();
 		});
 		this.server = server;
@@ -141,6 +165,7 @@ export class GitHubProxy {
 	}
 
 	private async stopServer(): Promise<void> {
+		this.clearRetry();
 		const server = this.server;
 		this.server = undefined;
 		this.listening = false;

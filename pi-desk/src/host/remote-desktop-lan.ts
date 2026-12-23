@@ -4,6 +4,8 @@ import { createConnection, createServer, isIPv4, type Server, type Socket } from
 import { networkInterfaces } from "node:os";
 import { WebSocket, WebSocketServer } from "ws";
 
+/** Preferred LAN port for direct encrypted remote desktop bridges (falls back to an ephemeral port if busy). */
+export const REMOTE_DESKTOP_LAN_PORT = 8915;
 const HANDSHAKE_LEN = 64; // 32B nonce + 32B HMAC-SHA256
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 const MAX_BRIDGES = 4;
@@ -318,7 +320,7 @@ export class RemoteDesktopBridge {
 		this.allowedOrigins = allowedOrigins;
 	}
 
-	async createBridge(): Promise<LanBridgeOffer> {
+	async createBridge(preferredPort = REMOTE_DESKTOP_LAN_PORT): Promise<LanBridgeOffer> {
 		if (this.bridges.size >= MAX_BRIDGES) {
 			// Evict oldest bridge if cap reached
 			const oldest = this.bridges.keys().next().value;
@@ -331,14 +333,25 @@ export class RemoteDesktopBridge {
 		const wsToken = randomBytes(24).toString("base64url");
 		const key = randomBytes(32);
 
-		const server = createServer();
-		await new Promise<void>((resolve, reject) => {
-			server.once("error", reject);
-			server.listen(0, "0.0.0.0", () => {
-				server.off("error", reject);
-				resolve();
+		const listenPort = (port: number) => new Promise<Server>((resolve, reject) => {
+			const s = createServer();
+			s.once("error", err => { s.close(); reject(err); });
+			s.listen(port, "0.0.0.0", () => {
+				s.removeAllListeners("error");
+				resolve(s);
 			});
 		});
+		let server: Server;
+		try {
+			server = await listenPort(preferredPort);
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException)?.code;
+			if (preferredPort !== 0 && (code === "EADDRINUSE" || code === "EACCES")) {
+				server = await listenPort(0);
+			} else {
+				throw error;
+			}
+		}
 		const addr = server.address();
 		if (!addr || typeof addr === "string") {
 			server.close();

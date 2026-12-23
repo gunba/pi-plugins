@@ -1,3 +1,4 @@
+import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -18,13 +19,22 @@ import {
 	type RemoteDesktopInfo,
 	type RemoteDesktopStatus,
 } from "../shared/remote-desktop.ts";
+import {
+	WORKER_TAG_FRAME,
+	WORKER_TAG_JSON,
+	WorkerPacketReader,
+	encodeWorkerJson,
+	type EncoderMode,
+	type WorkerCommand,
+	type WorkerEvent,
+} from "./remote-desktop-ipc.ts";
 import { dialLanBridge, type RemoteDesktopSink } from "./remote-desktop-lan.ts";
 
 export interface RemoteDesktopAddon {
 	listMonitors(): MonitorInfo[];
 	setPowerPolicy(keepAwake: boolean, preventLock: boolean): void;
 	startSession(
-		options: { monitor?: number; maxFps?: number; bitrateKbps?: number; crispStill?: boolean },
+		options: { monitor?: number; maxFps?: number; bitrateKbps?: number; crispStill?: boolean; encoderMode?: EncoderMode },
 		onFrame: (frame: Buffer) => void,
 	): boolean;
 	updateSession(options: {
@@ -42,6 +52,13 @@ export interface RemoteDesktopAddon {
 	setClipboard(text: string): boolean;
 	getClipboard(): string | undefined;
 	getEncoderName(): string;
+}
+
+export interface RemoteDesktopHostOptions {
+	addon?: RemoteDesktopAddon;
+	workerPath?: string;
+	useWorker?: boolean;
+	respawnDelayMs?: number;
 }
 
 interface PersistedSettings {
@@ -63,6 +80,13 @@ interface ViewerSession {
 	lastAckSeq: number;
 	needsKeyframe: boolean;
 	paused: boolean;
+	receivedClipboard: boolean;
+}
+
+interface WorkerProcess {
+	child: ChildProcess;
+	stopping: boolean;
+	stderr: string;
 }
 
 function loadNativeAddon(): { addon?: RemoteDesktopAddon; error?: string } {
@@ -82,10 +106,27 @@ function loadNativeAddon(): { addon?: RemoteDesktopAddon; error?: string } {
 	}
 }
 
+function resolveWorkerPath(): string | undefined {
+	const here = dirname(fileURLToPath(import.meta.url));
+	const candidates = [
+		join(here, "remote-desktop-worker.js"),
+		join(here, "..", "..", "dist", "host", "remote-desktop-worker.js"),
+		join(here, "remote-desktop-worker.ts"),
+	];
+	return candidates.find(p => existsSync(p));
+}
+
+function isAddon(value: RemoteDesktopAddon | RemoteDesktopHostOptions | undefined): value is RemoteDesktopAddon {
+	return Boolean(value && typeof (value as RemoteDesktopAddon).startSession === "function");
+}
+
 export class RemoteDesktopHost {
 	private settingsFile: string;
 	private onChange: () => void;
 	private addon?: RemoteDesktopAddon;
+	private workerPath?: string;
+	private useWorker = false;
+	private respawnDelayMs = 150;
 	private loadError?: string;
 	private keepAwake = false;
 	private preventLock = false;
@@ -95,24 +136,41 @@ export class RemoteDesktopHost {
 	private capturing = false;
 	private capturePaused = false;
 	private closed = false;
+	private worker?: WorkerProcess;
+	private respawnTimer?: ReturnType<typeof setTimeout>;
+	private encoderMode: EncoderMode = "auto";
+	private cachedMonitors: MonitorInfo[] = [];
+	private cachedEncoder = "none";
 
-	constructor(directory: string, onChange: () => void, injectedAddon?: RemoteDesktopAddon) {
+	constructor(directory: string, onChange: () => void, injected?: RemoteDesktopAddon | RemoteDesktopHostOptions) {
 		this.settingsFile = join(directory, "remote-desktop.json");
 		this.onChange = onChange;
-		if (injectedAddon) {
-			this.addon = injectedAddon;
+		if (isAddon(injected)) {
+			this.addon = injected;
+			this.useWorker = false;
+		} else if (injected) {
+			this.addon = injected.addon;
+			this.workerPath = injected.workerPath ?? resolveWorkerPath();
+			this.useWorker = injected.useWorker ?? Boolean(this.workerPath);
+			if (injected.respawnDelayMs !== undefined) this.respawnDelayMs = injected.respawnDelayMs;
 		} else {
 			const loaded = loadNativeAddon();
 			this.addon = loaded.addon;
 			this.loadError = loaded.error;
+			this.workerPath = resolveWorkerPath();
+			this.useWorker = Boolean(this.addon && this.workerPath);
 		}
 		this.loadSettings();
 		this.applyPowerPolicy();
 	}
 
+	private get available(): boolean {
+		return Boolean(this.addon || (this.useWorker && this.workerPath));
+	}
+
 	get view(): RemoteDesktopHostState {
 		return {
-			available: !!this.addon,
+			available: this.available,
 			keepAwake: this.keepAwake,
 			preventLock: this.preventLock,
 			viewing: this.viewers.size,
@@ -121,7 +179,7 @@ export class RemoteDesktopHost {
 	}
 
 	setPower(options: { keepAwake?: boolean; preventLock?: boolean }): RemoteDesktopHostState {
-		if (!this.addon) throw new Error(this.loadError ?? "Remote desktop is only available on Windows hosts.");
+		if (!this.available) throw new Error(this.loadError ?? "Remote desktop is only available on Windows hosts.");
 		if (typeof options.keepAwake === "boolean") this.keepAwake = options.keepAwake;
 		if (typeof options.preventLock === "boolean") this.preventLock = options.preventLock;
 		this.saveSettings();
@@ -132,14 +190,14 @@ export class RemoteDesktopHost {
 	}
 
 	async connectLan(options: { addresses: string[]; port: number; key: string }): Promise<{ connected: true; route: "lan" }> {
-		if (!this.addon) throw new Error(this.loadError ?? "Remote desktop is not available on this computer.");
+		if (!this.available) throw new Error(this.loadError ?? "Remote desktop is not available on this computer.");
 		const stream = await dialLanBridge(options.addresses, options.port, options.key, 2_000);
 		this.attachViewer(stream, "lan");
 		return { connected: true, route: "lan" };
 	}
 
 	attachViewer(sink: RemoteDesktopSink, route: "lan" | "relay"): () => void {
-		if (!this.addon || this.closed) {
+		if (!this.available || this.closed) {
 			sink.close();
 			return () => {};
 		}
@@ -158,6 +216,7 @@ export class RemoteDesktopHost {
 			lastAckSeq: 0,
 			needsKeyframe: true,
 			paused: false,
+			receivedClipboard: false,
 		};
 		this.viewers.set(id, viewer);
 		this.applyPowerPolicy();
@@ -167,12 +226,20 @@ export class RemoteDesktopHost {
 
 		this.ensureCapture();
 		this.sendInfo(viewer);
-		try {
-			const clip = this.addon.getClipboard();
-			if (clip) sink.send(encodeTextFrame(RD.CLIPBOARD, clip));
-		} catch { /* ignore */ }
-		if (this.capturing) {
-			try { this.addon.updateSession({ requestKeyframe: true, paused: false }); } catch { /* ignore */ }
+		if (this.useWorker) {
+			this.sendWorker({ type: "refresh-info" });
+			this.sendWorker({ type: "update", requestKeyframe: true, paused: false });
+		} else if (this.addon) {
+			try {
+				const clip = typeof this.addon.getClipboard === "function" ? this.addon.getClipboard() : undefined;
+				if (clip) {
+					viewer.receivedClipboard = true;
+					sink.send(encodeTextFrame(RD.CLIPBOARD, clip));
+				}
+			} catch { /* ignore */ }
+			if (this.capturing) {
+				try { this.addon.updateSession({ requestKeyframe: true, paused: false }); } catch { /* ignore */ }
+			}
 		}
 		this.onChange();
 		return () => this.detachViewer(id);
@@ -181,6 +248,8 @@ export class RemoteDesktopHost {
 	close(): void {
 		if (this.closed) return;
 		this.closed = true;
+		clearTimeout(this.respawnTimer);
+		this.respawnTimer = undefined;
 		for (const viewer of [...this.viewers.values()]) {
 			try { viewer.sink.close(); } catch { /* ignore */ }
 		}
@@ -194,7 +263,11 @@ export class RemoteDesktopHost {
 		const viewer = this.viewers.get(id);
 		if (!viewer) return;
 		this.viewers.delete(id);
-		try { this.addon?.releaseAllKeys(); } catch { /* ignore */ }
+		if (this.useWorker) {
+			this.sendWorker({ type: "release-keys" });
+		} else {
+			try { this.addon?.releaseAllKeys(); } catch { /* ignore */ }
+		}
 		if (this.viewers.size === 0) {
 			this.stopCapture();
 		} else {
@@ -204,19 +277,150 @@ export class RemoteDesktopHost {
 		this.onChange();
 	}
 
-	private ensureCapture(): void {
-		if (!this.addon || this.capturing || this.viewers.size === 0) return;
+	private sendWorker(cmd: WorkerCommand): void {
+		const w = this.worker;
+		if (!w || w.stopping || !w.child.stdin || w.child.stdin.destroyed || w.child.stdin.writableEnded) return;
+		try { w.child.stdin.write(encodeWorkerJson(cmd)); } catch { /* ignore */ }
+	}
+
+	private spawnCaptureWorker(): void {
+		if (!this.workerPath || this.closed || this.viewers.size === 0) return;
+		clearTimeout(this.respawnTimer);
+		this.respawnTimer = undefined;
+
+		const child = spawn(process.execPath, [this.workerPath], {
+			windowsHide: true,
+			stdio: ["pipe", "pipe", "pipe"],
+		});
+		const proc: WorkerProcess = { child, stopping: false, stderr: "" };
+		this.worker = proc;
+		this.capturing = true;
+		this.capturePaused = false;
+
+		const reader = new WorkerPacketReader();
+		child.stdout?.on("data", (chunk: Buffer) => {
+			if (this.worker !== proc || this.closed) return;
+			try {
+				reader.push(chunk, (tag, payload) => {
+					if (this.worker !== proc || this.closed) return;
+					if (tag === WORKER_TAG_FRAME) {
+						this.onNativeFrame(payload);
+					} else if (tag === WORKER_TAG_JSON) {
+						this.onWorkerEvent(JSON.parse(payload.toString("utf8")) as WorkerEvent);
+					}
+				});
+			} catch (err) {
+				console.error(`[remote-desktop] worker framing error: ${err instanceof Error ? err.message : String(err)}`);
+			}
+		});
+
+		child.stderr?.on("data", (chunk: Buffer) => {
+			proc.stderr = (proc.stderr + chunk.toString("utf8")).slice(-1000);
+		});
+
+		child.on("error", err => {
+			if (this.worker !== proc) return;
+			proc.stderr = (proc.stderr + " " + err.message).trim();
+		});
+
+		child.on("exit", (code, signal) => {
+			if (this.worker === proc) {
+				this.worker = undefined;
+				this.capturing = false;
+				this.capturePaused = false;
+			}
+			if (proc.stopping || this.closed || this.viewers.size === 0) return;
+
+			const detail = signal ? `signal ${signal}` : `exit ${code ?? "unknown"}`;
+			const note = proc.stderr.trim();
+			console.error(`[remote-desktop] capture worker exited unexpectedly (${detail})${note ? `: ${note}` : ""}`);
+
+			if (this.encoderMode === "auto") {
+				this.encoderMode = "software";
+				this.broadcastStatus({ warning: "Hardware encoder stopped; switching to software video encoder…" });
+				this.scheduleWorkerRespawn();
+			} else if (this.encoderMode === "software") {
+				this.encoderMode = "png";
+				this.broadcastStatus({ warning: "Video encoder stopped; switching to lossless PNG mode…" });
+				this.scheduleWorkerRespawn();
+			} else {
+				this.broadcastStatus({ warning: `Screen capture stopped (${detail}). Reload to retry.` });
+			}
+		});
+
 		const params = this.effectiveCaptureParams();
 		this.activeMonitor = params.monitor;
-		const ok = this.addon.startSession(params, frame => this.onNativeFrame(frame));
+		this.sendWorker({
+			type: "start",
+			monitor: params.monitor,
+			maxFps: params.maxFps,
+			bitrateKbps: params.bitrateKbps,
+			crispStill: params.crispStill,
+			encoderMode: this.encoderMode,
+		});
+	}
+
+	private scheduleWorkerRespawn(): void {
+		clearTimeout(this.respawnTimer);
+		this.respawnTimer = setTimeout(() => {
+			this.respawnTimer = undefined;
+			if (!this.closed && this.viewers.size > 0 && !this.worker) {
+				for (const viewer of this.viewers.values()) viewer.needsKeyframe = true;
+				this.spawnCaptureWorker();
+			}
+		}, this.respawnDelayMs);
+		this.respawnTimer.unref();
+	}
+
+	private onWorkerEvent(ev: WorkerEvent): void {
+		if (ev.type === "info") {
+			this.cachedMonitors = ev.monitors;
+			if (ev.encoder && ev.encoder !== "none") this.cachedEncoder = ev.encoder;
+			for (const viewer of this.viewers.values()) {
+				this.sendInfo(viewer);
+				if (ev.clipboard && !viewer.receivedClipboard) {
+					viewer.receivedClipboard = true;
+					viewer.sink.send(encodeTextFrame(RD.CLIPBOARD, ev.clipboard));
+				}
+			}
+		} else if (ev.type === "error") {
+			this.broadcastStatus({ warning: ev.message });
+		}
+	}
+
+	private ensureCapture(): void {
+		if (this.capturing || this.viewers.size === 0) return;
+		if (this.useWorker) {
+			this.spawnCaptureWorker();
+			return;
+		}
+		if (!this.addon) return;
+		const params = this.effectiveCaptureParams();
+		this.activeMonitor = params.monitor;
+		const ok = this.addon.startSession({ ...params, encoderMode: this.encoderMode }, frame => this.onNativeFrame(frame));
 		this.capturing = ok;
 		this.capturePaused = false;
 	}
 
 	private stopCapture(): void {
-		if (!this.addon || !this.capturing) return;
+		clearTimeout(this.respawnTimer);
+		this.respawnTimer = undefined;
 		this.capturing = false;
 		this.capturePaused = false;
+		if (this.worker) {
+			const proc = this.worker;
+			this.worker = undefined;
+			proc.stopping = true;
+			try { proc.child.stdin?.write(encodeWorkerJson({ type: "stop" })); } catch { /* ignore */ }
+			try { proc.child.stdin?.end(); } catch { /* ignore */ }
+			const killTimer = setTimeout(() => {
+				try { proc.child.kill(); } catch { /* ignore */ }
+			}, 800);
+			killTimer.unref();
+			proc.child.once("exit", () => clearTimeout(killTimer));
+			return;
+		}
+		if (!this.addon) return;
 		try { this.addon.stopSession(); } catch { /* ignore */ }
 	}
 
@@ -233,25 +437,36 @@ export class RemoteDesktopHost {
 	}
 
 	private syncCaptureSettings(requestKeyframe = false): void {
-		if (!this.addon || !this.capturing) return;
+		if (!this.capturing) return;
 		const params = this.effectiveCaptureParams();
 		const allPaused = this.viewers.size > 0 && [...this.viewers.values()].every(v => v.paused);
 		this.capturePaused = allPaused;
-		try {
-			this.addon.updateSession({
-				monitor: params.monitor,
-				maxFps: params.maxFps,
-				bitrateKbps: params.bitrateKbps,
-				crispStill: params.crispStill,
-				paused: allPaused,
-				requestKeyframe,
-			});
-		} catch { /* ignore */ }
+		const update = {
+			monitor: params.monitor,
+			maxFps: params.maxFps,
+			bitrateKbps: params.bitrateKbps,
+			crispStill: params.crispStill,
+			paused: allPaused,
+			requestKeyframe,
+		};
+		if (this.useWorker) {
+			this.sendWorker({ type: "update", ...update });
+			return;
+		}
+		if (!this.addon) return;
+		try { this.addon.updateSession(update); } catch { /* ignore */ }
 	}
 
 	private onNativeFrame(frame: Buffer): void {
 		if (this.closed || this.viewers.size === 0 || frame.length === 0) return;
 		const type = frame[0];
+
+		if (type === RD.STATUS) {
+			try {
+				const st = decodeJsonFrame<RemoteDesktopStatus & { encoder?: string }>(frame);
+				if (typeof st.encoder === "string" && st.encoder) this.cachedEncoder = st.encoder;
+			} catch { /* ignore */ }
+		}
 
 		if (type === RD.H264 || type === RD.PNG) {
 			const isKey = type === RD.PNG || (frame.length >= 2 && (frame[1]! & 1) !== 0);
@@ -286,22 +501,28 @@ export class RemoteDesktopHost {
 	}
 
 	private onViewerFrame(viewer: ViewerSession, frame: Uint8Array): void {
-		if (!this.addon || this.closed || frame.length === 0) return;
+		if (this.closed || frame.length === 0) return;
 		const type = frame[0];
 		switch (type) {
 			case RD.MOUSE: {
 				const m = decodeMouse(frame);
-				if (m) this.addon.injectMouse(viewer.monitor, m.kind, m.button, m.x, m.y, m.wheelX, m.wheelY);
+				if (!m) break;
+				if (this.useWorker) this.sendWorker({ type: "mouse", monitor: viewer.monitor, kind: m.kind, button: m.button, x: m.x, y: m.y, wheelX: m.wheelX, wheelY: m.wheelY });
+				else this.addon?.injectMouse(viewer.monitor, m.kind, m.button, m.x, m.y, m.wheelX, m.wheelY);
 				break;
 			}
 			case RD.KEY: {
 				const k = decodeKey(frame);
-				if (k) this.addon.injectKey(k.down, k.scancode, k.extended, k.vk);
+				if (!k) break;
+				if (this.useWorker) this.sendWorker({ type: "key", down: k.down, scancode: k.scancode, extended: k.extended, vk: k.vk });
+				else this.addon?.injectKey(k.down, k.scancode, k.extended, k.vk);
 				break;
 			}
 			case RD.CLIPBOARD_SET: {
 				const text = decodeTextFrame(frame);
-				if (text.length <= 2 * 1024 * 1024) this.addon.setClipboard(text);
+				if (text.length > 2 * 1024 * 1024) break;
+				if (this.useWorker) this.sendWorker({ type: "clipboard-set", text });
+				else this.addon?.setClipboard(text);
 				break;
 			}
 			case RD.PING: {
@@ -349,7 +570,8 @@ export class RemoteDesktopHost {
 					}
 					this.syncCaptureSettings(monitorChanged || cfg.requestKeyframe === true);
 					if (monitorChanged) {
-						for (const other of this.viewers.values()) this.sendInfo(other);
+						if (this.useWorker) this.sendWorker({ type: "refresh-info" });
+						else for (const other of this.viewers.values()) this.sendInfo(other);
 					}
 				} catch { /* ignore malformed config */ }
 				break;
@@ -358,11 +580,13 @@ export class RemoteDesktopHost {
 				try {
 					const cmd = decodeJsonFrame<{ action: string; value?: unknown }>(frame);
 					if (cmd.action === "release-keys") {
-						this.addon.releaseAllKeys();
+						if (this.useWorker) this.sendWorker({ type: "release-keys" });
+						else this.addon?.releaseAllKeys();
 					} else if (cmd.action === "keyframe") {
 						this.syncCaptureSettings(true);
 					} else if (cmd.action === "refresh-monitors") {
-						this.sendInfo(viewer);
+						if (this.useWorker) this.sendWorker({ type: "refresh-info" });
+						else this.sendInfo(viewer);
 					} else if (cmd.action === "set-prevent-lock" && typeof cmd.value === "boolean") {
 						viewer.preventLock = cmd.value;
 						this.applyPowerPolicy();
@@ -375,14 +599,19 @@ export class RemoteDesktopHost {
 	}
 
 	private sendInfo(viewer: ViewerSession): void {
-		if (!this.addon) return;
-		const monitors = this.addon.listMonitors();
+		let monitors = this.cachedMonitors;
+		if (monitors.length === 0 && this.addon) {
+			try { monitors = this.addon.listMonitors(); } catch { monitors = []; }
+		}
 		const active = monitors[this.activeMonitor] ?? monitors[0];
-		const encoder = this.addon.getEncoderName();
+		let encoder = this.cachedEncoder;
+		if (encoder === "none" && !this.useWorker && this.addon && typeof this.addon.getEncoderName === "function") {
+			try { encoder = this.addon.getEncoderName(); } catch { encoder = "none"; }
+		}
 		const info: RemoteDesktopInfo = {
 			monitors,
 			activeMonitor: active ? active.index : 0,
-			codec: encoder === "png" ? "png" : "avc1",
+			codec: encoder === "png" || encoder === "wic-png" ? "png" : "avc1",
 			width: active ? active.width : 1920,
 			height: active ? active.height : 1080,
 			keepAwake: this.keepAwake || this.viewers.size > 0,
@@ -393,11 +622,12 @@ export class RemoteDesktopHost {
 		viewer.sink.send(encodeJsonFrame(RD.INFO, info));
 	}
 
-	private broadcastStatus(): void {
+	private broadcastStatus(extra?: Partial<RemoteDesktopStatus>): void {
 		for (const viewer of this.viewers.values()) {
 			const status: RemoteDesktopStatus = {
 				keepAwake: this.keepAwake || this.viewers.size > 0,
 				preventLock: this.preventLock || viewer.preventLock,
+				...extra,
 			};
 			viewer.sink.send(encodeJsonFrame(RD.STATUS, status));
 		}

@@ -1,9 +1,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { WebSocket } from "ws";
 
 import {
@@ -275,4 +277,148 @@ describe("RemoteDesktopHost session & power policy", () => {
 			rmSync(dir, { recursive: true, force: true });
 		}
 	});
+
+	it("isolates capture in a worker process and falls back auto -> software -> png if worker crashes", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "pi-desk-rd-worker-"));
+		const workerScript = join(dir, "mock-worker.mjs");
+		writeFileSync(workerScript, `
+const encode = (tag, payload) => {
+	const out = Buffer.allocUnsafe(5 + payload.byteLength);
+	out.writeUInt32BE(1 + payload.byteLength, 0);
+	out[4] = tag;
+	payload.copy(out, 5);
+	return out;
+};
+let buf = Buffer.alloc(0);
+process.stdin.on("data", chunk => {
+	buf = Buffer.concat([buf, chunk]);
+	while (buf.length >= 4) {
+		const len = buf.readUInt32BE(0);
+		if (buf.length < 4 + len) return;
+		const payload = buf.subarray(5, 4 + len);
+		buf = buf.subarray(4 + len);
+		const cmd = JSON.parse(payload.toString("utf8"));
+		if (cmd.type === "start") {
+			if (cmd.encoderMode === "auto") {
+				process.stderr.write("simulated hw mft crash");
+				process.exit(42);
+			}
+			const info = {
+				type: "info",
+				monitors: [{ index: 0, name: "\\\\.\\DISPLAY1", x: 0, y: 0, width: 1280, height: 720, primary: true, dpi: 96 }],
+				encoder: cmd.encoderMode === "software" ? "mf-sw-h264" : "wic-png",
+				clipboard: "worker-clip",
+			};
+			process.stdout.write(encode(1, Buffer.from(JSON.stringify(info), "utf8")));
+			const frame = Buffer.alloc(18);
+			frame[0] = 0x03; frame[1] = 1; frame.writeUInt32LE(1, 2); frame.writeUInt16LE(1280, 10); frame.writeUInt16LE(720, 12);
+			process.stdout.write(encode(2, frame));
+		} else if (cmd.type === "stop") {
+			process.exit(0);
+		}
+	}
 });
+`);
+
+		const host = new RemoteDesktopHost(dir, () => {}, { workerPath: workerScript, useWorker: true, respawnDelayMs: 30 });
+		try {
+			const received = [];
+			let onCloseCb;
+			const sink = {
+				bufferedAmount: 0,
+				send: frame => received.push(Buffer.from(frame)),
+				onFrame: () => {},
+				onClose: cb => { onCloseCb = cb; },
+				close: () => onCloseCb?.(),
+			};
+			const detach = host.attachViewer(sink, "lan");
+			// Wait for initial auto crash -> automatic fallback to software -> INFO + PNG frame + CLIPBOARD
+			const deadline = Date.now() + 4000;
+			while (Date.now() < deadline) {
+				const hasSwInfo = received.some(f => f[0] === RD.INFO && decodeJsonFrame(f).encoder === "mf-sw-h264");
+				const hasPng = received.some(f => f[0] === RD.PNG);
+				if (hasSwInfo && hasPng) break;
+				await new Promise(r => setTimeout(r, 25));
+			}
+			const warnings = received.filter(f => f[0] === RD.STATUS).map(f => decodeJsonFrame(f).warning).filter(Boolean);
+			assert.ok(warnings.some(w => /software video encoder/i.test(w)), "expected fallback warning");
+			assert.ok(received.some(f => f[0] === RD.INFO && decodeJsonFrame(f).encoder === "mf-sw-h264"), "expected mf-sw-h264 INFO");
+			assert.ok(received.some(f => f[0] === RD.CLIPBOARD && decodeTextFrame(f) === "worker-clip"), "expected worker clipboard");
+			assert.ok(received.some(f => f[0] === RD.PNG), "expected video/PNG frame from worker");
+			assert.equal(host.view.viewing, 1);
+			detach();
+			assert.equal(host.view.viewing, 0);
+			host.close();
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});
+
+if (process.platform === "win32" && process.arch === "x64") {
+	describe("Windows x64 native remote desktop addon and capture worker", () => {
+		it("loads remote-desktop-win32-x64.node, verifies all exports, and runs remote-desktop-worker cleanly", async () => {
+			const here = dirname(fileURLToPath(import.meta.url));
+			const addonPath = resolve(here, "..", "dist", "host", "remote-desktop-win32-x64.node");
+			if (!existsSync(addonPath)) {
+				const { buildRemoteDesktopNative } = await import("../native/remote-desktop/build-native.mjs");
+				buildRemoteDesktopNative();
+			}
+			assert.ok(existsSync(addonPath), "remote-desktop-win32-x64.node must exist");
+			const req = createRequire(import.meta.url);
+			const addon = req(addonPath);
+			for (const name of [
+				"listMonitors", "setPowerPolicy", "startSession", "updateSession", "stopSession",
+				"injectMouse", "injectKey", "releaseAllKeys", "setClipboard", "getClipboard", "getEncoderName",
+			]) {
+				assert.equal(typeof addon[name], "function", `addon.${name} must be a function`);
+			}
+
+			const monitors = addon.listMonitors();
+			assert.ok(Array.isArray(monitors));
+			addon.setPowerPolicy(true, false);
+			addon.setPowerPolicy(false, false);
+			assert.equal(typeof addon.getEncoderName(), "string");
+
+			const frames = [];
+			const started = addon.startSession(
+				{ monitor: 0, maxFps: 15, bitrateKbps: 2000, crispStill: false, encoderMode: "software" },
+				frame => frames.push(frame),
+			);
+			assert.equal(started, true);
+			addon.updateSession({ paused: true });
+			addon.updateSession({ paused: false, requestKeyframe: true });
+			await new Promise(r => setTimeout(r, 250));
+			addon.stopSession();
+			addon.releaseAllKeys();
+
+			// Exercise crash-isolated remote-desktop-worker end-to-end via RemoteDesktopHost
+			const dir = mkdtempSync(join(tmpdir(), "pi-desk-win-worker-"));
+			const workerPath = resolve(here, "..", "src", "host", "remote-desktop-worker.ts");
+			const host = new RemoteDesktopHost(dir, () => {}, { addon, workerPath, useWorker: true });
+			try {
+				const sent = [];
+				let onViewerFrame;
+				const sink = {
+					bufferedAmount: 0,
+					send: frame => sent.push(Buffer.from(frame)),
+					onFrame: cb => { onViewerFrame = cb; },
+					onClose: () => {},
+					close: () => {},
+				};
+				const detach = host.attachViewer(sink, "lan");
+				const deadline = Date.now() + 4000;
+				while (Date.now() < deadline && sent.filter(f => f[0] === RD.INFO).length < 2) {
+					await new Promise(r => setTimeout(r, 30));
+				}
+				assert.ok(sent.some(f => f[0] === RD.INFO), "expected RD.INFO from worker");
+				onViewerFrame(encodeU32Frame(RD.PING, 77));
+				assert.ok(sent.some(f => f[0] === RD.PONG && decodeU32Frame(f) === 77), "expected RD.PONG");
+				detach();
+				host.close();
+			} finally {
+				rmSync(dir, { recursive: true, force: true });
+			}
+		});
+	});
+}

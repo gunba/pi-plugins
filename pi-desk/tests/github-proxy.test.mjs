@@ -82,16 +82,31 @@ test("GitHubProxy relays allowed CONNECT targets, blocks others, persists state,
 		});
 		assert.equal(blockedMethod, 405);
 
-		// Conflict on the same port surfaces a clear error without throwing.
+		// Conflict on the same port surfaces a clear error without throwing, and auto-recovers once freed.
 		const conflictDir = mkdtempSync(join(tmpdir(), "desk-gh-conflict-"));
-		const second = new GitHubProxy(conflictDir, () => {}, { port: enabled.port });
+		const blocker = createNetServer();
+		await new Promise(resolve => blocker.listen(0, "127.0.0.1", resolve));
+		const occupiedPort = blocker.address().port;
+		let recovered;
+		const recoveredPromise = new Promise(resolve => { recovered = resolve; });
+		const second = new GitHubProxy(conflictDir, () => {
+			if (second.view.listening) recovered();
+		}, { port: occupiedPort, retryMs: 50 });
 		try {
 			const state = await second.setEnabled(true);
 			assert.equal(state.enabled, true);
 			assert.equal(state.listening, false);
 			assert.match(state.error ?? "", /already in use/);
+			await new Promise(resolve => blocker.close(resolve));
+			await Promise.race([
+				recoveredPromise,
+				new Promise((_, reject) => setTimeout(() => reject(new Error("GitHubProxy did not retry and bind after port freed")), 2000)),
+			]);
+			assert.equal(second.view.listening, true);
+			assert.equal(second.view.error, undefined);
 		} finally {
 			await second.close();
+			blocker.close();
 			rmSync(conflictDir, { recursive: true, force: true });
 		}
 

@@ -529,9 +529,24 @@ class MfH264Encoder {
 	int64_t frameIndex_ = 0;
 	std::string name_ = "none";
 
+	static void shutdown_mft(ComPtr<IMFTransform>& mft, IMFActivate* act = nullptr) {
+		if (mft) {
+			mft->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
+			mft->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+			ComPtr<IMFShutdown> sd;
+			if (SUCCEEDED(mft.As(&sd)) && sd) sd->Shutdown();
+			mft.Reset();
+		}
+		if (act) act->ShutdownObject();
+	}
+
 	bool try_activate(IMFActivate* act, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrateKbps, bool isHardware) {
 		ComPtr<IMFTransform> mft;
 		if (FAILED(act->ActivateObject(IID_PPV_ARGS(&mft))) || !mft) return false;
+		auto fail = [&]() {
+			shutdown_mft(mft, act);
+			return false;
+		};
 
 		ComPtr<IMFAttributes> attrs;
 		bool isAsync = false;
@@ -539,13 +554,13 @@ class MfH264Encoder {
 			UINT32 asyncVal = 0;
 			if (SUCCEEDED(attrs->GetUINT32(MF_TRANSFORM_ASYNC, &asyncVal)) && asyncVal) {
 				isAsync = true;
-				if (FAILED(attrs->SetUINT32(MF_TRANSFORM_ASYNC_UNLOCK, TRUE))) return false;
+				if (FAILED(attrs->SetUINT32(MF_TRANSFORM_ASYNC_UNLOCK, TRUE))) return fail();
 			}
 		}
 
 		ComPtr<IMFMediaEventGenerator> evGen;
 		if (isAsync) {
-			if (FAILED(mft.As(&evGen)) || !evGen) return false;
+			if (FAILED(mft.As(&evGen)) || !evGen) return fail();
 		}
 
 		ComPtr<ICodecAPI> api;
@@ -564,7 +579,7 @@ class MfH264Encoder {
 		}
 
 		ComPtr<IMFMediaType> outType;
-		if (FAILED(MFCreateMediaType(&outType))) return false;
+		if (FAILED(MFCreateMediaType(&outType))) return fail();
 		outType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
 		outType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
 		outType->SetUINT32(MF_MT_AVG_BITRATE, bitrateKbps * 1000);
@@ -575,21 +590,21 @@ class MfH264Encoder {
 		outType->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main);
 		if (FAILED(mft->SetOutputType(0, outType.Get(), 0))) {
 			outType->DeleteItem(MF_MT_MPEG2_PROFILE);
-			if (FAILED(mft->SetOutputType(0, outType.Get(), 0))) return false;
+			if (FAILED(mft->SetOutputType(0, outType.Get(), 0))) return fail();
 		}
 
 		ComPtr<IMFMediaType> inType;
-		if (FAILED(MFCreateMediaType(&inType))) return false;
+		if (FAILED(MFCreateMediaType(&inType))) return fail();
 		inType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
 		inType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
 		inType->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
 		MFSetAttributeSize(inType.Get(), MF_MT_FRAME_SIZE, width, height);
 		MFSetAttributeRatio(inType.Get(), MF_MT_FRAME_RATE, fps, 1);
 		MFSetAttributeRatio(inType.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
-		if (FAILED(mft->SetInputType(0, inType.Get(), 0))) return false;
+		if (FAILED(mft->SetInputType(0, inType.Get(), 0))) return fail();
 
 		MFT_OUTPUT_STREAM_INFO info{};
-		if (FAILED(mft->GetOutputStreamInfo(0, &info))) return false;
+		if (FAILED(mft->GetOutputStreamInfo(0, &info))) return fail();
 
 		mft->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
 		mft->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
@@ -601,7 +616,7 @@ class MfH264Encoder {
 		hardware_ = isHardware;
 		pendingNeedInput_ = 0;
 		providesSamples_ = (info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES)) != 0;
-		outputBufSize_ = std::max<DWORD>(info.cbSize, width * height);
+		outputBufSize_ = std::max<DWORD>(info.cbSize, std::max<DWORD>(262144, width * height));
 		width_ = width;
 		height_ = height;
 		fps_ = fps;
@@ -690,13 +705,9 @@ public:
 	}
 
 	void reset() {
-		if (mft_) {
-			mft_->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
-			mft_->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
-		}
 		codecApi_.Reset();
 		events_.Reset();
-		mft_.Reset();
+		shutdown_mft(mft_);
 		async_ = false;
 		hardware_ = false;
 		pendingNeedInput_ = 0;
@@ -812,31 +823,40 @@ static void tsfn_call_js(napi_env env, napi_value js_cb, void*, void* data) {
 	delete pkt;
 }
 
-class CaptureSession {
-	std::mutex mu_;
-	std::mutex tsfnMu_;
-	std::mutex doneMu_;
-	std::condition_variable doneCv_;
-	bool running_ = false;
-	std::thread thread_;
-	napi_threadsafe_function tsfn_ = nullptr;
-	std::atomic<bool> stop_{false};
-	std::atomic<int> monitorIndex_{0};
-	std::atomic<int> maxFps_{60};
-	std::atomic<int> bitrateKbps_{6000};
-	std::atomic<bool> crispStill_{true};
-	std::atomic<bool> paused_{false};
-	std::atomic<bool> forceKeyframe_{true};
-	std::atomic<bool> reinitMonitor_{false};
-	std::string activeEncoder_ = "none";
-	uint32_t seq_ = 1;
+static void sleep_interruptible(const std::atomic<bool>& stop, uint32_t totalMs) {
+	uint32_t remaining = totalMs;
+	while (!stop.load() && remaining > 0) {
+		uint32_t step = std::min<uint32_t>(remaining, 25);
+		Sleep(step);
+		remaining -= step;
+	}
+}
+
+struct SessionState {
+	std::mutex mu;
+	std::mutex tsfnMu;
+	std::mutex doneMu;
+	std::condition_variable doneCv;
+	bool running = true;
+	napi_threadsafe_function tsfn = nullptr;
+	std::atomic<bool> stop{false};
+	std::atomic<int> monitorIndex{0};
+	std::atomic<int> maxFps{60};
+	std::atomic<int> bitrateKbps{6000};
+	std::atomic<bool> crispStill{true};
+	std::atomic<bool> paused{false};
+	std::atomic<bool> forceKeyframe{true};
+	std::atomic<bool> reinitMonitor{false};
+	int encoderMode = 0; // 0 = auto (hw->sw->png), 1 = software (sw->png), 2 = png only
+	std::string activeEncoder = "none";
+	uint32_t seq = 1;
 
 	void emit(std::vector<uint8_t> bytes) {
-		if (stop_.load()) return;
-		std::lock_guard<std::mutex> lk(tsfnMu_);
-		if (!tsfn_ || stop_.load()) return;
+		if (stop.load()) return;
+		std::lock_guard<std::mutex> lk(tsfnMu);
+		if (!tsfn || stop.load()) return;
 		auto* pkt = new OutPacket{ std::move(bytes) };
-		if (napi_call_threadsafe_function(tsfn_, pkt, napi_tsfn_nonblocking) != napi_ok) {
+		if (napi_call_threadsafe_function(tsfn, pkt, napi_tsfn_nonblocking) != napi_ok) {
 			delete pkt;
 		}
 	}
@@ -920,8 +940,14 @@ class CaptureSession {
 		}
 		emit(std::move(frame));
 	}
+};
 
-	bool open_duplication(int targetIndex, ComPtr<ID3D11Device>& dev, ComPtr<ID3D11DeviceContext>& ctx,
+class CaptureSession {
+	std::mutex sessionMu_;
+	std::shared_ptr<SessionState> state_;
+	std::thread thread_;
+
+	static bool open_duplication(int targetIndex, ComPtr<ID3D11Device>& dev, ComPtr<ID3D11DeviceContext>& ctx,
 		ComPtr<IDXGIOutputDuplication>& dup, uint32_t& outW, uint32_t& outH) {
 		auto monitors = enumerate_monitors();
 		std::wstring targetDevice;
@@ -962,11 +988,10 @@ class CaptureSession {
 		return false;
 	}
 
-	void run() {
+	static void run(std::shared_ptr<SessionState> s) {
 		ScopedDpiAwareness dpiGuard;
-		CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-		MFStartup(MF_VERSION, MFSTARTUP_LITE);
-
+		bool comInit = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+		bool mfInit = SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_LITE));
 		ComPtr<IWICImagingFactory> wic;
 		CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic));
 
@@ -974,25 +999,25 @@ class CaptureSession {
 		uint64_t lastClipCheck = now_ms();
 		bool reportedLock = false;
 
-		while (!stop_.load()) {
+		while (!s->stop.load()) {
 			ComPtr<ID3D11Device> dev;
 			ComPtr<ID3D11DeviceContext> ctx;
 			ComPtr<IDXGIOutputDuplication> dup;
 			uint32_t width = 0, height = 0;
 
-			if (!open_duplication(monitorIndex_.load(), dev, ctx, dup, width, height)) {
+			if (!open_duplication(s->monitorIndex.load(), dev, ctx, dup, width, height)) {
 				if (!reportedLock) {
 					reportedLock = true;
-					emit_status("{\"desktopLocked\":true,\"warning\":\"Work PC desktop is locked or showing a secure prompt — waiting to resume...\"}");
+					s->emit_status("{\"desktopLocked\":true,\"warning\":\"Work PC desktop is locked or showing a secure prompt — waiting to resume...\"}");
 				}
-				Sleep(500);
+				sleep_interruptible(s->stop, 500);
 				continue;
 			}
 			if (reportedLock) {
 				reportedLock = false;
-				emit_status("{\"desktopLocked\":false}");
+				s->emit_status("{\"desktopLocked\":false}");
 			}
-			reinitMonitor_.store(false);
+			s->reinitMonitor.store(false);
 
 			// Create CPU-readable staging texture for NV12 & WIC PNG.
 			D3D11_TEXTURE2D_DESC td{};
@@ -1006,20 +1031,22 @@ class CaptureSession {
 			td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
 			ComPtr<ID3D11Texture2D> staging;
 			if (FAILED(dev->CreateTexture2D(&td, nullptr, &staging))) {
-				Sleep(500);
+				sleep_interruptible(s->stop, 500);
 				continue;
 			}
 
 			uint32_t encW = width & ~1u;
 			uint32_t encH = height & ~1u;
 			MfH264Encoder encoder;
-			bool hasH264 = (encW >= 64 && encH >= 64) && encoder.init(encW, encH, static_cast<uint32_t>(maxFps_.load()), static_cast<uint32_t>(bitrateKbps_.load()), true);
+			bool tryH264 = mfInit && s->encoderMode != 2 && (encW >= 64 && encH >= 64);
+			bool allowHw = (s->encoderMode == 0);
+			bool hasH264 = tryH264 && encoder.init(encW, encH, static_cast<uint32_t>(s->maxFps.load()), static_cast<uint32_t>(s->bitrateKbps.load()), allowHw);
 			int h264Stalls = 0;
 			{
-				std::lock_guard<std::mutex> lock(mu_);
-				activeEncoder_ = hasH264 ? encoder.name() : "wic-png";
+				std::lock_guard<std::mutex> lock(s->mu);
+				s->activeEncoder = hasH264 ? encoder.name() : "wic-png";
 			}
-			emit_status(std::string("{\"encoder\":\"") + (hasH264 ? encoder.name() : "wic-png") + "\",\"width\":" + std::to_string(encW) + ",\"height\":" + std::to_string(encH) + "}");
+			s->emit_status(std::string("{\"encoder\":\"") + (hasH264 ? encoder.name() : "wic-png") + "\",\"width\":" + std::to_string(encW) + ",\"height\":" + std::to_string(encH) + "}");
 
 			std::vector<uint8_t> lastBgra;
 			uint32_t lastStride = width * 4;
@@ -1027,9 +1054,9 @@ class CaptureSession {
 			uint64_t lastVideoMs = 0;
 			uint64_t lastEmitMs = 0;
 			std::vector<uint8_t> cursorBuf;
-			forceKeyframe_.store(true);
+			s->forceKeyframe.store(true);
 
-			while (!stop_.load() && !reinitMonitor_.load()) {
+			while (!s->stop.load() && !s->reinitMonitor.load()) {
 				uint64_t tNow = now_ms();
 				if (tNow - lastClipCheck >= 250) {
 					lastClipCheck = tNow;
@@ -1038,36 +1065,36 @@ class CaptureSession {
 						lastClipSeq = seq;
 						if (seq != g_lastSetClipboardSeq.load()) {
 							std::string text;
-							if (read_clipboard_utf8(text)) emit_clipboard(text);
+							if (read_clipboard_utf8(text)) s->emit_clipboard(text);
 						}
 					}
 				}
 
-				if (paused_.load()) {
+				if (s->paused.load()) {
 					Sleep(25);
 					continue;
 				}
 
 				DXGI_OUTDUPL_FRAME_INFO fi{};
 				ComPtr<IDXGIResource> res;
-				uint32_t fps = static_cast<uint32_t>(std::clamp(maxFps_.load(), 5, 60));
-				UINT timeout = std::max<UINT>(16, 1000 / fps);
+				uint32_t fps = static_cast<uint32_t>(std::clamp(s->maxFps.load(), 5, 60));
+				UINT timeout = std::max<UINT>(16, std::min<UINT>(50, 1000 / fps));
 				HRESULT hr = dup->AcquireNextFrame(timeout, &fi, &res);
 
 				if (hr == DXGI_ERROR_WAIT_TIMEOUT) {
-					if (hasH264 && crispStill_.load() && stillPending && !lastBgra.empty() && (now_ms() - lastVideoMs >= 250)) {
+					if (hasH264 && s->crispStill.load() && stillPending && !lastBgra.empty() && (now_ms() - lastVideoMs >= 250)) {
 						std::vector<uint8_t> png;
 						if (encode_bgra_png(wic.Get(), lastBgra.data(), width, height, lastStride, false, png)) {
 							std::vector<uint8_t> frame(14 + png.size());
 							frame[0] = RD_PNG;
 							frame[1] = 1; // fullFrame
-							write_u32_le(frame.data() + 2, seq_++);
+							write_u32_le(frame.data() + 2, s->seq++);
 							write_u16_le(frame.data() + 6, 0);
 							write_u16_le(frame.data() + 8, 0);
 							write_u16_le(frame.data() + 10, static_cast<uint16_t>(width));
 							write_u16_le(frame.data() + 12, static_cast<uint16_t>(height));
 							memcpy(frame.data() + 14, png.data(), png.size());
-							emit(std::move(frame));
+							s->emit(std::move(frame));
 						}
 						stillPending = false;
 					}
@@ -1088,12 +1115,12 @@ class CaptureSession {
 							shapeBytes = 0;
 						}
 					}
-					emit_cursor(wic.Get(), fi.PointerPosition.Visible != 0,
+					s->emit_cursor(wic.Get(), fi.PointerPosition.Visible != 0,
 						fi.PointerPosition.Position.x, fi.PointerPosition.Position.y,
 						shapeBytes ? cursorBuf.data() : nullptr, shapeBytes, shapeBytes ? &shapeInfo : nullptr);
 				}
 
-				bool needKeyframe = forceKeyframe_.exchange(false);
+				bool needKeyframe = s->forceKeyframe.exchange(false);
 				bool hasPixels = fi.LastPresentTime.QuadPart != 0 || fi.AccumulatedFrames > 0 || needKeyframe || lastBgra.empty();
 				uint64_t minInterval = hasH264 ? (1000 / fps) : std::max<uint64_t>(66, 1000 / fps);
 				uint64_t now = now_ms();
@@ -1105,60 +1132,62 @@ class CaptureSession {
 						D3D11_MAPPED_SUBRESOURCE mapped{};
 						if (SUCCEEDED(ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped))) {
 							const uint8_t* src = static_cast<const uint8_t*>(mapped.pData);
-							if (hasH264) {
-								std::vector<uint8_t> h264;
-								bool isKey = false;
-								bool encOk = encoder.encode_bgra(src, mapped.RowPitch, needKeyframe, stop_, h264, isKey);
-								if (encOk && !h264.empty()) {
-									h264Stalls = 0;
-									std::vector<uint8_t> frame(14 + h264.size());
-									frame[0] = RD_H264;
-									frame[1] = isKey ? 1 : 0;
-									write_u32_le(frame.data() + 2, seq_++);
-									write_u32_le(frame.data() + 6, static_cast<uint32_t>(now & 0xffffffffu));
-									write_u16_le(frame.data() + 10, static_cast<uint16_t>(encW));
-									write_u16_le(frame.data() + 12, static_cast<uint16_t>(encH));
-									memcpy(frame.data() + 14, h264.data(), h264.size());
-									emit(std::move(frame));
-									lastEmitMs = now;
-									lastVideoMs = now;
-									if (crispStill_.load()) {
-										lastBgra.resize(static_cast<size_t>(width) * height * 4);
-										for (uint32_t y = 0; y < height; y++) {
-											memcpy(lastBgra.data() + static_cast<size_t>(y) * width * 4,
-												src + static_cast<size_t>(y) * mapped.RowPitch, width * 4);
+							if (src && mapped.RowPitch >= width * 4) {
+								if (hasH264) {
+									std::vector<uint8_t> h264;
+									bool isKey = false;
+									bool encOk = encoder.encode_bgra(src, mapped.RowPitch, needKeyframe, s->stop, h264, isKey);
+									if (encOk && !h264.empty()) {
+										h264Stalls = 0;
+										std::vector<uint8_t> frame(14 + h264.size());
+										frame[0] = RD_H264;
+										frame[1] = isKey ? 1 : 0;
+										write_u32_le(frame.data() + 2, s->seq++);
+										write_u32_le(frame.data() + 6, static_cast<uint32_t>(now & 0xffffffffu));
+										write_u16_le(frame.data() + 10, static_cast<uint16_t>(encW));
+										write_u16_le(frame.data() + 12, static_cast<uint16_t>(encH));
+										memcpy(frame.data() + 14, h264.data(), h264.size());
+										s->emit(std::move(frame));
+										lastEmitMs = now;
+										lastVideoMs = now;
+										if (s->crispStill.load()) {
+											lastBgra.resize(static_cast<size_t>(width) * height * 4);
+											for (uint32_t y = 0; y < height; y++) {
+												memcpy(lastBgra.data() + static_cast<size_t>(y) * width * 4,
+													src + static_cast<size_t>(y) * mapped.RowPitch, width * 4);
+											}
+											stillPending = true;
 										}
-										stillPending = true;
+									} else if (!encOk || ++h264Stalls >= 4) {
+										// Hardware async MFT stalled or failed -> seamlessly fall back to sync SW H.264, then WIC PNG.
+										bool wasHw = encoder.is_hardware();
+										h264Stalls = 0;
+										if (wasHw && encoder.init(encW, encH, static_cast<uint32_t>(s->maxFps.load()), static_cast<uint32_t>(s->bitrateKbps.load()), false)) {
+											{ std::lock_guard<std::mutex> lock(s->mu); s->activeEncoder = encoder.name(); }
+											s->emit_status(std::string("{\"encoder\":\"") + encoder.name() + "\",\"width\":" + std::to_string(encW) + ",\"height\":" + std::to_string(encH) + "}");
+											s->forceKeyframe.store(true);
+										} else {
+											encoder.reset();
+											hasH264 = false;
+											{ std::lock_guard<std::mutex> lock(s->mu); s->activeEncoder = "wic-png"; }
+											s->emit_status("{\"encoder\":\"wic-png\"}");
+										}
 									}
-								} else if (!encOk || ++h264Stalls >= 4) {
-									// Hardware async MFT stalled or failed -> seamlessly fall back to sync SW H.264, then WIC PNG.
-									bool wasHw = encoder.is_hardware();
-									h264Stalls = 0;
-									if (wasHw && encoder.init(encW, encH, static_cast<uint32_t>(maxFps_.load()), static_cast<uint32_t>(bitrateKbps_.load()), false)) {
-										{ std::lock_guard<std::mutex> lock(mu_); activeEncoder_ = encoder.name(); }
-										emit_status(std::string("{\"encoder\":\"") + encoder.name() + "\",\"width\":" + std::to_string(encW) + ",\"height\":" + std::to_string(encH) + "}");
-										forceKeyframe_.store(true);
-									} else {
-										encoder.reset();
-										hasH264 = false;
-										{ std::lock_guard<std::mutex> lock(mu_); activeEncoder_ = "wic-png"; }
-										emit_status("{\"encoder\":\"wic-png\"}");
+								} else {
+									std::vector<uint8_t> png;
+									if (encode_bgra_png(wic.Get(), src, width, height, mapped.RowPitch, false, png)) {
+										std::vector<uint8_t> frame(14 + png.size());
+										frame[0] = RD_PNG;
+										frame[1] = 1;
+										write_u32_le(frame.data() + 2, s->seq++);
+										write_u16_le(frame.data() + 6, 0);
+										write_u16_le(frame.data() + 8, 0);
+										write_u16_le(frame.data() + 10, static_cast<uint16_t>(width));
+										write_u16_le(frame.data() + 12, static_cast<uint16_t>(height));
+										memcpy(frame.data() + 14, png.data(), png.size());
+										s->emit(std::move(frame));
+										lastEmitMs = now;
 									}
-								}
-							} else {
-								std::vector<uint8_t> png;
-								if (encode_bgra_png(wic.Get(), src, width, height, mapped.RowPitch, false, png)) {
-									std::vector<uint8_t> frame(14 + png.size());
-									frame[0] = RD_PNG;
-									frame[1] = 1;
-									write_u32_le(frame.data() + 2, seq_++);
-									write_u16_le(frame.data() + 6, 0);
-									write_u16_le(frame.data() + 8, 0);
-									write_u16_le(frame.data() + 10, static_cast<uint16_t>(width));
-									write_u16_le(frame.data() + 12, static_cast<uint16_t>(height));
-									memcpy(frame.data() + 14, png.data(), png.size());
-									emit(std::move(frame));
-									lastEmitMs = now;
 								}
 							}
 							ctx->Unmap(staging.Get(), 0);
@@ -1170,25 +1199,25 @@ class CaptureSession {
 			encoder.reset();
 		}
 
-		MFShutdown();
-		CoUninitialize();
+		wic.Reset();
+		if (mfInit) MFShutdown();
+		if (comInit) CoUninitialize();
 		{
-			std::lock_guard<std::mutex> lk(doneMu_);
-			running_ = false;
+			std::lock_guard<std::mutex> lk(s->doneMu);
+			s->running = false;
 		}
-		doneCv_.notify_all();
+		s->doneCv.notify_all();
 	}
 
 public:
-	bool start(napi_env env, napi_value callback, int monitorIndex, int maxFps, int bitrateKbps, bool crispStill) {
+	bool start(napi_env env, napi_value callback, int monitorIndex, int maxFps, int bitrateKbps, bool crispStill, int encoderMode) {
 		stop();
-		monitorIndex_.store(monitorIndex);
-		maxFps_.store(std::clamp(maxFps, 5, 60));
-		bitrateKbps_.store(std::clamp(bitrateKbps, 500, 25000));
-		crispStill_.store(crispStill);
-		paused_.store(false);
-		forceKeyframe_.store(true);
-		stop_.store(false);
+		auto s = std::make_shared<SessionState>();
+		s->monitorIndex.store(monitorIndex);
+		s->maxFps.store(std::clamp(maxFps, 5, 60));
+		s->bitrateKbps.store(std::clamp(bitrateKbps, 500, 25000));
+		s->crispStill.store(crispStill);
+		s->encoderMode = encoderMode;
 
 		napi_value name = nullptr;
 		napi_create_string_utf8(env, "pi-desk-rd-frame", NAPI_AUTO_LENGTH, &name);
@@ -1196,52 +1225,74 @@ public:
 		if (napi_create_threadsafe_function(env, callback, nullptr, name, 64, 1, nullptr, nullptr, nullptr, tsfn_call_js, &created) != napi_ok) {
 			return false;
 		}
+		s->tsfn = created;
 		{
-			std::lock_guard<std::mutex> lk(tsfnMu_);
-			tsfn_ = created;
+			std::lock_guard<std::mutex> lk(sessionMu_);
+			state_ = s;
+			thread_ = std::thread([s]() { run(s); });
 		}
-		{
-			std::lock_guard<std::mutex> lk(doneMu_);
-			running_ = true;
-		}
-		thread_ = std::thread([this]() { run(); });
 		return true;
 	}
 
 	void update(int monitorIndex, int maxFps, int bitrateKbps, int crispStill, int paused, bool requestKeyframe) {
-		if (monitorIndex >= 0 && monitorIndex != monitorIndex_.load()) {
-			monitorIndex_.store(monitorIndex);
-			reinitMonitor_.store(true);
+		std::shared_ptr<SessionState> s;
+		{
+			std::lock_guard<std::mutex> lk(sessionMu_);
+			s = state_;
 		}
-		if (maxFps > 0) maxFps_.store(std::clamp(maxFps, 5, 60));
-		if (bitrateKbps > 0) bitrateKbps_.store(std::clamp(bitrateKbps, 500, 25000));
-		if (crispStill >= 0) crispStill_.store(crispStill != 0);
-		if (paused >= 0) paused_.store(paused != 0);
-		if (requestKeyframe) forceKeyframe_.store(true);
+		if (!s) return;
+		if (monitorIndex >= 0 && monitorIndex != s->monitorIndex.load()) {
+			s->monitorIndex.store(monitorIndex);
+			s->reinitMonitor.store(true);
+		}
+		if (maxFps > 0) s->maxFps.store(std::clamp(maxFps, 5, 60));
+		if (bitrateKbps > 0) s->bitrateKbps.store(std::clamp(bitrateKbps, 500, 25000));
+		if (crispStill >= 0) s->crispStill.store(crispStill != 0);
+		if (paused >= 0) s->paused.store(paused != 0);
+		if (requestKeyframe) s->forceKeyframe.store(true);
 	}
 
 	void stop() {
-		stop_.store(true);
-		napi_threadsafe_function oldTsfn = nullptr;
+		std::shared_ptr<SessionState> s;
+		std::thread t;
 		{
-			std::lock_guard<std::mutex> lk(tsfnMu_);
-			oldTsfn = tsfn_;
-			tsfn_ = nullptr;
+			std::lock_guard<std::mutex> lk(sessionMu_);
+			s = std::move(state_);
+			t = std::move(thread_);
 		}
-		if (oldTsfn) napi_release_threadsafe_function(oldTsfn, napi_tsfn_abort);
-		if (thread_.joinable()) {
-			std::unique_lock<std::mutex> lk(doneMu_);
-			bool finished = doneCv_.wait_for(lk, std::chrono::milliseconds(1500), [this]() { return !running_; });
-			lk.unlock();
-			if (finished) thread_.join();
-			else thread_.detach();
+		if (s) {
+			s->stop.store(true);
+			napi_threadsafe_function oldTsfn = nullptr;
+			{
+				std::lock_guard<std::mutex> lk(s->tsfnMu);
+				oldTsfn = s->tsfn;
+				s->tsfn = nullptr;
+			}
+			if (oldTsfn) napi_release_threadsafe_function(oldTsfn, napi_tsfn_abort);
+		}
+		if (t.joinable()) {
+			if (s) {
+				std::unique_lock<std::mutex> lk(s->doneMu);
+				bool finished = s->doneCv.wait_for(lk, std::chrono::milliseconds(1500), [&]() { return !s->running; });
+				lk.unlock();
+				if (finished) t.join();
+				else t.detach();
+			} else {
+				t.join();
+			}
 		}
 		release_all_keys();
 	}
 
 	std::string encoder_name() {
-		std::lock_guard<std::mutex> lock(mu_);
-		return activeEncoder_;
+		std::shared_ptr<SessionState> s;
+		{
+			std::lock_guard<std::mutex> lk(sessionMu_);
+			s = state_;
+		}
+		if (!s) return "none";
+		std::lock_guard<std::mutex> lock(s->mu);
+		return s->activeEncoder;
 	}
 };
 
@@ -1270,6 +1321,20 @@ static bool get_opt_bool(napi_env env, napi_value obj, const char* key, bool& ou
 	napi_valuetype t = napi_undefined;
 	if (napi_typeof(env, v, &t) != napi_ok || t != napi_boolean) return false;
 	return napi_get_value_bool(env, v, &out) == napi_ok;
+}
+
+static bool get_opt_string(napi_env env, napi_value obj, const char* key, std::string& out) {
+	bool has = false;
+	if (napi_has_named_property(env, obj, key, &has) != napi_ok || !has) return false;
+	napi_value v = nullptr;
+	if (napi_get_named_property(env, obj, key, &v) != napi_ok) return false;
+	napi_valuetype t = napi_undefined;
+	if (napi_typeof(env, v, &t) != napi_ok || t != napi_string) return false;
+	size_t len = 0;
+	if (napi_get_value_string_utf8(env, v, nullptr, 0, &len) != napi_ok) return false;
+	out.assign(len, '\0');
+	if (len > 0 && napi_get_value_string_utf8(env, v, out.data(), len + 1, &len) != napi_ok) return false;
+	return true;
 }
 
 static napi_value js_list_monitors(napi_env env, napi_callback_info) {
@@ -1315,11 +1380,14 @@ static napi_value js_start_session(napi_env env, napi_callback_info info) {
 	if (argc < 2) { napi_throw_error(env, nullptr, "startSession(options, onFrame) requires 2 arguments"); return nullptr; }
 	int monitor = 0, maxFps = 60, bitrateKbps = 6000;
 	bool crispStill = true;
+	std::string modeStr;
 	get_opt_int(env, argv[0], "monitor", monitor);
 	get_opt_int(env, argv[0], "maxFps", maxFps);
 	get_opt_int(env, argv[0], "bitrateKbps", bitrateKbps);
 	get_opt_bool(env, argv[0], "crispStill", crispStill);
-	bool ok = g_session.start(env, argv[1], monitor, maxFps, bitrateKbps, crispStill);
+	get_opt_string(env, argv[0], "encoderMode", modeStr);
+	int encoderMode = (modeStr == "software") ? 1 : (modeStr == "png" ? 2 : 0);
+	bool ok = g_session.start(env, argv[1], monitor, maxFps, bitrateKbps, crispStill, encoderMode);
 	napi_value res = nullptr; napi_get_boolean(env, ok, &res); return res;
 }
 
@@ -1407,6 +1475,13 @@ static napi_value js_get_clipboard(napi_env env, napi_callback_info) {
 	return res;
 }
 
+static napi_value js_get_encoder_name(napi_env env, napi_callback_info) {
+	std::string name = g_session.encoder_name();
+	napi_value res = nullptr;
+	napi_create_string_utf8(env, name.c_str(), name.size(), &res);
+	return res;
+}
+
 static void on_cleanup(void*) {
 	g_session.stop();
 	g_power.shutdown();
@@ -1427,7 +1502,10 @@ NAPI_MODULE_INIT() {
 	reg("injectMouse", js_inject_mouse);
 	reg("injectKey", js_inject_key);
 	reg("releaseAllKeys", js_release_all_keys);
+	reg("setClipboard", js_set_clipboard);
+	reg("getClipboard", js_get_clipboard);
 	reg("setClipboardText", js_set_clipboard);
 	reg("getClipboardText", js_get_clipboard);
+	reg("getEncoderName", js_get_encoder_name);
 	return exports;
 }
