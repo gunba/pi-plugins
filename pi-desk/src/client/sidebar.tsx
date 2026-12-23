@@ -4,6 +4,7 @@ import { api } from "./connection.ts";
 import { rowStatus, sidebarGroup } from "./activity.ts";
 import { useAppUpdate } from "./app-update.ts";
 import { CloseConversationButton } from "./close-conversation.tsx";
+import { openRemoteDesktop } from "./computers.tsx";
 import { connectionLabel, connectionTone, isOffline } from "./connection-state.ts";
 import { VersionTag } from "./conversation-version.tsx";
 
@@ -83,7 +84,7 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
   const [waitingShown, toggleWaiting] = useComputerSet("pi-desk-resting-shown");
   const [closedRowsShown, toggleClosedRows] = useComputerSet("pi-desk-closed-shown");
   const computers = host.computers ?? [{ id: undefined, name: host.name, platform: host.platform, connected, updates: host.updates, storageError: host.storageError,
-    connection: connected ? "connected" as const : "reconnecting" as const, parties: host.parties, release: host.release }];
+    connection: connected ? "connected" as const : "reconnecting" as const, parties: host.parties, release: host.release, remoteDesktop: host.remoteDesktop }];
   /** A conversation's row in its computer's list. */
   const sessionRow = (item: SessionView, computer: (typeof computers)[number]) => {
     const renamable = computer.connected && item.state === "ready" && !!item.ui;
@@ -147,6 +148,11 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
           <span className={`status-dot ${connectionTone(computer)}`} role="img" aria-label={connectionLabel(computer)} />
           {/* The green dot says connected; words only when something is wrong, so the name has the room. */}
           {computer.connection !== "connected" && connectionLabel(computer)}</small>
+        {computer.remoteDesktop?.available && <button type="button"
+          className={`icon-button computer-create${computer.remoteDesktop.viewing > 0 ? " computer-remote-active" : ""}`}
+          aria-label={`Open remote desktop on ${computer.name}`}
+          title={computer.remoteDesktop.viewing > 0 ? `Open remote desktop on ${computer.name} (${computer.remoteDesktop.viewing} connected)` : `Open remote desktop on ${computer.name}`}
+          disabled={!computer.connected} onClick={() => openRemoteDesktop(computer.id)}><Icon name="computer" /></button>}
         <button className="icon-button computer-create" aria-label={`New agent on ${computer.name}`} title={`New agent on ${computer.name}`}
           disabled={!computer.connected} onClick={() => newConversation(computer.id)}><Icon name="plus" /></button>
       </div>

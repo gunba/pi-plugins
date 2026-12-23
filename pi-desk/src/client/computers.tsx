@@ -161,6 +161,12 @@ export function SoftwareUpdate({ computer }: { computer: Pick<Computer, "name" |
 		{confirmation.dialog}
 	</section>;
 }
+export function openRemoteDesktop(computerId?: string) {
+	const url = new URL(location.href);
+	url.search = `?remote=${encodeURIComponent(computerId ?? "local")}`;
+	url.hash = "";
+	window.open(url.toString(), "_blank", "noopener");
+}
 export function RemoteDesktopControl({ computer }: { computer: Pick<Computer, "connected" | "remoteDesktop"> & { id?: string } }) {
 	const [busy, setBusy] = useState(false), [error, setError] = useState("");
 	const rd = computer.remoteDesktop;
@@ -170,18 +176,11 @@ export function RemoteDesktopControl({ computer }: { computer: Pick<Computer, "c
 		void api("/remote-desktop/power", patch, computer.id)
 			.catch(err => setError(String(err))).finally(() => setBusy(false));
 	};
-	const openViewer = () => {
-		const target = computer.id ?? "local";
-		const url = new URL(location.href);
-		url.search = `?remote=${encodeURIComponent(target)}`;
-		url.hash = "";
-		window.open(url.toString(), "_blank", "noopener");
-	};
 	return <>
 		{rd.available && <>
 			<div className="setting-control">
 				<span>Remote desktop<small>{rd.viewing > 0 ? `${rd.viewing} viewer connected.` : "Direct LAN at home, relay away from home."}</small></span>
-				<button type="button" disabled={!computer.connected} onClick={openViewer}>Open desktop</button>
+				<button type="button" disabled={!computer.connected} onClick={() => openRemoteDesktop(computer.id)}>Open desktop</button>
 			</div>
 			<label className="setting-control">
 				<span>Keep awake<small>Prevent this Windows PC from going to sleep.</small></span>

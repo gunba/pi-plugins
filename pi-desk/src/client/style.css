@@ -360,6 +360,7 @@ details[open] > summary:before {
 .os-icon { width:19px; height:19px; flex:none; }
 .computer-create { flex:none; width:28px; height:28px; padding:5px; border:0; border-radius:6px; background:transparent; }
 .computer-create:hover:not(:disabled) { background:var(--hover); }
+.computer-remote-active { color:var(--accent); }
 .transcript-scroll { container-type:size; }
 .inline-question { flex:none; margin:12px 28px; padding:16px; border:1px solid var(--border); border-radius:12px; background:var(--surface); max-height:min(42dvh,440px); overflow:hidden; overscroll-behavior:contain; }
 .inline-question > header { display:flex; align-items:flex-start; gap:9px; margin-bottom:14px; position:sticky; top:0; z-index:2; background:var(--surface); padding:6px 0; }
