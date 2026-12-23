@@ -73,10 +73,16 @@ export class SearchScanner {
 				const root = normalize(await realpath(configured)), info = await stat(root);
 				if (!info.isDirectory()) throw Error("Not a directory");
 				const previous = this.store.get(key);
-				if (previous && Number(previous) !== info.dev) { roots.add(root); this.warning("A history volume changed identity; capture and deletion are suspended for that directory."); continue; }
-				this.store.set(key, String(info.dev));
 				if ([...roots].some(parent => inside(parent, root))) continue;
-				roots.add(root); if (await walk(root)) healthy.push(root);
+				roots.add(root); const complete = await walk(root);
+				// Btrfs and device-mapper volumes can get another device number at each start of the computer. A folder is only
+				// taken for an unmounted one when, besides, nothing indexed from it is there.
+				if (previous && Number(previous) !== info.dev) {
+					const indexed = this.store.files().filter(file => inside(root, file.file));
+					if (indexed.length && !indexed.some(file => candidates.has(file.file))) { this.warning("A history volume changed and none of its indexed files are on it; its previous entries are retained."); continue; }
+				}
+				this.store.set(key, String(info.dev));
+				if (complete) healthy.push(root);
 			} catch (error) {
 				if (this.abort.signal.aborted || revision !== this.revision) throw error;
 				if (this.store.get(key) || code(error) !== "ENOENT") this.warning("A native history root is unavailable; its previous entries are retained.");
@@ -149,7 +155,7 @@ export class SearchScanner {
 			}
 			if (excluded.has(header.session) || !!root && excluded.has(root)) { if (saved) this.store.removeFiles([saved.id]); return; }
 			const id = createHash("sha256").update(path).digest("hex"), previous = this.store.source(LOCAL_SEARCH_SCOPE, "local", id);
-			let reset = !saved || !previous || !old || info.dev !== old.dev || info.ino !== old.ino || info.size < saved.offset;
+			let reset = !saved || !previous || !old || info.ino !== old.ino || info.size < saved.offset;
 			// Native history is appended to, and Pi's rewrites (format migrations) change every record, so checking the
 			// last indexed record is enough to notice one. Re-reading everything indexed before appending cost a
 			// 500 MB conversation half a second of hashing every scan while it was growing.

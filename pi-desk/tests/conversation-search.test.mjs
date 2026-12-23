@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { SearchStore } from "../src/host/search-store.ts";
 import { SearchScanner } from "../src/host/search-scanner.ts";
 import { SEARCH_EMBEDDING_DIMENSIONS } from "../src/host/search-embedder.ts";
@@ -35,6 +36,36 @@ test("recovery copies cannot become retention authorities under a broad custom s
 		await scanner.scan();
 		assert.deepEqual(store.localSources().map(source => source.session), ["original"]);
 	} finally { await scanner.close(); store.close(); rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("history is captured on after its volume gets another device number, but kept when the volume is not mounted", async () => {
+	// From 7 December, when CachyOS restarted, its Btrfs volume had device number 62 instead of 61, and nothing written
+	// there since was searchable.
+	const directory = mkdtempSync(join(tmpdir(), "desk-search-device-")), sessions = join(directory, "sessions"), index = join(directory, "index.sqlite");
+	const line = (id, text) => JSON.stringify({ type: "message", id, message: { role: "user", content: text } }) + "\n";
+	const history = (id, text) => JSON.stringify({ type: "session", version: 3, id, cwd: directory }) + "\n" + line("first", text);
+	const older = join(sessions, "older.jsonl"), newer = join(sessions, "newer.jsonl");
+	mkdirSync(sessions); writeFileSync(older, history("older", "Before the restart."));
+	const scan = async () => {
+		const store = new SearchStore(index), scanner = new SearchScanner(store, { roots: [sessions], secondaryRoot: join(directory, "children"), files: [], exclude: [] }, () => {});
+		try { await scanner.scan(); return { texts: store.pending({ local: true }).map(row => row.text).sort(), warnings: scanner.status.warnings }; }
+		finally { await scanner.close(); store.close(); }
+	};
+	/** As after a restart: what the index knows was on a device with another number. */
+	const restart = () => {
+		const db = new DatabaseSync(index);
+		db.exec("UPDATE metadata SET value=CAST(value AS INTEGER)+1 WHERE key LIKE 'root:%'; UPDATE files SET stamp=json_set(stamp,'$.dev',json_extract(stamp,'$.dev')+1)");
+		db.close();
+	};
+	try {
+		assert.deepEqual(await scan(), { texts: ["Before the restart."], warnings: [] });
+		restart(); appendFileSync(older, line("second", "After the restart.")); writeFileSync(newer, history("newer", "A new conversation."));
+		assert.deepEqual(await scan(), { texts: ["A new conversation.", "After the restart.", "Before the restart."], warnings: [] });
+		restart(); rmSync(older); rmSync(newer);
+		const unmounted = await scan();
+		assert.equal(unmounted.texts.length, 3);
+		assert.match(unmounted.warnings.join(), /none of its indexed files are on it/);
+	} finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
 test("reading on from a passage of a long message gives the rest of it in order, then the messages after it", () => {
