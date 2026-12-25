@@ -168,7 +168,8 @@ export class DeskHost {
 			answerKept: (managed, id, answer) => this.answerKept(managed, id, answer),
 		};
 		const signingIn = () => !!this.logins?.signingIn;
-		this.updates = new HostUpdates(this.core, { runtime: () => this.runtime, runtimeHome: () => this.runtimeHome, signingIn });
+		this.updates = new HostUpdates(this.core, { runtime: () => this.runtime, runtimeHome: () => this.runtimeHome, signingIn,
+			screenInUse: () => !!this.remoteDesktop?.view.viewing });
 		this.moves = new ConversationMoves(this.core, { teleport: () => this.teleport, parties: () => this.parties, network: () => this.account.network,
 			self: () => this.account.identity?.device.id, moving: session => this.partyOperations?.moving(session) });
 		this.agents = new AgentOperations(this.core, { parties: () => this.parties!, operations: () => this.partyOperations, network: () => this.account.network,

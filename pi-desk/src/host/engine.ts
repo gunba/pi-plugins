@@ -148,6 +148,7 @@ export class DeskEngine {
 	private running = false;
 	private failed = false;
 	private snapshotTimer?: ReturnType<typeof setTimeout>;
+	private snapshotAt = -Infinity;
 	private closed = false;
 	private startJob?: Promise<SessionSnapshot>;
 	private closeJob?: Promise<void>;
@@ -523,10 +524,11 @@ export class DeskEngine {
 
 	private scheduleSnapshot(): void {
 		if (this.closed || this.replacing || this.transition || this.snapshotTimer || !this.runtime) return;
+		// The first change goes at once; the rest of a burst goes together.
 		this.snapshotTimer = setTimeout(() => {
-			this.snapshotTimer = undefined;
+			this.snapshotTimer = undefined; this.snapshotAt = performance.now();
 			if (!this.closed && !this.replacing && this.runtime) this.send({ type: "snapshot", snapshot: this.snapshot() });
-		}, 80);
+		}, Math.max(0, this.snapshotAt + 80 - performance.now()));
 	}
 
 	snapshot(): SessionSnapshot {

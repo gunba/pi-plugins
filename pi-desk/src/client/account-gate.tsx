@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Loading } from "./loading.tsx";
 import { BrowserAccount, BrowserSignInRequired } from "./account.ts";
+import { savedList } from "./saved-list.ts";
 import "./account.css";
 
 export function AccountGate({ origin, children }: { origin: string; children: (account: BrowserAccount) => ReactNode }) {
@@ -16,12 +17,14 @@ export function AccountGate({ origin, children }: { origin: string; children: (a
 			const current = ++revision;
 			if (!active || !account) return;
 			if (!account.signedIn()) { setPhase("signin"); return; }
-			setPhase("joining");
+			// Joined before: its saved list opens at once, and what the account service says of it follows.
+			const known = !!savedList(account);
+			setPhase(known ? "ready" : "joining");
 			try {
 				await account.enrol();
 				if (active && current === revision) { setError(""); setPhase("ready"); }
 			} catch (error) {
-				if (!active || current !== revision) return;
+				if (!active || current !== revision || known && account.signedIn() && !(error instanceof BrowserSignInRequired)) return;
 				setError(error instanceof Error ? error.message : "Account connection failed.");
 				setPhase(error instanceof BrowserSignInRequired || !account.signedIn() ? "signin" : "error");
 			}

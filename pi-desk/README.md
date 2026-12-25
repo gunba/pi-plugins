@@ -707,8 +707,9 @@ Latest controls. A measured viewport renders nearby messages rather than the
 whole history. Scrolling away from live output keeps that reading window in
 place while new work arrives. Sending a prompt returns the root view to Latest.
 
-The browser saves reading anchors and measured row sizes, not conversation
-contents, for up to 64 views. Root positions survive switching conversations,
+The browser saves reading anchors and measured row sizes, for up to 64 views, and
+the list of conversations as it last had it (names, folders, models and states),
+which the next visit shows while it connects; never conversation contents. Root positions survive switching conversations,
 reloads and reconnections. If a saved position is absent from the active branch,
 the view returns to Latest. Child handles belong to their owning activation;
 reopening a replaced child source starts a fresh view.

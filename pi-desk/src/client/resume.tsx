@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useId, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { api, ApiError } from "./connection.ts";
 import { Modal } from "./surfaces.tsx";
@@ -24,9 +24,9 @@ export function ResumeConversation({ computers, sessions, connected, cwd, curren
 	const target = computers?.find(value => value.id === computer);
 	const [project, setProject] = useState(current?.cwd ?? cwd);
 	const [all, setAll] = useState(false);
-	const [query, setQuery] = useState(""), [draft, setDraft] = useState(""), [named, setNamed] = useState(false);
+	// Deferred, so that typing never waits for the list to be drawn.
+	const [draft, setDraft] = useState(""), query = useDeferredValue(draft.trim()), [named, setNamed] = useState(false);
 	const chosen = !computers || !!target;
-	useEffect(() => { const timer = setTimeout(() => setQuery(draft.trim()), 200); return () => clearTimeout(timer); }, [draft]);
 	return <Modal title="Resume conversation" className="resume-modal" close={close}>
 		<div className="resume-picker">
 			{computers && <label>Computer

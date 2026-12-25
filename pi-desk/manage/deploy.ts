@@ -77,8 +77,8 @@ async function website(): Promise<void> {
 		const served = await fetch(`${appOrigin}/desk-account.json`, { cache: "no-store" }).then(r => r.json()).catch(() => undefined);
 		if (served?.version === version) break;
 		if (attempt === 0) console.log(`Waiting for ${appOrigin} to serve ${version} (now ${served?.version ?? "unreadable"}); the workspace server publishes it after updating its Desk.`);
-		if (attempt === 120) throw new Error(`The website still serves ${served?.version ?? "an unreadable version"}.`);
-		await delay(30_000);
+		if (attempt === 1200) throw new Error(`The website still serves ${served?.version ?? "an unreadable version"}.`);
+		await delay(3_000);
 	}
 	console.log(`Website ${version} is live at ${appOrigin}.`);
 }

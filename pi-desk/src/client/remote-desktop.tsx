@@ -217,6 +217,15 @@ export default function RemoteDesktopPage({ computerId }: Props) {
 		}).catch(() => {});
 	}, []);
 
+	// An update restarts Desk on that computer, or the relay, for some seconds: the viewer comes back by itself.
+	const lost = useRef(0);
+	useEffect(() => {
+		if (phase === "connected") lost.current = 0;
+		if (phase !== "disconnected") return;
+		const timer = setTimeout(() => setAttempt(a => a + 1), Math.min(1000 * 2 ** lost.current++, 15_000));
+		return () => clearTimeout(timer);
+	}, [phase, attempt]);
+
 	// Connect / reconnect lifecycle.
 	useEffect(() => {
 		setHasFrame(false);
@@ -483,10 +492,10 @@ export default function RemoteDesktopPage({ computerId }: Props) {
 			{(phase !== "connected" || !hasFrame) && (
 				<div className="rd-overlay">
 					<h2>{targetName}</h2>
-					<p>{phase === "connected" ? "Waiting for first screen frame…" : detail}</p>
+					<p>{phase === "connected" ? "Waiting for first screen frame…" : detail}{phase === "disconnected" && " Reconnecting by itself."}</p>
 					{phase === "disconnected" && (
 						<button className="rd-btn rd-active" onClick={() => setAttempt(a => a + 1)}>
-							Reconnect
+							Reconnect now
 						</button>
 					)}
 				</div>

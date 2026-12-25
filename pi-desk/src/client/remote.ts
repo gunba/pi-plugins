@@ -27,8 +27,6 @@ function samePlatform(platform: unknown): boolean {
 	if (/Android|iPhone|iPad|iPod|Mobile|CrOS/.test(agent)) return false;
 	return platform === "linux" ? /Linux|X11/.test(agent) : platform === "win32" ? /Windows/.test(agent) : platform === "darwin" && /Macintosh/.test(agent);
 }
-/** After a direct connection fails, use the relay for this long before switching again. */
-const DIRECT_RETRY_MS = 10 * 60_000;
 /**
  * A hidden app keeps its connection this long, so switching windows or tabs does not reconnect. Chrome slows a hidden
  * tab's timers to once a minute after five minutes, too slow to renew the one-minute membership lease.
@@ -88,7 +86,6 @@ export class RemoteClient {
 	 * to the relay, and no relay traffic. The host offers the port over the relay; a failed attempt falls back to it.
 	 */
 	private preferDirect = true;
-	private directFailedAt = 0;
 	private via: "direct" | "relay" = "relay";
 	private reached = false;
 	/** Round-trip time over this connection, measured with pings every 10 seconds while visible. */
@@ -126,8 +123,11 @@ export class RemoteClient {
 		this.disconnect("This device is offline; delivery of pending commands is uncertain.", "network-offline");
 	};
 
-	constructor(account: RemoteAccount, host: MembershipPeer) {
+	/** known: its conversations are on screen from the last visit, so it shows as connected while it first connects. */
+	constructor(account: RemoteAccount, host: MembershipPeer, known = false) {
 		this.account = account; this.host = host; this.verifier = account.verifier();
+		this.preferDirect = !this.directFailed();
+		if (known) { this.resumable = true; this.expect(); }
 		addEventListener("online", this.onlineListener);
 		addEventListener("offline", this.offlineListener);
 		document.addEventListener("visibilitychange", this.visibilityListener);
@@ -176,11 +176,13 @@ export class RemoteClient {
 		this.disconnect(message, "paused");
 	}
 	private resume(): void {
-		if (this.resumable && !this.online) {
-			this.quietUntil = performance.now() + QUIET_MS;
-			clearTimeout(this.quietTimer); this.quietTimer = setTimeout(() => this.notify(), QUIET_MS + 50);
-		}
+		if (this.resumable && !this.online) this.expect();
 		void this.connect();
+	}
+	/** Shows it as connected for a moment while it connects. */
+	private expect(): void {
+		this.quietUntil = performance.now() + QUIET_MS;
+		clearTimeout(this.quietTimer); this.quietTimer = setTimeout(() => this.notify(), QUIET_MS + 50);
 	}
 	get error(): string | undefined {
 		if (this.failure) return this.failure.message;
@@ -229,16 +231,19 @@ export class RemoteClient {
 		this.starting = true;
 		this.setPhase(this.attempts++ ? "reconnecting" : "connecting");
 		let handshake: ClientHandshake | undefined;
+		// The socket opens while the account service answers: neither needs the other until the offer is sent.
+		const direct = this.preferDirect ? this.directPort() : undefined, socket = this.dial(direct);
 		try {
-			const started = performance.now(), lease = await this.account.lease([this.host]);
+			const started = performance.now();
+			const [lease] = await Promise.all([this.account.lease([this.host]),
+				ClientHandshake.create(this.host.id, this.account, this.verifier).then(value => { handshake = value; })]);
 			const until = membershipDeadline(lease, started, this.host.id);
-			handshake = await ClientHandshake.create(this.host.id, this.account, this.verifier);
-			if (this.closed || generation !== this.generation || document.hidden) { handshake.close(); return; }
+			if (this.closed || generation !== this.generation || document.hidden) { handshake!.close(); socket.close(); return; }
 			if (until <= performance.now()) throw new Error("Account authorization expired.");
 			this.leaseUntil = until;
-			this.open(handshake, this.preferDirect ? this.directPort() : undefined);
+			this.open(handshake!, socket, direct);
 		} catch (error) {
-			handshake?.close();
+			handshake?.close(); socket.close();
 			if (this.closed || generation !== this.generation) return;
 			if (error instanceof MembershipDenied) this.deny(403, "This computer is no longer in your account workspace.");
 			else {
@@ -254,12 +259,28 @@ export class RemoteClient {
 			return Number.isInteger(port) && port > 0 && port < 65536 ? port : undefined;
 		} catch { return undefined; }
 	}
-	private open(handshake: ClientHandshake, direct?: number): void {
+	/** Whether the loopback port last failed to answer for this host, kept between visits: it is then most likely on another computer. */
+	private directFailed(): boolean { try { return localStorage.getItem(`${this.directKey()}:failed`) !== null; } catch { return false; } }
+	private noteDirect(answered: boolean): void {
+		try { if (answered) localStorage.removeItem(`${this.directKey()}:failed`); else localStorage.setItem(`${this.directKey()}:failed`, "1"); } catch { /* It is tried again next time. */ }
+	}
+	/** Moves the connection to the host's loopback port if it answers there; until then the relay carries on. */
+	private probe(port: number, relay: WebSocket): void {
+		const socket = this.dial(port);
+		socket.onopen = () => {
+			socket.close(); this.noteDirect(true);
+			if (this.socket === relay && this.online) { this.preferDirect = true; this.reconnect(); }
+		};
+		socket.onerror = () => this.noteDirect(false);
+	}
+	private dial(direct?: number): WebSocket {
+		return new WebSocket(direct ? `ws://127.0.0.1:${direct}/direct?host=${encodeURIComponent(this.host.id)}`
+			: socketUrl(this.account.config.relayOrigin, "/connect", this.host.id));
+	}
+	private open(handshake: ClientHandshake, socket: WebSocket, direct?: number): void {
 		this.channel?.close(); this.channel = undefined; this.peer = undefined; this.own = undefined;
 		this.received = 0; this.acknowledged = 0; this.renewing = false;
 		this.via = direct ? "direct" : "relay"; this.reached = false;
-		const socket = new WebSocket(direct ? `ws://127.0.0.1:${direct}/direct?host=${encodeURIComponent(this.host.id)}`
-			: socketUrl(this.account.config.relayOrigin, "/connect", this.host.id));
 		this.socket = socket;
 		let processing = Promise.resolve(), handshakes = 0, maintaining = false;
 		this.greeted = [];
@@ -273,7 +294,7 @@ export class RemoteClient {
 			}).finally(() => { maintaining = false; });
 		};
 		this.deadline = setTimeout(() => socket.close(4004, "Handshake timed out"), 30_000);
-		socket.onopen = () => {
+		const opened = () => {
 			if (this.socket !== socket || this.closed || this.leaseUntil <= performance.now()) { socket.close(); return; }
 			socket.send(JSON.stringify(handshake.offer));
 		};
@@ -310,7 +331,7 @@ export class RemoteClient {
 			}).finally(() => { handshakes--; });
 		};
 		socket.onerror = () => {};
-		socket.onclose = event => {
+		const ended = (event: { code: number }) => {
 			handshake.close();
 			if (this.socket !== socket) return;
 			const shown = this.online || this.looksConnected();
@@ -333,14 +354,17 @@ export class RemoteClient {
 			if (this.closed || this.failure) return;
 			if (fallback) {
 				// Not reachable directly (another computer, or the browser declined local access): use the relay now.
-				this.preferDirect = false; this.directFailedAt = Date.now();
+				this.preferDirect = false; this.noteDirect(false);
 				if (!this.established) this.attempts = 0;
 				void this.connect(); return;
 			}
 			// After a relay failure, try the host directly first again, as when it restarts.
-			if (!direct) this.preferDirect = true;
+			if (!direct) this.preferDirect = !this.directFailed();
 			this.retry();
 		};
+		socket.onopen = opened; socket.onclose = ended;
+		// What happened while the account service answered.
+		if (socket.readyState === WebSocket.OPEN) opened(); else if (socket.readyState === WebSocket.CLOSED) ended({ code: 1006 });
 	}
 	private async maintain(socket: WebSocket): Promise<void> {
 		const started = performance.now(), lease = await this.account.lease([this.host]);
@@ -372,7 +396,7 @@ export class RemoteClient {
 			const direct = (message as { direct?: { port?: unknown; platform?: unknown } }).direct;
 			if (this.via === "relay" && Number.isInteger(direct?.port) && samePlatform(direct?.platform)) {
 				try { localStorage.setItem(this.directKey(), String(direct!.port)); } catch { /* the relay still works */ }
-				if (Date.now() - this.directFailedAt > DIRECT_RETRY_MS) { this.preferDirect = true; this.reconnect(); return; }
+				this.probe(Number(direct!.port), socket);
 			}
 			clearTimeout(this.deadline); this.backoff = 1000; this.reached = true; this.setPhase("connected");
 			this.takesShow = (message as { shown?: unknown }).shown === true;

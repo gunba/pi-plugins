@@ -5,6 +5,7 @@ import type { BrowserAccount, AccountDirectory } from "./account.ts";
 import { RemoteClient, RemoteError } from "./remote.ts";
 import { sessionKey, type WorkspaceEvent, type WorkspaceState } from "./workspace.ts";
 import { surfaces } from "./surfaces.tsx";
+import { forgetList, savedList, saveList, type SavedList } from "./saved-list.ts";
 import { BlobPool, decodeBase64, type BlobLease } from "./blob-pool.ts";
 import { API_HEADER, API_VERSION, RELEASE, apiMatches, upgradeMessage } from "../shared/release.ts";
 
@@ -49,7 +50,7 @@ function emit(event: WorkspaceEvent, accepted?: () => void): void {
 	for (const consume of consumers) consume(event, accepted);
 }
 function emitWorkspace(): void { emit({ type: "state", state: workspace() }); }
-function reconcile(devices: AccountDirectory["devices"]): void {
+function reconcile(devices: AccountDirectory["devices"], saved?: SavedList): void {
 	const checked = Date.now();
 	for (const [id, remote] of remotes) {
 		const value = devices.find(item => item.id === id);
@@ -60,9 +61,9 @@ function reconcile(devices: AccountDirectory["devices"]): void {
 	for (const computer of devices) {
 		const id = computer.id;
 		if (remotes.has(id)) continue;
-		const client = new RemoteClient(account!, { id, thumbprint: computer.thumbprint });
+		const state = saved?.states[id], client = new RemoteClient(account!, { id, thumbprint: computer.thumbprint }, !!state);
 		client.show(viewedOn(id));
-		const remote: ComputerConnection = { device: computer, checked, client, epoch: 0, unlisten: () => {} };
+		const remote: ComputerConnection = { device: computer, checked, client, state, epoch: 0, unlisten: () => {} };
 		remotes.set(id, remote);
 		remote.unlisten = client.subscribe((event, sequence) => {
 			const epoch = remote.epoch;
@@ -120,6 +121,11 @@ export async function refreshDirectory(force = false): Promise<void> {
 	}).finally(() => { if (syncing === job) syncing = undefined; });
 	syncing = job; return job;
 }
+/** Saves the list as the page leaves the screen, when it may be about to close. */
+const keepList = (event: Event) => {
+	if (!account?.signedIn() || event.type !== "pagehide" && !document.hidden) return;
+	saveList(account, [...remotes.values()].map(remote => remote.device), Object.fromEntries([...remotes].flatMap(([id, remote]) => remote.state ? [[id, remote.state]] : [])));
+};
 const syncDirectory = () => { if (mode === "account" && !document.hidden) void refreshDirectory().catch(() => {}); };
 export async function renameComputer(id: string, name: string): Promise<void> {
 	if (!account || !remotes.has(id)) throw new Error("Unknown computer.");
@@ -140,11 +146,16 @@ export async function initialize(identity?: BrowserAccount): Promise<void> {
 	if (epoch !== generation) return;
 	if (mode === "account") {
 		if (/^#(?:remote|pair)=/.test(location.hash)) history.replaceState(null, "", location.pathname + location.search);
-		unwatchAccount = account!.watch(() => { if (!account?.signedIn()) dispose(); });
-		await refreshDirectory();
+		unwatchAccount = account!.watch(() => { if (!account?.signedIn()) { forgetList(); dispose(); } });
+		// Known from the last visit: its list shows, and its computers connect, while the account service answers.
+		const saved = savedList(account!);
+		if (saved) reconcile(saved.devices, saved);
+		const directory = refreshDirectory();
+		if (saved) void directory.catch(() => {}); else await directory;
 		if (epoch !== generation) return;
 		directoryTimer = setInterval(syncDirectory, 20_000);
 		addEventListener("online", syncDirectory); document.addEventListener("visibilitychange", syncDirectory);
+		addEventListener("pagehide", keepList); document.addEventListener("visibilitychange", keepList);
 	} else {
 		const token = new URLSearchParams(location.hash.slice(1)).get("pair");
 		if (token) {
@@ -157,6 +168,7 @@ export async function initialize(identity?: BrowserAccount): Promise<void> {
 export function dispose(): void {
 	generation++; clearInterval(directoryTimer); unwatchAccount?.(); unwatchAccount = undefined;
 	removeEventListener("online", syncDirectory); document.removeEventListener("visibilitychange", syncDirectory);
+	removeEventListener("pagehide", keepList); document.removeEventListener("visibilitychange", keepList);
 	for (const remote of remotes.values()) { remote.unlisten(); remote.client.close(); }
 	remotes.clear(); viewed = []; syncing = undefined; directoryError = undefined; upgrade = undefined; account = undefined; mode = undefined;
 }
@@ -327,9 +339,14 @@ export function loadedPicture(session: string, version: string): { url: string; 
 }
 export function subscribe(events: (batch: WorkspaceEvent[]) => void, connection: (connected: boolean) => void): () => void {
 	if (!mode) { connection(false); return () => {}; }
-	let timer: ReturnType<typeof setTimeout> | undefined, source: EventSource | undefined;
+	let frame: number | undefined, source: EventSource | undefined;
 	let pending: WorkspaceEvent[] = [], weights: number[] = [], acknowledgements: (() => void)[] = [], size = 0;
-	const clear = () => { clearTimeout(timer); timer = undefined; pending = []; weights = []; acknowledgements = []; size = 0; };
+	const flush = () => {
+		if (frame === undefined) return;
+		const batch = pending, delivered = acknowledgements; clear();
+		events(batch); for (const acknowledge of delivered) acknowledge();
+	};
+	const clear = () => { if (frame) cancelAnimationFrame(frame); frame = undefined; pending = []; weights = []; acknowledgements = []; size = 0; };
 	const receive = (event: WorkspaceEvent, accepted?: () => void) => {
 		const bytes = JSON.stringify(event).length * 2;
 		if (event.type === "state" && pending.at(-1)?.type === "state") { size -= weights.pop()!; pending.pop(); }
@@ -344,10 +361,9 @@ export function subscribe(events: (batch: WorkspaceEvent[]) => void, connection:
 		}
 		pending.push(event); weights.push(bytes); size += bytes;
 		if (accepted) acknowledgements.push(accepted);
-		if (!timer) timer = setTimeout(() => {
-			const batch = pending, delivered = acknowledgements; clear();
-			events(batch); for (const acknowledge of delivered) acknowledge();
-		}, 50);
+		// The next frame shows all that has arrived by then; a hidden page draws none.
+		if (frame !== undefined) return;
+		if (document.hidden) { frame = 0; queueMicrotask(flush); } else frame = requestAnimationFrame(flush);
 	};
 	const relayReceive = (event: WorkspaceEvent, accepted?: () => void) => {
 		receive(event, accepted);
@@ -371,6 +387,7 @@ export function subscribe(events: (batch: WorkspaceEvent[]) => void, connection:
 	// briefly hidden, so switching windows or tabs does not reconnect.
 	let pause: ReturnType<typeof setTimeout> | undefined;
 	const visibility = () => {
+		if (document.hidden) flush();
 		if (mode !== "local") return;
 		clearTimeout(pause);
 		if (!document.hidden) openLocal();

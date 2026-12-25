@@ -8,6 +8,8 @@ import { progressComplete, type ProgressSample } from "../../../pi-ui/agent-prog
 import { ProgressPipe } from "./progress-pipe.ts";
 const progressState = (state: Record<string, unknown> | undefined, sample: ProgressSample) => ({ ...Object.fromEntries(Object.entries(state ?? {}).filter(([key]) => !["done", "total", "item", "rate", "eta"].includes(key))), ...sample });
 
+/** How often streamed output goes to the browser: about every second frame. */
+const FLUSH_EVERY_MS = 33;
 /** Native message identity, persistence boundaries and bounded deltas for every conversation. */
 export class TranscriptFeed {
 	private live?: unknown;
@@ -26,6 +28,7 @@ export class TranscriptFeed {
 	/** Nested calls of running tools, by the model-issued call's id, until Pi records them on its result. */
 	private nested = new Map<string, { calls: Map<string, Record<string, unknown>> }>();
 	private timer?: ReturnType<typeof setTimeout>;
+	private flushed = -Infinity;
 	private toolSequence = 0;
 	private parts = new Map<string, { message: ChatMessage; signature: string; pipe?: ProgressPipe; sample?: ProgressSample }>();
 	private readonly transcript: Transcript;
@@ -113,13 +116,14 @@ export class TranscriptFeed {
 		this.send(this.source ? { type: "transcript", source: this.source, event } : event);
 	}
 	private toolId(id: string): string { return `live:tool:${id}`; }
+	/** The first change goes at once; while more stream in, each flush carries those since the one before. */
 	private soon(): void {
 		if (this.timer) return;
-		this.timer = setTimeout(() => this.flush(), 100);
+		this.timer = setTimeout(() => this.flush(), Math.max(0, this.flushed + FLUSH_EVERY_MS - performance.now()));
 		this.timer.unref();
 	}
 	private flush(): void {
-		clearTimeout(this.timer); this.timer = undefined;
+		clearTimeout(this.timer); this.timer = undefined; this.flushed = performance.now();
 		if (this.closed) return;
 		const generation = this.generation();
 		for (const id of this.dirtyTools) {

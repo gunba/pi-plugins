@@ -51,10 +51,10 @@ function FolderBrowser({ computer, initial, online, selected, close }: {
 	const [editing, setEditing] = useState(false), [typedPath, setTypedPath] = useState("");
 	const [trail, setTrail] = useState<string[]>([]);
 	useEffect(() => {
-		if (search.trim() === query) return;
-		const timer = setTimeout(() => { setQuery(search.trim()); setOffset(0); setPages([]); }, 180);
-		return () => clearTimeout(timer);
-	}, [search, query]);
+		// One search at a time: what is typed meanwhile is searched for when the one before has answered.
+		if (loading || search.trim() === query) return;
+		setQuery(search.trim()); setOffset(0); setPages([]);
+	}, [search, query, loading]);
 	useEffect(() => {
 		if (!online) return;
 		let alive = true;
