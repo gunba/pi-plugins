@@ -21,12 +21,14 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { homedir } from "node:os";
+import { homedir, setPriority } from "node:os";
 import { join } from "node:path";
 
 // When memory runs out where the runner shares a memory limit with Pi (Desk's service), the kernel kills the
 // highest-scored process: the watched commands and the runner rather than Pi, whose processes keep the default.
 if (process.platform === "linux") try { writeFileSync("/proc/self/oom_score_adj", "800"); } catch { /* Left as inherited. */ }
+// Busy commands leave Desk and the desktop the processors they need. The commands inherit this.
+if (process.platform === "linux") try { setPriority(10); } catch { /* Left as inherited. */ }
 /** Output kept from one run of a repeated command: its end, which is what changes. */
 const RUN_CHARS = 16_000;
 const RUN_LIMIT_MS = 120_000;

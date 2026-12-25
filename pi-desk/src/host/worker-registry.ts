@@ -9,6 +9,7 @@ import { SessionLease, SessionOwnedError } from "../../../pi-session-ownership/l
 import type { WorkerInit, WorkerMessage } from "../shared/protocol.ts";
 import { WorkerChannel, type WorkerEndpointAddress } from "./worker-channel.ts";
 import { WorkerConnectionError, WorkerUnresponsiveError } from "./worker-errors.ts";
+import { ownNode } from "./own-node.ts";
 import { piPackageDir, pointStableRuntime, runtimePin, stablePath } from "./stable-runtime.ts";
 import { atomicJson } from "../../manage/store.ts";
 
@@ -178,7 +179,7 @@ export async function attachWorker(directory: string, options: WorkerInit, recei
 			const pin = runtimePin(settings.runtimeDirectory), pi = piPackageDir();
 			if (pin && pi) { pointStableRuntime(pin); environment.PI_PACKAGE_DIR = stablePath(pin, realpathSync(pi)); }
 		} catch { /* The version's own path, as before. */ }
-		const child = spawn(process.execPath, ["--report-on-fatalerror", "--report-uncaught-exception",
+		const child = spawn(ownNode(dirname(dirname(directory))), ["--report-on-fatalerror", "--report-uncaught-exception",
 			"--report-exclude-env", "--report-exclude-network", `--report-filename=${join(directory, "failure.json")}`,
 			settings.module ?? fileURLToPath(new URL("./worker.js", import.meta.url)), directory], {
 			cwd: options.cwd, detached: true, windowsHide: true, stdio: "ignore",

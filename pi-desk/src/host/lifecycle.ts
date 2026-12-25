@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { SessionLease, SessionOwnedError, sessionPath } from "../../../pi-session-ownership/lease.ts";
 import { readHostRecord, removeHostRecord, type HostRecord, type HostStatus } from "./host-control.ts";
+import { ownNode } from "./own-node.ts";
 
 export interface HostProbe { state: "running" | "stopping" | "stopped" | "unresponsive"; host?: HostStatus; stale?: boolean; error?: string }
 
@@ -94,7 +95,7 @@ export async function startHost(directory: string, cwd: string, arguments_: stri
 		}
 		const fd = openSync(log, "a", 0o600);
 		try {
-			const child = spawn(process.execPath, [options.entry ?? fileURLToPath(new URL("./cli.js", import.meta.url)), "serve", ...arguments_, "--background"], {
+			const child = spawn(ownNode(directory), [options.entry ?? fileURLToPath(new URL("./cli.js", import.meta.url)), "serve", ...arguments_, "--background"], {
 				cwd, detached: !options.managed, windowsHide: true, stdio: ["ignore", fd, fd, "ipc"], env: options.environment ?? process.env,
 			});
 			const exited = new Promise<number | null>(resolve => child.once("exit", resolve));
