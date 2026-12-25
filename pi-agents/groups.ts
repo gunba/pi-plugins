@@ -1,7 +1,7 @@
 /**
  * Groups of conversations: the user's name for agents that belong together, such as "Tax", whichever computers they run
- * on. A group is nothing but its name, kept with each conversation in it, and a handbook they share
- * (pi-handbook/src/group.ts); one with no conversations left is gone.
+ * on. The user makes groups; each is a file with its name and the handbook its agents share (pi-handbook/src/group.ts).
+ * Agents join and leave them, and a conversation keeps the name of the one it is in.
  */
 export const GROUP_NAME_LIMIT = 40;
 

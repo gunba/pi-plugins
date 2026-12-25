@@ -13,8 +13,6 @@ type OperationInput = { kind: "create"; computer?: string; cwd: string; task: st
 	| { kind: "handbook"; computer?: string; session: string }
 	/** Put a conversation in a group, or with "" in none; only for computers that announce "group". */
 	| { kind: "group"; computer?: string; session: string; group: string; asked: boolean }
-	/** What a computer's sidebar lists, with groups; only for computers that announce "group". */
-	| { kind: "groups"; computer?: string }
 	/** Move the asking agent itself to another computer; only for computers that announce "move". */
 	| { kind: "move"; computer: string; cwd?: string; task: string }
 	/** Close a conversation this agent started with agent_start; note is left in it. */
@@ -79,7 +77,6 @@ export class PartyOperations {
 			kind: input.kind, created: now, expires: now + 300_000,
 			...(input.kind === "resume" || input.kind === "handbook" ? { cwd: "", task: "", label: "", session: input.session }
 				: input.kind === "group" ? { cwd: "", task: "", label: input.group, session: input.session, keep: input.asked }
-				: input.kind === "groups" ? { cwd: "", task: "", label: "" }
 				: input.kind === "close" ? { cwd: "", task: input.note ?? "", label: "", session: input.session }
 				: input.kind === "move" ? { cwd: input.cwd ?? "", task: input.task, label: "" } : { cwd: input.cwd, task: input.task, label: input.label }),
 			...(input.kind === "fork" ? { call: input.call } : {}),

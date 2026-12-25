@@ -16,7 +16,7 @@ Lets a conversation start and talk to other agents.
 | `agent_list` | This conversation's secondary agents, and primary agents and computers: `query` finds them by name, folder, description, group or computer name, closed ones included unless `offline` is false; without a query, `offline` adds closed ones. |
 | `agent_resume` | Reopen a closed conversation on any computer without sending it anything. |
 | `agent_stop` | Interrupt a secondary agent's turn (it keeps its work), or close a primary agent this conversation started. `keep: true` closes it as Desk's "Close until needed" does: it stays in the sidebar and its watches go on, reopening it. `keep: false` removes it from the sidebar and ends its watches. Omitted, it is kept when it has watches. |
-| `agent_group` | Put agents (by default this one) in a group when the user asks, or with an empty `group` take them out, on any computer whose Desk is online. Without `group`, list the conversations in the sidebar and their groups, for Home's sorting job. `asked: true` marks the user's own choice, which sorting leaves alone. Loaded with `tool_search`. |
+| `agent_group` | Join one of the user's groups of conversations as the agent's own work fits, or leave it with an empty `group`. Moving other agents and making a new group are only for when the user asks (`asked: true`, which also marks the change as the user's own choice). Loaded with `tool_search`. |
 | `agent_move` | Move this conversation to another computer when the user asks: it continues there from its note, with its history. Loaded with `tool_search`. |
 
 Agents name each other as `agent_list` shows them: by name, by name and computer (`Home on pi-desk-sydney`) when

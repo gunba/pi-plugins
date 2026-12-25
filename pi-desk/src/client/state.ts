@@ -79,9 +79,13 @@ export function reduceEvents(state: ClientState, events: HostEvent[]): ClientSta
 				...host, sessions: [...host.sessions.filter(item => item.key !== event.session.key),
 					...(isOpenSession(event.session) ? [event.session] : [])],
 			} : undefined;
+			const current = new Map(next?.sessions.map(item => [item.key, item]));
 			for (const old of host?.sessions ?? []) {
-				const replacement = next?.sessions.find(item => item.key === old.key);
-				if (!replacement || replacement.ui?.generation !== old.ui?.generation || replacement.snapshot?.id !== old.snapshot?.id)
+				const replacement = current.get(old.key);
+				if (replacement === old) continue;
+				// Off screen, it is sent without its messages: those kept would fall behind.
+				if (!replacement || replacement.ui?.generation !== old.ui?.generation || replacement.snapshot?.id !== old.snapshot?.id
+					|| replacement.partial && !old.partial && !state.focused?.some(key => key === old.key || key.startsWith(`${old.key}/`)))
 					for (const key of Object.keys(messages)) if (key === old.key || key.startsWith(`${old.key}/`)) delete messages[key];
 			}
 			host = next;

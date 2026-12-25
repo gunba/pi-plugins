@@ -1,7 +1,11 @@
+import { useLayoutEffect } from "react";
 import type { SessionView } from "../shared/protocol.ts";
 import type { UiDetails } from "../../../pi-ui/index.ts";
 import { deskKeeps } from "../shared/attention.ts";
+import { showConversation } from "./connection.ts";
 export function CloseSummary({ session }: { session: SessionView }) {
+	// Closed from its row, its computer has sent no more than the row.
+	useLayoutEffect(() => showConversation(session.key), [session.key]);
 	const queue = session.snapshot?.queue;
 	// Desk keeps a question asked without waiting while the conversation stays in the sidebar (deskKeeps).
 	const questions = session.ui?.interactions ?? [], kept = questions.filter(deskKeeps).length;

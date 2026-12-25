@@ -6,14 +6,18 @@ export interface ApiResponse { status: number; body: unknown; asset?: { mimeType
 export type RemotePayload =
 	/**
 	 * features: "session-patch", the browser applies a conversation's changes alone (session-patch.ts);
-	 * "session-patch-2", it also takes compact changes and the workspace state as changes.
+	 * "session-patch-2", it also takes compact changes and the workspace state as changes; "shown", it says which
+	 * conversations it has on screen (`shown`, then `show`), and takes the others as rows of the list (session-row.ts),
+	 * without their messages.
 	 */
-	| { type: "hello"; api: number; features?: string[] }
+	| { type: "hello"; api: number; features?: string[]; shown?: string[] }
+	/** The conversations now on screen, for a host whose `ready` said `shown`. */
+	| { type: "show"; keys: string[] }
 	/**
 	 * `direct`: the host's loopback port, which a browser on the same computer can use instead of the relay.
 	 * `ping`: the host answers pings, which browsers use to show the connection's round-trip time.
 	 */
-	| { type: "ready"; release: ReleaseInfo; direct?: { port: number; platform: string }; ping?: true }
+	| { type: "ready"; release: ReleaseInfo; direct?: { port: number; platform: string }; ping?: true; shown?: true }
 	| { type: "ping"; id: number }
 	| { type: "pong"; id: number }
 	| { type: "authorize"; credential: string }

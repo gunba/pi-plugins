@@ -7,7 +7,7 @@ import { CloseConversationButton } from "./close-conversation.tsx";
 import { openRemoteDesktop } from "./computers.tsx";
 import { connectionLabel, connectionTone, isOffline } from "./connection-state.ts";
 import { VersionTag } from "./conversation-version.tsx";
-import { conversationGroups, GroupButton, GroupHandbook } from "./groups.tsx";
+import { conversationGroups, GroupButton, GroupHandbook, NewGroup } from "./groups.tsx";
 import { Icon, ProviderIcon } from "./icons.tsx";
 import type { MoveRequest } from "./move-conversation.tsx";
 import type { ModelChoice } from "./new-model.tsx";
@@ -101,9 +101,9 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
   const [closedRowsShown, toggleClosedRows] = useComputerSet("pi-desk-closed-shown");
   const computers = host.computers ?? [{ id: undefined, name: host.name, platform: host.platform, connected, updates: host.updates, storageError: host.storageError,
     connection: connected ? "connected" as const : "reconnecting" as const, parties: host.parties, release: host.release, remoteDesktop: host.remoteDesktop }];
-  // The filter: one group's conversations, or all of them. A group whose last conversation left it is no filter.
+  // The filter: one group's conversations, or all of them. A group that is gone is no filter.
   const [filter, setFilter] = useState(() => localStorage.getItem("pi-desk-group") ?? "");
-  const groups = conversationGroups(host.sessions), chosen = groups.find(group => group.key === filter);
+  const groups = conversationGroups(host), chosen = groups.find(group => group.key === filter);
   const choose = (key: string) => { setFilter(key); localStorage.setItem("pi-desk-group", key); };
   const listed: WorkspaceState["sessions"] = chosen?.items ?? host.sessions.filter(item => !item.home);
   const [handbook, setHandbook] = useState(false), [redrawn, setRedrawn] = useState(0);
@@ -152,15 +152,16 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
   };
 
   return <Navigation open={open} close={close}>
-    {groups.length > 0 && <div className="group-buttons" role="group" aria-label="List one group">
+    <div className="group-buttons" role="group" aria-label="List one group">
       {groups.map(group => <GroupButton key={group.key} group={group} on={group === chosen} faded={!!chosen && group !== chosen}
         news={group !== chosen && group.items.some(item => needsUser(rowStatus(item, unseen(item))))}
         computers={computers.filter(computer => computer.connected).map(computer => computer.id ?? "").join(" ")} asked={redrawn}
         press={() => choose(group === chosen ? "" : group.key)} />)}
+      <NewGroup computer={computers.find(computer => computer.connected)?.id} disabled={!connected} made={choose} />
       {chosen && <span className="group-chosen"><span>{chosen.name}</span>
         <button type="button" className="icon-button" aria-label={`${chosen.name} handbook`} title={`${chosen.name} handbook: what every agent in it reads`}
           disabled={!connected} onClick={() => setHandbook(true)}><Icon name="book" /></button></span>}
-    </div>}
+    </div>
     <div className="sidebar-actions">
       <button className={`icon-button home-button${homeSelected ? " selected" : ""}`} aria-label="Home" title="Home"
         aria-current={homeSelected ? "page" : undefined} onClick={() => select("home")}>
@@ -176,6 +177,7 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
     </div>
     <div className="sidebar-scroll">
     <nav className="session-list" aria-label="Computers">
+      {chosen && !listed.length && <p className="group-empty muted">No conversations in {chosen.name} yet. New chats you start here join it, and others join by themselves when their work fits.</p>}
       {computers.filter(computer => !chosen || listed.some(item => item.computer === computer.id)).map(computer => <section key={computer.id ?? "local"} aria-label={computer.name}>
       <div className="computer-heading">
         <button type="button" className="computer-name" aria-expanded={!folded.has(computer.id ?? "local")}

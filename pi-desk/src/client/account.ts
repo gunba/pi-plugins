@@ -85,7 +85,7 @@ export class BrowserAccount {
 	}
 	static async open(origin: string): Promise<BrowserAccount> {
 		origin = accountOrigin(origin);
-		// Saved like the workspace's configuration (bootstrap.ts): on a slow link the last one is used.
+		// Saved like the workspace's configuration (bootstrap.ts).
 		const key = `pi-desk:account-configuration:${origin}`, saved = localStorage.getItem(key);
 		const read = (value: unknown) => {
 			const config = accountConfiguration(value);
@@ -101,7 +101,8 @@ export class BrowserAccount {
 			localStorage.setItem(key, JSON.stringify(value));
 			return config;
 		})();
-		return new BrowserAccount(await savedOrNetwork(network, () => { try { return saved ? read(JSON.parse(saved)) : undefined; } catch { return undefined; } }));
+		const known = () => { try { return saved ? read(JSON.parse(saved)) : undefined; } catch { return undefined; } };
+		return new BrowserAccount(await savedOrNetwork(network, known()));
 	}
 	private markedOut(): boolean { return localStorage.getItem(this.logoutKey) === "1"; }
 	/** Whether this browser may be enrolled; the account service has the final word on each request. */

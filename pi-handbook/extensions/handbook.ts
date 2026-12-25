@@ -164,7 +164,7 @@ class Handbook {
 
 	private section(ctx: ExtensionContext): string | undefined {
 		let shared = "";
-		try { const group = handbookPeers()?.group(); if (group) shared = groupSection(getAgentDir(), group); }
+		try { const peers = handbookPeers(); if (peers) shared = groupSection(getAgentDir(), peers.group()); }
 		catch { return this.published || undefined; /* Locked while it is replaced, say: the model keeps what it has. */ }
 		const text = [sectionText(this.state), shared].filter(Boolean).join("\n\n");
 		if (text !== (this.published ?? "") && this.mayPublish(ctx)) {

@@ -108,6 +108,11 @@ export class RemoteClient {
 	/** Connections made; a new one means events were missed, so the app reloads what it shows. */
 	established = 0;
 	private shown?: string;
+	/** The conversations on screen, which the host sends whole, and whether it takes changes to them. */
+	private viewing: string[] = [];
+	private takesShow = false;
+	/** What this connection's greeting said was on screen. */
+	private greeted: string[] = [];
 	private waiters = new Set<() => void>();
 	private onlineListener = () => { clearTimeout(this.timer); this.resume(); };
 	private visibilityListener = () => {
@@ -257,6 +262,7 @@ export class RemoteClient {
 			: socketUrl(this.account.config.relayOrigin, "/connect", this.host.id));
 		this.socket = socket;
 		let processing = Promise.resolve(), handshakes = 0, maintaining = false;
+		this.greeted = [];
 		const maintain = () => {
 			if (maintaining || !this.valid(socket) || !this.online) return;
 			maintaining = true;
@@ -297,7 +303,7 @@ export class RemoteClient {
 				this.sentCredential = handshake.offer.credential;
 				this.refresh = setInterval(maintain, 20_000);
 				this.expiry = setInterval(() => { if (!this.valid(socket)) socket.close(4004, "Authorization expired"); }, 1000);
-				await session.channel.send({ type: "hello", api: API_VERSION, features: ["session-patch", "session-patch-2"] } satisfies RemotePayload);
+				await session.channel.send({ type: "hello", api: API_VERSION, features: ["session-patch", "session-patch-2", "shown"], shown: this.greeted = this.viewing } satisfies RemotePayload);
 			}).catch(error => {
 				if (error instanceof ChannelVersionError) this.deny(426, error.message);
 				else socket.close(4002, "Invalid host response");
@@ -369,6 +375,9 @@ export class RemoteClient {
 				if (Date.now() - this.directFailedAt > DIRECT_RETRY_MS) { this.preferDirect = true; this.reconnect(); return; }
 			}
 			clearTimeout(this.deadline); this.backoff = 1000; this.reached = true; this.setPhase("connected");
+			this.takesShow = (message as { shown?: unknown }).shown === true;
+			// What is on screen can have changed while the host answered.
+			const viewing = this.viewing; this.viewing = this.greeted; this.show(viewing);
 			this.pingable = (message as { ping?: unknown }).ping === true;
 			if (this.pingable) { this.ping(); this.pingTimer = setInterval(() => this.ping(), 10_000); }
 			return;
@@ -459,6 +468,14 @@ export class RemoteClient {
 	subscribe(events: (event: HostEvent, sequence: number) => void, connected: (online: boolean) => void): () => void {
 		this.handlers.add(events); this.connections.add(connected); connected(this.connected);
 		return () => { this.handlers.delete(events); this.connections.delete(connected); };
+	}
+	/** The conversations now on screen: the host sends these whole, with their messages, and the others as rows of the list. */
+	show(keys: string[]): void {
+		if (keys.length === this.viewing.length && keys.every(key => this.viewing.includes(key))) return;
+		this.viewing = keys;
+		if (!this.takesShow || !this.online || !this.valid()) return;
+		const socket = this.socket;
+		void this.channel!.send({ type: "show", keys } satisfies RemotePayload).catch(() => socket?.close());
 	}
 	private rejectPending(message: string): void {
 		const holding = this.holding();

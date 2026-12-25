@@ -210,16 +210,18 @@ turn: `resumedAt` stays saved until the continued turn has run to its end, so a
 second stop during it leaves the conversation interrupted. A message from another agent with `wake` reopens a closed
 conversation, which then starts on it; other messages wait until it runs again.
 
-**Groups** gather conversations that belong together, whichever computers they run on. Each has a button above **New chat**;
-pressed, the sidebar lists only that group's conversations, none of them folded away, and pressed again, all of them. A dot on
-a button says that something in that group needs the user. A group is a name (`SessionView.group`), saved with each
-conversation in it as the pin is; one with no conversations left is gone. **Settings → General → Group** sets it, as does
-the agents' `agent_group` tool. A conversation started while a group is chosen joins it, as does an agent started by one in
-the group, and one that moves to another computer stays in its group.
+**Groups** gather conversations about the same work, whichever computers they run on. The user makes them, with the **+** beside
+their buttons above **New chat** or in **Settings → General → Group**. A pressed button lists only that group's conversations, none
+of them folded away, and pressed again, all of them. A dot on a button says that something in that group needs the user.
 
-Home keeps the groups sorted in a scheduled job of its own (`~/.pi/agent/home/jobs/groups/instructions.md` on the workspace
-server): `agent_group` without a group lists every connected computer's sidebar for it. What the user chose himself, in Settings
-or by asking an agent (`SessionView.groupChosen`), it leaves alone.
+Conversations join and leave by themselves: each agent reads which groups there are and uses `agent_group` as its work fits, but
+can't make one. A conversation started while a group is chosen joins it, as does an agent started by one in the group, and one
+that moves to another computer stays in its group. What the user chose himself, in Settings or by asking an agent
+(`SessionView.groupChosen`), agents leave alone.
+
+A group is a file, `groups/<name>.md` in Pi's agent folder: its name as a heading, then the handbook its agents share. Desk
+mirrors it between computers with AGENTS.md. Each conversation keeps the name of its group (`SessionView.group`); deleting the
+group from its handbook takes them out of it.
 
 The button's icon is drawn from the group's name and its agents' names, as banners are (`host/pictures.ts`), the first time a browser asks
 for it; until then, or without a ChatGPT sign-in, the button shows the name's first letter. While a group is chosen, its book

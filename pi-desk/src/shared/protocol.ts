@@ -230,6 +230,8 @@ export interface SessionView {
 	inputs?: InputStatus[];
 	/** Drawn once it has a name, by the computer it runs on. */
 	picture?: SessionPicture;
+	/** Sent to a browser as a row of the list, without what only its own page shows (session-row.ts). */
+	partial?: true;
 }
 /** A conversation's copy kept on another computer (host copies.ts): whose it is, where it ran, how much there is. */
 export type ConversationCopy = { session: string; computer: string; cwd: string; title?: string; size: number; head: string; updated: number; moved?: { to: string; at: number };
@@ -248,6 +250,8 @@ export interface HostState { release: ReleaseInfo; operator?: import("./operator
 	dictation?: boolean;
 	/** The watches this computer runs, and those its agents asked other computers to run (host watches.ts). */
 	watches?: import("./watches.ts").WatchSummary[];
+	/** The user's groups of conversations, by name (pi-handbook/src/group.ts); each computer has them all, once mirrored. */
+	groups?: string[];
 	/** Built-in loopback CONNECT proxy for GitHub HTTPS traffic (host github-proxy.ts). */
 	githubProxy?: { enabled: boolean; listening: boolean; port: number; error?: string };
 	/** Built-in native Windows remote desktop and keep-awake status (host remote-desktop.ts). */

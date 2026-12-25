@@ -3,10 +3,12 @@ import type { UiAction, UiDetails } from "../../../pi-ui/index.ts";
 import { asksInBackground, openQuestions } from "../shared/attention.ts";
 import type { ViewSnapshot, WorkerCommand } from "../shared/protocol.ts";
 import { RELEASE } from "../shared/release.ts";
+import { openableViews } from "../shared/session-row.ts";
 import type { BrowserAccount } from "./account.ts";
 import { Appearance } from "./appearance.tsx";
 import { BrowserAccess, Computers, GitHubProxyControl, RemoteDesktopControl, SoftwareUpdate } from "./computers.tsx";
 import { DetailsView } from "./details-view.tsx";
+import { showConversation } from "./connection.ts";
 import { Devices } from "./devices.tsx";
 import { DictationKey } from "./dictation.tsx";
 import { EfficiencyPanel } from "./efficiency.tsx";
@@ -81,7 +83,8 @@ export function Settings({ request, host, account, online, sending, close, invok
 	const session = conversation ? inspected
 		: worker && id === "connections" ? workers.find(item => item.key === worker)
 		: workers.find(item => item.key === request.session) ?? workers[0];
-	const views = session?.ui?.views ?? [];
+	const views = openableViews(session);
+	useLayoutEffect(() => { if (session) showConversation(session.key); }, [session?.key]);
 	const view = views.find(item => item.id === id && item.surface === "settings");
 	const scoped = perComputer(id);
 	const wide = id === "config";

@@ -39,7 +39,7 @@ function workspace(): WorkspaceState {
 			id, name: remote.device.name, cwd: remote.state?.cwd ?? "", connected: remote.client.connected, connection: remote.client.state, loaded: !!remote.state,
 			latency: remote.client.latency, direct: remote.client.direct,
 			platform: remote.state?.platform, epoch: remote.epoch, error: remote.client.error, relay: remote.state?.relay,
-			release: remote.state?.release, operator: remote.state?.operator, updates: remote.state?.updates, storageError: remote.state?.storageError, parties: remote.state?.parties, dictation: remote.state?.dictation, cacheCompaction: remote.state?.cacheCompaction, settingsSync: remote.state?.settingsSync, teleport: remote.state?.teleport, watches: remote.state?.watches, githubProxy: remote.state?.githubProxy, remoteDesktop: remote.state?.remoteDesktop, diagnostics: remote.client.diagnostics,
+			release: remote.state?.release, operator: remote.state?.operator, groups: remote.state?.groups, updates: remote.state?.updates, storageError: remote.state?.storageError, parties: remote.state?.parties, dictation: remote.state?.dictation, cacheCompaction: remote.state?.cacheCompaction, settingsSync: remote.state?.settingsSync, teleport: remote.state?.teleport, watches: remote.state?.watches, githubProxy: remote.state?.githubProxy, remoteDesktop: remote.state?.remoteDesktop, diagnostics: remote.client.diagnostics,
 			presence: { online: remote.device.online, seen: remote.device.seen, checked: remote.checked },
 		})).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
 	};
@@ -61,6 +61,7 @@ function reconcile(devices: AccountDirectory["devices"]): void {
 		const id = computer.id;
 		if (remotes.has(id)) continue;
 		const client = new RemoteClient(account!, { id, thumbprint: computer.thumbprint });
+		client.show(viewedOn(id));
 		const remote: ComputerConnection = { device: computer, checked, client, epoch: 0, unlisten: () => {} };
 		remotes.set(id, remote);
 		remote.unlisten = client.subscribe((event, sequence) => {
@@ -82,6 +83,15 @@ function reconcile(devices: AccountDirectory["devices"]): void {
 		});
 	}
 	emitWorkspace();
+}
+/** The conversations last on screen, most recent first; switching among these needs nothing from their computers. */
+let viewed: string[] = [];
+const viewedOn = (computer: string) => viewed.filter(key => key.startsWith(`${computer}:`)).map(key => key.slice(computer.length + 1));
+/** Has a conversation's computer send it whole, as it is on screen; the others arrive as rows of the list. */
+export function showConversation(key: string): void {
+	if (!key || viewed[0] === key) return;
+	viewed = [key, ...viewed.filter(item => item !== key)].slice(0, 6);
+	for (const [id, remote] of remotes) remote.client.show(viewedOn(id));
 }
 export async function refreshDirectory(force = false): Promise<void> {
 	if (!account) return;
@@ -148,7 +158,7 @@ export function dispose(): void {
 	generation++; clearInterval(directoryTimer); unwatchAccount?.(); unwatchAccount = undefined;
 	removeEventListener("online", syncDirectory); document.removeEventListener("visibilitychange", syncDirectory);
 	for (const remote of remotes.values()) { remote.unlisten(); remote.client.close(); }
-	remotes.clear(); syncing = undefined; directoryError = undefined; upgrade = undefined; account = undefined; mode = undefined;
+	remotes.clear(); viewed = []; syncing = undefined; directoryError = undefined; upgrade = undefined; account = undefined; mode = undefined;
 }
 function convert(error: unknown): Error {
 	return error instanceof RemoteError ? new ApiError(error.status, error.message) : error instanceof Error ? error : new Error(String(error));

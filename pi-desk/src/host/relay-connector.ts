@@ -12,6 +12,7 @@ import { EventDelivery, EventWindow } from "./event-window.ts";
 import { remoteOrigins, socketUrl, type ApiRequest, type ApiResponse, type RemotePayload, type SessionPatchEvent, type StatePatchEvent } from "../shared/relay-protocol.ts";
 import type { HostEvent, HostState, SessionView } from "../shared/protocol.ts";
 import { sessionChanges, stateChanges } from "../shared/session-patch.ts";
+import { sessionRow } from "../shared/session-row.ts";
 import { API_VERSION, RELEASE, apiMatches } from "../shared/release.ts";
 import { AccountSignInRequired } from "./account-errors.ts";
 import { MAX_NETWORK_PACKET } from "../../../pi-agents/network.ts";
@@ -28,8 +29,34 @@ interface Peer {
 	 * browser ("session-patch-2") also takes compact changes and the workspace state as changes against `state`.
 	 */
 	patches?: boolean; compact?: boolean; sent?: Map<string, SessionView>; state?: HostState;
+	/**
+	 * For a browser that says what it has on screen ("shown"): those conversations, each conversation as it is now, to
+	 * send whole once it is shown, and the last row sent of the others.
+	 */
+	screen?: { shown: Set<string>; latest: Map<string, SessionView>; rows: Map<string, string> };
 	/** Dedicated remote-desktop peer: carries binary screen/input frames without chat/state events. */
 	remoteDesktop?: { receive: (frame: Uint8Array) => void; notifyClose: () => void };
+}
+/** What this browser is sent of an event: all of what is on its screen, and only the rows of other conversations. */
+function onScreen(peer: Peer, event: HostEvent): HostEvent | undefined {
+	const screen = peer.screen;
+	if (!screen) return event;
+	if (event.type === "state") {
+		screen.latest = new Map(event.state.sessions.map(session => [session.key, session])); screen.rows.clear();
+		return { ...event, state: { ...event.state, sessions: event.state.sessions.map(session => screen.shown.has(session.key) ? session : sessionRow(session)) } };
+	}
+	if (event.type === "worker") return screen.shown.has(event.key) ? event : undefined;
+	const { key } = event.session;
+	screen.latest.set(key, event.session);
+	if (screen.shown.has(key)) return event;
+	const session = sessionRow(event.session), row = JSON.stringify(session);
+	if (screen.rows.get(key) === row) return;
+	screen.rows.set(key, row);
+	return { type: "session", session };
+}
+function shownKeys(value: unknown): Set<string> {
+	if (!Array.isArray(value) || value.length > 32 || !value.every(validId)) throw new Error("Invalid conversations on screen.");
+	return new Set(value as string[]);
 }
 /** An event as this browser receives it: a conversation or state it already has comes as its changes. */
 function forBrowser(peer: Peer, event: HostEvent): HostEvent | SessionPatchEvent | StatePatchEvent {
@@ -359,8 +386,9 @@ export class RelayConnector {
 			peer.ready = true; clearTimeout(peer.timer);
 			if (!peer.initiator && Array.isArray(message.features) && message.features.includes("session-patch")) {
 				peer.patches = true; peer.sent = new Map(); peer.compact = message.features.includes("session-patch-2");
+				if (message.features.includes("shown")) peer.screen = { shown: shownKeys(message.shown), latest: new Map(), rows: new Map() };
 			}
-			if (!peer.initiator) await peer.channel!.send({ type: "ready", release: RELEASE, ping: true,
+			if (!peer.initiator) await peer.channel!.send({ type: "ready", release: RELEASE, ping: true, ...(peer.screen ? { shown: true } : {}),
 				...(this.options.direct && !peer.local ? { direct: { port: this.options.direct, platform: process.platform } } : {}) } satisfies RemotePayload);
 			if (!this.valid(peer)) return;
 			if (peer.purpose === "party") {
@@ -406,7 +434,8 @@ export class RelayConnector {
 				reason => { console.error(`A browser was disconnected so it reconnects and reloads: ${reason}.`); this.drop(peer.id, true, 1013); });
 			peer.unwatch = this.options.watch(event => {
 				if (!this.valid(peer)) { this.drop(peer.id, true, 1013); return; }
-				peer.delivery!.push(event);
+				const sent = onScreen(peer, event);
+				if (sent) peer.delivery!.push(sent);
 			});
 			if (!this.valid(peer)) peer.unwatch();
 			return;
@@ -433,6 +462,16 @@ export class RelayConnector {
 		if (peer.remoteDesktop) {
 			if (message.type !== "rd" || typeof message.d !== "string" || message.d.length > 24 * 1024 * 1024) throw new Error("Invalid remote desktop frame.");
 			peer.remoteDesktop.receive(Buffer.from(message.d, "base64"));
+			return;
+		}
+		if (message.type === "show" && peer.screen) {
+			const { shown: before, latest, rows } = peer.screen, shown = peer.screen.shown = shownKeys(message.keys);
+			for (const key of new Set([...shown, ...before])) {
+				const session = latest.get(key);
+				if (!session || shown.has(key) === before.has(key)) continue;
+				rows.delete(key);
+				peer.delivery?.push({ type: "session", session: shown.has(key) ? session : sessionRow(session) });
+			}
 			return;
 		}
 		if (message.type === "events_ack") { peer.events.acknowledge(message.sequence); peer.delivery?.resume(); return; }

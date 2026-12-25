@@ -95,7 +95,7 @@ const INTROS: Record<string, string> = {
   agent_stop: "Interrupt a helper's turn, or close a primary you started (keep: stays listed, watches go on).",
   agent_resume: "Reopen a closed conversation without sending it anything, e.g. when Jordan asks to resume one.",
   agent_move: "Only when Jordan asks: move this conversation to another of his computers.",
-  agent_group: "Only when Jordan asks (asked: true) or in Home's sorting job; no group lists the sidebar: put agents (default you) in a group, which Desk's sidebar can list alone and which shares a handbook; empty group takes them out.",
+  agent_group: "Join one of the user's groups of conversations as your work fits, or leave it with an empty group; other agents or a new group only when Jordan asks (asked: true)",
   conversation_search: "Recall past conversations: an earlier decision, command, path or error.",
   conversation_read: "Read the passages around a conversation_search result.",
   home_jobs: "List the scheduled jobs, their files and next deadlines (Perth time). Arms nothing.",

@@ -18,7 +18,7 @@ import { partyForkPoint } from "./fork.ts";
 import { partyDelivery } from "./availability.ts";
 import { providePrimaryAgents, rememberAgentLabels, type PrimaryAgents } from "./primary.ts";
 import { readHandbookFile } from "../pi-handbook/src/file.ts";
-import { groupHandbookFile, readGroupHandbook } from "../pi-handbook/src/group.ts";
+import { createGroup, findGroup, groupHandbookFile, groupNames, readGroupHandbook } from "../pi-handbook/src/group.ts";
 import { provideHandbookPeers } from "../pi-handbook/src/peers.ts";
 import { groupName } from "./groups.ts";
 import { PROGRAM_AGENT, type ProgramAgent } from "../pi-tools/saved.ts";
@@ -523,37 +523,29 @@ export default function party(pi: ExtensionAPI): void {
 	});
 	pi.registerTool({
 		name: "agent_group", label: "Group agents", ...AGENTS,
-		description: "Put agents in a group, or with an empty group take them out. A group has a button in Desk's sidebar that lists only its agents, whichever computers they run on; "
-			+ "they share a handbook, and an agent that one of them starts joins it. Without group, lists the conversations in the sidebar with their groups. "
-			+ "Only when Jordan asks, or in Home's sorting job.",
-		parameters: Type.Object({ group: Type.Optional(Type.String({ description: "Its name, such as Tax; a new name makes a new group." })),
-			asked: Type.Optional(Type.Boolean({ description: "Jordan asked for this himself: sorting then leaves these agents where he put them." })),
+		description: "Join one of the user's groups of conversations, or with an empty group leave the one you are in, as your own work fits. A group has a button in Desk's sidebar "
+			+ "that lists only its agents, whichever computers they run on; they share a handbook, and an agent that one of them starts joins it. "
+			+ "Move other agents, or make a new group, only when Jordan asks.",
+		parameters: Type.Object({ group: Type.String({ description: "The group's name, such as Tax, or empty for none." }),
+			asked: Type.Optional(Type.Boolean({ description: "Jordan asked for this change himself: agents then leave it as he wanted it." })),
 			agents: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { minItems: 1, maxItems: 50, description: "Names or IDs from agent_list. Default: you." })) }),
 		async execute(_id, params, abort) {
-			const acting = actor("change groups"), store = database();
-			if (params.group === undefined) {
-				const lists = await Promise.all([{ id: "local", name: hostname(), state: "connected" }, ...store.computers()].map(async computer => {
-					const heading = `${computer.name ?? computer.id}:`;
-					if (computer.state !== "connected" || computer.id !== "local" && !store.computerSupports(computer.id, "group")) return `${heading} offline, or its Desk is too old for groups`;
-					try {
-						const listed = (await operations().wait(operations().queue(store, ...acting, { kind: "groups", computer: computer.id }).id, abort)).result?.text || "nothing";
-						// The same ID can also be on a computer that is offline, so IDs from other computers name theirs.
-						return `${heading}\n${computer.id === "local" ? listed : listed.replace(/^([\w-]+);/gm, `$1@${computer.id};`)}`;
-					}
-					catch (error) { return `${heading} ${error instanceof Error ? error.message : String(error)}`; }
-				}));
-				const text = "One conversation a line: ID; name; state; folder; group (chosen by Jordan: leave it); what it does.\n" + lists.join("\n");
-				return { content: [{ type: "text" as const, text }], details: {}, structuredContent: { text } };
+			const acting = actor("change groups"), store = database(), agentDir = getAgentDir(), asked = params.asked === true;
+			let group = groupName(params.group);
+			if (group && !asked && !findGroup(agentDir, group)) {
+				const names = groupNames(agentDir);
+				throw Error("There is no group " + JSON.stringify(group) + ". " + (names.length ? "The user's groups: " + names.join(", ") + "." : "The user has made none.") + " Only he makes new ones.");
 			}
-			const group = groupName(params.group);
 			const peers = params.agents?.map(name => name === session ? store.member(session)! : store.peer(session, name)) ?? [store.member(session)!];
+			if (!asked && peers.some(peer => peer.session !== session)) throw Error("Other agents join and leave groups themselves. Move them only when Jordan asks, with asked: true.");
+			if (group) group = createGroup(agentDir, group);
 			const handles = store.handles(), done: string[] = [], failed: string[] = [];
 			await Promise.all(peers.map(async peer => {
 				const computer = peer.computer ?? "local", name = handles.get(peer.session) ?? peer.label;
 				try {
 					if (computer !== "local" && !store.computerOnline(computer)) throw Error("its computer is offline.");
 					if (computer !== "local" && !store.computerSupports(computer, "group")) throw Error("its computer's Desk is too old for groups; it updates itself.");
-					await operations().wait(operations().queue(store, ...acting, { kind: "group", computer, session: nativeId(peer.session), group, asked: params.asked === true }).id, abort);
+					await operations().wait(operations().queue(store, ...acting, { kind: "group", computer, session: nativeId(peer.session), group, asked }).id, abort);
 					done.push(name);
 				} catch (error) { failed.push(`${name}: ${(error instanceof Error ? error.message : String(error)).replace(/ Receipt: \S+$/, "")}`); }
 			}));

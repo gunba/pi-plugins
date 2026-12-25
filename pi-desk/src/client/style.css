@@ -370,6 +370,10 @@ details[open] > summary:before {
 .group-button.faded { opacity:.45; }
 .group-button.faded:hover { opacity:.85; }
 .group-button[aria-pressed="true"] { box-shadow:0 0 0 2px var(--sidebar), 0 0 0 4px var(--accent); }
+.group-add { flex:none; display:grid; place-items:center; width:40px; height:40px; min-height:0; padding:0; border:1px dashed var(--border); border-radius:10px; background:none; color:var(--muted); }
+.group-buttons .group-naming { flex:1 1 200px; flex-wrap:wrap; }
+.group-buttons .group-naming input { flex:1; min-width:0; }
+.group-empty { padding:10px 12px; line-height:1.5; }
 .group-news { position:absolute; right:-3px; top:-3px; width:11px; height:11px; border:2px solid var(--sidebar); border-radius:50%; background:var(--accent); }
 .group-chosen { display:flex; align-items:center; justify-content:flex-end; gap:4px; flex:1; min-width:0; font-size:14px; font-weight:600; }
 .group-chosen > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

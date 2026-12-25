@@ -21,6 +21,7 @@ export interface Computer {
 	cacheCompaction?: number;
 	settingsSync?: HostState["settingsSync"];
 	watches?: HostState["watches"];
+	groups?: HostState["groups"];
 	githubProxy?: HostState["githubProxy"];
 	remoteDesktop?: HostState["remoteDesktop"];
 }

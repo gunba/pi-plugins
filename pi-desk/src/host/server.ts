@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import type { Socket } from "node:net";
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, watch as watchFiles, type FSWatcher } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir, hostname } from "node:os";
 import { SessionLease } from "../../../pi-session-ownership/lease.ts";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { PartyOperations } from "../../../pi-agents/operations.ts";
+import { groupKey } from "../../../pi-agents/groups.ts";
+import { groupNames } from "../../../pi-handbook/src/group.ts";
 import { agentId } from "../../../pi-agents/network.ts";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { AccessStore } from "./access.ts";
@@ -222,6 +224,7 @@ export class DeskHost {
 			return origins;
 		});
 		this.presence = new Presence(directory, () => this.events.emit({ type: "state", state: this.state() }));
+		this.watchGroups();
 		this.hostLease = new SessionLease(join(directory, "host"));
 		try {
 			this.runtime = assertRuntimeHost(directory);
@@ -362,7 +365,7 @@ export class DeskHost {
 		} catch (error) {
 			clearInterval(this.heartbeat); clearInterval(this.stalls); this.presence?.close();
 			await this.githubProxy?.close();
-			this.remoteDesktop?.close(); this.remoteDesktopBridge?.close();
+			this.remoteDesktop?.close(); this.remoteDesktopBridge?.close(); this.groupFiles?.close();
 			this.updates.close();
 			await this.saved?.close();
 			this.checkpoints?.dispose(); await this.checkpoints?.settled();
@@ -409,9 +412,32 @@ export class DeskHost {
 			...(this.updates.cacheCompaction ? { cacheCompaction: this.updates.cacheCompaction } : {}),
 			...(this.settingsSync?.last ? { settingsSync: this.settingsSync.last } : {}),
 			...(this.teleport ? { teleport: { ...this.teleport.settings, copies: this.moves.keptCopies() } } : {}),
-			...(this.watches ? { watches: this.watches.list() } : {}),
+			...(this.watches ? { watches: this.watches.list() } : {}), groups: this.groups,
 			...(this.githubProxy ? { githubProxy: this.githubProxy.view } : {}),
 			...(this.remoteDesktop ? { remoteDesktop: this.remoteDesktop.view } : {}) };
+	}
+
+	/** The user's groups. Each is a file that this Desk, an agent or the mirror from another computer writes, so the folder is watched. */
+	private groups: string[] = [];
+	private groupFiles?: FSWatcher;
+	private watchGroups(): void {
+		const folder = join(this.options.agentDir, "groups");
+		try {
+			mkdirSync(folder, { recursive: true }); this.groups = groupNames(this.options.agentDir);
+			this.groupFiles = watchFiles(folder, (_change, file) => { if (!file || file.endsWith(".md") && !file.startsWith(".")) this.readGroups(); });
+			this.groupFiles.on("error", error => console.error("Desk no longer notices new groups: " + error.message));
+		} catch (error) { console.error("Desk can't read the groups: " + (error instanceof Error ? error.message : String(error))); }
+	}
+	private readGroups(): void {
+		if (this.closing) return;
+		let names: string[];
+		try { names = groupNames(this.options.agentDir); } catch { return; /* Being replaced: its next change is noticed too. */ }
+		if (names.join("\n") === this.groups.join("\n")) return;
+		const keys = new Set(names.map(groupKey)), gone = new Set(this.groups.map(groupKey).filter(key => !keys.has(key)));
+		this.groups = names;
+		// A group that hasn't arrived from another computer yet was never here, so its conversations keep it.
+		for (const managed of this.sessions.values()) if (managed.view.group && gone.has(groupKey(managed.view.group))) this.setGroup(managed, "");
+		this.events.emit({ type: "state", state: this.state() });
 	}
 
 	private setGroup(managed: ManagedSession, group: string, chosen = false): void {
@@ -1173,7 +1199,7 @@ export class DeskHost {
 		try { await this.watches?.close(); } catch (error) { errors.push(error); }
 		try { await this.pictures?.close(); } catch (error) { errors.push(error); }
 		try { await this.githubProxy?.close(); } catch (error) { errors.push(error); }
-		try { this.remoteDesktop?.close(); this.remoteDesktopBridge?.close(); } catch (error) { errors.push(error); }
+		try { this.remoteDesktop?.close(); this.remoteDesktopBridge?.close(); this.groupFiles?.close(); } catch (error) { errors.push(error); }
 		try { this.home?.close(); this.partyOperations?.stopHost(); this.partyOperations?.close(); this.parties?.close(); } catch (error) { errors.push(error); }
 		try { await this.saved?.close(); } catch (error) { errors.push(error); }
 		this.events.end();

@@ -12,7 +12,7 @@ import type { ConversationSearch } from "./conversation-search.ts";
 import type { ConversationMoves } from "./conversation-moves.ts";
 import { MAX_DICTATION_BYTES, type Dictation } from "./dictation.ts";
 import { groupName } from "../../../pi-agents/groups.ts";
-import { readGroupHandbook, writeGroupHandbook } from "../../../pi-handbook/src/group.ts";
+import { createGroup, deleteGroup, readGroupHandbook, writeGroupHandbook } from "../../../pi-handbook/src/group.ts";
 import { ServiceUsage } from "../../../pi-service-usage/index.ts";
 import { parallelSettings, saveParallelKey } from "../../../pi-web-search/extensions/settings.ts";
 import { modelCallsView, saveModelCalls } from "../../../pi-model-calls/settings.ts";
@@ -307,6 +307,12 @@ export class HostApi {
 			const group = groupName(request.method === "POST" ? string(data.group, 200) : url.searchParams.get("group") ?? "");
 			if (!group) throw new Error("Name a group.");
 			return reply(this.host.pictures?.()?.groupIcon(group, request.method === "POST") ?? { error: "Desk can't draw pictures on this computer." });
+		}
+		if ((url.pathname === "/api/groups" || url.pathname === "/api/groups/delete") && request.method === "POST") {
+			const group = groupName(string(data.group, 200)), { agentDir } = this.core.options;
+			if (!group) throw new Error("Name a group.");
+			if (url.pathname === "/api/groups") return reply({ group: createGroup(agentDir, group) });
+			deleteGroup(agentDir, group); return reply({});
 		}
 		if (url.pathname === "/api/groups/handbook") {
 			const group = groupName(request.method === "POST" ? string(data.group, 200) : url.searchParams.get("group") ?? ""), { agentDir } = this.core.options;

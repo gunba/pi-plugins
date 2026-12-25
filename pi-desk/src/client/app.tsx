@@ -21,7 +21,8 @@ import { CompactionOverlay } from "./compaction-overlay.tsx";
 import { Composer } from "./composer.tsx";
 import { draftKey, readDelivery } from "./composer-keys.ts";
 import { useConfirmation } from "./confirmation.tsx";
-import { api, ApiError, subscribe, onUpgrade } from "./connection.ts";
+import { api, ApiError, showConversation, subscribe, onUpgrade } from "./connection.ts";
+import { openableViews } from "../shared/session-row.ts";
 import { ResumeModel } from "./new-model.tsx";
 import { connectionLabel, isOffline } from "./connection-state.ts";
 import { ControlActivity, EditorSuggestion } from "./control-status.tsx";
@@ -180,7 +181,9 @@ export function App({ account }: { account?: BrowserAccount }) {
     ? currentComputer?.connected ?? state.host.computers.some(computer => computer.connected)
     : transportConnected;
   const epoch = currentComputer?.epoch ?? localEpoch;
-  const ui = session?.ui;
+  const ui = session?.ui, views = useMemo(() => openableViews(session), [session]);
+  // Before the transcript asks for its messages (an ordinary effect), so that none sent in between is missed.
+  useLayoutEffect(() => showConversation(selected), [selected]);
   const extensionErrors = session?.snapshot?.extensions.filter(extension => extension.error) ?? [];
   const controls = session?.controls ?? [];
   const controlBusy = controls.some(control => control.state === "running");
@@ -198,15 +201,15 @@ export function App({ account }: { account?: BrowserAccount }) {
     silent.current = unanswered === undefined ? undefined : session?.key;
   }, [session?.key, session?.state, unanswered]);
   const confirmationContext = session ? `${currentComputer?.name ?? "This computer"} · ${conversationTitle(session)}` : "";
-  const visibleViews = panelViews(ui?.views ?? [], focusedView);
+  const visibleViews = panelViews(views, focusedView);
   const settings = panel === "settings";
   const settingsView = panel === "view" && visibleViews[0]?.surface === "settings" ? visibleViews[0].id : undefined;
-  const planView = (ui?.views ?? []).find(view => view.id === "plan" && view.kind === "details" && !view.scope);
+  const planView = views.find(view => view.id === "plan" && view.kind === "details" && !view.scope);
   const headerPlan = !phone && !!planView && !!(planView.data as UiDetails).items?.length ? planView : undefined;
-  const messagesView = (ui?.views ?? []).find(view => view.id === "messages" && !view.scope && (view.data as UiDetails | null)?.items?.length);
-  const agentViews = (ui?.views ?? []).filter(view => view.kind === "conversation");
+  const messagesView = views.find(view => view.id === "messages" && !view.scope && (view.data as UiDetails | null)?.items?.length);
+  const agentViews = views.filter(view => view.kind === "conversation");
   const activeAgents = agentViews.filter(view => (view.data as UiConversation).active).length;
-  const { historyView: agentHistory, total: totalAgents } = agentInventory(ui?.views ?? []);
+  const { historyView: agentHistory, total: totalAgents } = agentInventory(views);
   const chooseAgent = setFocusedAgent;
   // The pane opens on its list unless it is opened for one agent.
   const openAgentPane = (id?: string) => { setFocusedAgent(id ?? ""); setPanel("agents"); };
@@ -430,7 +433,7 @@ export function App({ account }: { account?: BrowserAccount }) {
     card?.scrollIntoView({ block: "start" });
   }, [panel, focusedView, selected]);
   const settingBusy = controlBusy || sending || closing || !!blockingQuestion || !!settingsForms.length || session?.snapshot?.activity === "waiting"
-    || !!session?.inputs?.some(input => input.state === "sending") || !!ui?.views.some(view => !view.scope && view.working);
+    || !!session?.inputs?.some(input => input.state === "sending") || views.some(view => !view.scope && view.working);
   const contextFrom = session?.snapshot?.contextFrom, compactControl = controls.find(control => control.kind === "compact" && control.state === "running");
   // Workers before 0.5.42 report only manual compaction, as a running control.
   const compacting = session?.snapshot?.compacting ?? (compactControl ? { reason: "manual" as const, started: compactControl.started } : undefined);
@@ -680,7 +683,7 @@ export function App({ account }: { account?: BrowserAccount }) {
         )}
         {connected && currentComputer && currentComputer.connection !== "connected" && <div className="connection-banner" role="status">
           {currentComputer.name}: {connectionLabel(currentComputer)}. What you do now waits for the connection, for up to two minutes.</div>}
-        <ViewPreviews views={(ui?.views ?? []).filter(view => !view.scope && (phone || view.id !== "plan"))} open={id => { setFocusedView(id); setPanel("view"); }} />
+        <ViewPreviews views={views.filter(view => !view.scope && (phone || view.id !== "plan"))} open={id => { setFocusedView(id); setPanel("view"); }} />
         {phone && (totalAgents > 0 || agentHistory) && <button type="button" className={`agent-activity-bar${panel === "agents" ? " selected" : ""}`}
           aria-expanded={panel === "agents"} onClick={() => panel === "agents" ? setPanel(undefined) : openAgentPane()}>
           <strong>Agents</strong><span>{activeAgents ? `${activeAgents} working` : "None working"}</span><span>View →</span>

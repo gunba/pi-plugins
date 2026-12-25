@@ -1,18 +1,17 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { groupKey } from "../../../pi-agents/groups.ts";
+import { GROUP_NAME_LIMIT, groupKey } from "../../../pi-agents/groups.ts";
 import { api } from "./connection.ts";
+import { Icon } from "./icons.tsx";
 import { Modal } from "./surfaces.tsx";
-import type { WorkspaceSession } from "./workspace.ts";
+import type { WorkspaceSession, WorkspaceState } from "./workspace.ts";
 
 export interface ConversationGroup { key: string; name: string; items: WorkspaceSession[] }
 
-/** The user's groups by name, each with its conversations from every computer. */
-export function conversationGroups(sessions: readonly WorkspaceSession[]): ConversationGroup[] {
+/** The user's groups by name, each with its conversations from every computer; one made a moment ago may have reached only some of them. */
+export function conversationGroups(host: WorkspaceState): ConversationGroup[] {
   const groups = new Map<string, ConversationGroup>();
-  for (const item of sessions) if (item.group && !item.home) {
-    const key = groupKey(item.group), group = groups.get(key);
-    if (group) group.items.push(item); else groups.set(key, { key, name: item.group, items: [item] });
-  }
+  for (const name of host.computers?.flatMap(computer => computer.groups ?? []) ?? host.groups ?? []) if (!groups.has(groupKey(name))) groups.set(groupKey(name), { key: groupKey(name), name, items: [] });
+  for (const item of host.sessions) if (item.group && !item.home) groups.get(groupKey(item.group))?.items.push(item);
   return [...groups.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -50,9 +49,29 @@ export function GroupButton({ group, on, faded, news, computers, asked, press }:
     style={icon ? { backgroundImage: `url("${icon}")` } : undefined}>{!icon && <span>{group.name.slice(0, 1).toUpperCase()}</span>}{news && <i className="group-news" />}</button>;
 }
 
+/** Makes a group: a + that becomes a field for its name. `computer` is any connected one, as the others get the group from it. */
+export function NewGroup({ computer, disabled, made }: { computer?: string; disabled: boolean; made: (key: string) => void }) {
+  const [name, setName] = useState<string>(), [error, setError] = useState("");
+  const create = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!name?.trim()) { setName(undefined); return; }
+    try { made(groupKey((await api<{ group: string }>("/groups", { group: name }, computer)).group)); setName(undefined); setError(""); }
+    catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
+  };
+  if (name === undefined) return <button type="button" className="group-add" aria-label="New group" disabled={disabled} onClick={() => setName("")}
+    title="New group: conversations join the one their work belongs to"><Icon name="plus" /></button>;
+  return <form className="group-naming" onSubmit={event => void create(event)}>
+    <input autoFocus aria-label="Name of the new group" placeholder="New group, such as Tax" maxLength={GROUP_NAME_LIMIT} value={name} onChange={event => setName(event.target.value)}
+      onBlur={() => { if (!name.trim()) setName(undefined); }}
+      onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setName(undefined); setError(""); } }} />
+    <button className="quiet-action">Create</button>
+    {error && <p className="error-text" role="alert">{error}</p>}
+  </form>;
+}
+
 /** A group's handbook, to read and edit. `computer` is any connected one: each has the file, and a change reaches the others. */
 export function GroupHandbook({ group, computer, redrawn, close }: { group: string; computer?: string; redrawn: () => void; close: () => void }) {
-  const [was, setWas] = useState<string>(), [text, setText] = useState(""), [saving, setSaving] = useState(false), [error, setError] = useState("");
+  const [was, setWas] = useState<string>(), [text, setText] = useState(""), [saving, setSaving] = useState(false), [error, setError] = useState(""), [deleting, setDeleting] = useState(false);
   const failed = (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure));
   useEffect(() => {
     let left = false;
@@ -73,6 +92,8 @@ export function GroupHandbook({ group, computer, redrawn, close }: { group: stri
         placeholder={was === undefined ? "" : "One line for each thing they should all know"} />
       {error && <p className="error-text" role="alert">{error}</p>}
       <div className="dialog-actions">
+        <button type="button" className="quiet-action" title="Its conversations stay, in no group; its handbook goes" onBlur={() => setDeleting(false)}
+          onClick={() => deleting ? void api("/groups/delete", { group }, computer).then(close, failed) : setDeleting(true)}>{deleting ? "Delete it and its handbook?" : "Delete group"}</button>
         <button type="button" className="quiet-action group-redraw" onClick={() => void api("/groups/icon", { group }, computer).then(() => { redrawn(); close(); }, failed)}>Draw a new icon</button>
         <button type="button" onClick={close}>Cancel</button>
         <button className="primary" disabled={was === undefined || saving || text.trim() === was}>{saving ? "Saving…" : "Save"}</button>

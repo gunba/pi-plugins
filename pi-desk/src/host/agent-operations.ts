@@ -9,7 +9,6 @@ import type { PartyOperations } from "../../../pi-agents/operations.ts";
 import { MESSAGE_PARTS } from "../../../pi-agents/store.ts";
 import { readHandbookFile } from "../../../pi-handbook/src/file.ts";
 import { RELEASE } from "../shared/release.ts";
-import { isOpenSession } from "../shared/workspace.ts";
 import type { ConversationSearch } from "./conversation-search.ts";
 import type { ConversationMoves } from "./conversation-moves.ts";
 import { chooseConversation, type HostCore, type ManagedSession, type ModelChoice } from "./host-core.ts";
@@ -94,7 +93,6 @@ export class AgentOperations {
 		if (request.kind === "resume") return this.resume(request.session!, wait);
 		if (request.kind === "handbook") return this.handbook(request.session!);
 		if (request.kind === "group") return this.group(request.session!, groupName(request.label), request.keep === true);
-		if (request.kind === "groups") return this.groups(request.sender);
 		if (request.kind === "move") return this.moveHere(computer, request, wait);
 		if (request.kind === "close") return this.closeCreated(computer, request);
 		let fork: { cwd: string; file: string } | undefined;
@@ -140,18 +138,6 @@ export class AgentOperations {
 		if (managed.view.groupChosen && !asked) throw Error(`Jordan chose ${managed.view.group ? `the group ${managed.view.group}` : "no group"} for it himself.`);
 		this.core.setGroup(managed, group, asked);
 		return { session, state: "grouped", key: managed.view.key };
-	}
-
-	/** This computer's conversations in the sidebar, a line each, for an agent that sorts them into groups. */
-	private groups(session: string): NonNullable<OperationResult["result"]> {
-		const store = this.host.parties().store, line = (text: string) => text.replace(/[\s;]+/g, " ").trim();
-		const text = [...this.core.sessions.values()].flatMap(({ view }) => {
-			const id = view.snapshot?.id ?? view.agentId, name = view.snapshot?.name ?? view.name ?? view.snapshot?.title ?? view.title;
-			if (!id || !name || view.home || view.moved || !isOpenSession(view)) return [];
-			const group = (view.group ?? "no group") + (view.groupChosen ? " (chosen by Jordan)" : "");
-			return [[id, line(name).slice(0, 120), view.state === "closed" ? "closed" : "open", view.cwd, group, line(store.member(id)?.description ?? "").slice(0, 240)].join("; ")];
-		}).join("\n");
-		return { session, state: "listed", text };
 	}
 
 	/** A conversation's handbook, read from its history, when an agent on any computer asks. */
