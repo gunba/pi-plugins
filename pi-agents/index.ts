@@ -535,7 +535,11 @@ export default function party(pi: ExtensionAPI): void {
 				const lists = await Promise.all([{ id: "local", name: hostname(), state: "connected" }, ...store.computers()].map(async computer => {
 					const heading = `${computer.name ?? computer.id}:`;
 					if (computer.state !== "connected" || computer.id !== "local" && !store.computerSupports(computer.id, "group")) return `${heading} offline, or its Desk is too old for groups`;
-					try { return `${heading}\n${(await operations().wait(operations().queue(store, ...acting, { kind: "groups", computer: computer.id }).id, abort)).result?.text || "nothing"}`; }
+					try {
+						const listed = (await operations().wait(operations().queue(store, ...acting, { kind: "groups", computer: computer.id }).id, abort)).result?.text || "nothing";
+						// The same ID can also be on a computer that is offline, so IDs from other computers name theirs.
+						return `${heading}\n${computer.id === "local" ? listed : listed.replace(/^([\w-]+);/gm, `$1@${computer.id};`)}`;
+					}
 					catch (error) { return `${heading} ${error instanceof Error ? error.message : String(error)}`; }
 				}));
 				const text = "One conversation a line: ID; name; state; folder; group (chosen by Jordan: leave it); what it does.\n" + lists.join("\n");

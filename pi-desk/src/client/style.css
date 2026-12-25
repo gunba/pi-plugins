@@ -365,7 +365,8 @@ details[open] > summary:before {
 .group-buttons { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:10px; }
 .group-button { position:relative; flex:none; display:grid; place-items:center; width:40px; height:40px; min-height:0; padding:0; border:0; border-radius:10px;
   background:var(--hover) center/cover; color:var(--text); font-size:17px; font-weight:650; }
-.group-button:hover { filter:brightness(1.12); }
+/* The general button:hover sets background, which would also reset the picture's size and place. */
+.group-button:hover { background-position:center; background-size:cover; filter:brightness(1.12); }
 .group-button.faded { opacity:.45; }
 .group-button.faded:hover { opacity:.85; }
 .group-button[aria-pressed="true"] { box-shadow:0 0 0 2px var(--sidebar), 0 0 0 4px var(--accent); }
