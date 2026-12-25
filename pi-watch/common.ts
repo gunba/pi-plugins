@@ -103,6 +103,16 @@ export interface WatchEvent {
 	command?: string;
 	output?: string;
 	log?: string;
+	/** What the watch waited for happened. Without it, the watch ended before that: its time ran out, say, or its check failed. */
+	triggered?: true;
+}
+
+/** The times a watch triggered: what it waited for happened, so it woke its agent. */
+export interface Triggers {
+	/** How many; absent for a watch that started before Desk counted them. */
+	times?: number;
+	/** The latest, newest last, with what each showed. */
+	last: { at: number; status: string; output?: string }[];
 }
 
 export const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -183,6 +193,13 @@ export const progressLine = (readings: { at: number; value: string }[]) => readi
 /** A change watch's latest change that did not meet its condition: "11:41 output 1 did not meet the condition". */
 export const declinedText = (declined: { at: number; output: string }) =>
 	`${clock(declined.at)} output ${JSON.stringify(declined.output.length > 60 ? `${declined.output.slice(0, 60)}…` : declined.output)} did not meet the condition`;
+/** Whether a watch has triggered, and when: "not triggered yet", "triggered 09:41", "triggered 3 times, last 09:41"; empty when that isn't known. */
+export function triggeredText(triggers: Triggers | undefined): string {
+	const times = triggers?.times, at = triggers?.last.at(-1)?.at;
+	if (at === undefined) return times === 0 ? "not triggered yet" : "";
+	const time = new Date(at).toDateString() === new Date().toDateString() ? clock(at) : when(at);
+	return times && times > 1 ? `triggered ${times} times, last ${time}` : `triggered ${time}`;
+}
 /** How long a command has run: "45 s", "12 min", "2 h 5 min". */
 export function elapsed(ms: number): string {
 	const minutes = Math.floor(ms / 60_000);

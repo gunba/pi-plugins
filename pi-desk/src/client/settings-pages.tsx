@@ -1,7 +1,7 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { UiAction, UiDetails } from "../../../pi-ui/index.ts";
 import type { SessionView, ViewSnapshot, WorkerCommand } from "../shared/protocol.ts";
-import type { WatchSummary } from "../shared/watches.ts";
+import type { WatchRecord, WatchSummary } from "../shared/watches.ts";
 import { GROUP_NAME_LIMIT, groupKey } from "../../../pi-agents/groups.ts";
 import { api } from "./connection.ts";
 import { DetailsView } from "./details-view.tsx";
@@ -23,8 +23,8 @@ const tokens = (value: number) => value >= 1_000_000 ? `${+(value / 1_000_000).t
 const money = (value: number) => `$${value < 10 ? value.toFixed(2) : Math.round(value).toLocaleString()}`;
 const when = (ms: number) => {
 	const date = new Date(ms), today = new Date().toDateString() === date.toDateString();
-	// A weekday alone reads as this week's, so a reset six or more days away names its date.
-	return date.toLocaleString([], today ? { hour: "2-digit", minute: "2-digit" } : ms - Date.now() >= 6 * 86_400_000
+	// A weekday alone reads as this week's, so a time six or more days away names its date.
+	return date.toLocaleString([], today ? { hour: "2-digit", minute: "2-digit" } : Math.abs(ms - Date.now()) >= 6 * 86_400_000
 		? { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" } : { weekday: "short", hour: "2-digit", minute: "2-digit" });
 };
 
@@ -238,11 +238,36 @@ function CopiesRow({ teleport, computer, connected }: { teleport?: { hold: boole
 /** Where a watch list's watches come from: a computer, with the watches its host listed (none from an older Desk). */
 interface WatchSource { id?: string; name: string; connected: boolean; watches?: WatchSummary[] }
 
+type ListedWatch = WatchSummary & Partial<WatchRecord>;
+/** When something last happened to a watch: it started, triggered or ended. */
+const lastChange = (watch: ListedWatch) => Math.max(watch.created, watch.triggered?.last ?? 0, watch.ended?.at ?? 0);
+/** Whether a watch has triggered, in a few words; empty for a running one whose Desk doesn't know. */
+function watchStatus({ state, at, background, created, triggered, ended, unread }: ListedWatch): string {
+	if (state === "new") return "Starting";
+	if (triggered?.last) return `Triggered ${(triggered.times ?? 1) > 1 ? `${triggered.times} times, last ` : ""}${when(triggered.last)}${unread ? " · not read yet" : ""}`;
+	if (ended) return `Ended ${when(ended.at)}${triggered ? " without triggering" : ""}`;
+	return background ? `Running since ${when(created)}` : at ? `Triggers ${when(at)}` : triggered ? "Not triggered yet" : "";
+}
+const WatchOutput = ({ label, output }: { label: string; output?: string }) =>
+	<div className="watch-output"><small>{label}</small>{output && <pre>{output}</pre>}</div>;
+const WATCH_FILTERS = ["All", "Active", "Triggered"] as const, WATCH_FILTER_KEY = "pi-desk-watch-filter";
+
 /**
  * The watches Desk runs on computers for their agents and for agents elsewhere, and those their agents asked other
- * computers to run, listed once each, by the computer running it. Stopping one tells its agent.
+ * computers to run, with whether each has triggered; ended ones stay a week. Each is listed once, by the computer
+ * running it, the latest change first. Stopping one tells its agent.
  */
 export function WatchList({ sources }: { sources: WatchSource[] }) {
+	const [shown, setShown] = useState(() => localStorage.getItem(WATCH_FILTER_KEY) ?? "All");
+	const [records, setRecords] = useState<Readonly<Record<string, WatchRecord[]>>>({});
+	// What triggers showed and the ended watches are read again whenever a watch starts, triggers or ends.
+	const state = JSON.stringify(sources.map(source => [source.id, source.connected, source.watches]));
+	useEffect(() => {
+		let live = true;
+		for (const { id, connected, watches } of sources) if (connected && watches) void api<WatchRecord[]>("/watches/history", undefined, id)
+			.then(found => { if (live) setRecords(current => ({ ...current, [id ?? ""]: found })); }, () => { /* an older Desk lists only active watches */ });
+		return () => { live = false; };
+	}, [state]);
 	const [error, setError] = useState(""), [stopping, setStopping] = useState<ReadonlySet<string>>(new Set());
 	const stop = (id: string, computer?: string) => {
 		setError(""); setStopping(current => new Set(current).add(id));
@@ -253,30 +278,43 @@ export function WatchList({ sources }: { sources: WatchSource[] }) {
 	};
 	const [filter, setFilter] = useState("");
 	const several = sources.length > 1;
-	const running = new Set(sources.flatMap(source => (source.watches ?? []).flatMap(watch => watch.runs ? [] : [watch.id])));
-	const all = sources.flatMap(source => (source.watches ?? []).filter(watch => !watch.runs || !running.has(watch.id)).map(watch => ({ source, watch })));
+	const listed = sources.flatMap(source => {
+		const details = new Map((records[source.id ?? ""] ?? []).map(record => [record.id, record])), active = source.watches ?? [];
+		const ended = [...details.values()].filter(record => record.ended && !active.some(watch => watch.id === record.id));
+		return [...active.map((watch): ListedWatch => ({ ...details.get(watch.id), ...watch })), ...ended].map(watch => ({ source, watch }));
+	});
+	const runner = new Set(listed.flatMap(({ watch }) => watch.runs ? [] : [watch.id]));
+	const all = listed.filter(({ watch }) => !watch.runs || !runner.has(watch.id)).sort((a, b) => lastChange(b.watch) - lastChange(a.watch));
+	const chosen = all.filter(({ watch }) => shown === "Active" ? !watch.ended : shown !== "Triggered" || !!watch.triggered?.last);
 	const older = sources.filter(source => source.connected && !source.watches).map(source => source.name);
-	const rows = all.filter(({ watch, source }) => [watch.agent, watch.title, watch.detail, watch.name, source.name, watch.runs, watch.home]
+	const rows = chosen.filter(({ watch, source }) => [watch.agent, watch.title, watch.detail, watch.name, source.name, watch.runs, watch.home]
 		.join(" ").toLowerCase().includes(filter.trim().toLowerCase()));
 	return <>
 		<input type="search" placeholder="Find a watch, agent or computer" aria-label="Find a watch, agent or computer" value={filter} onChange={event => setFilter(event.target.value)} />
+		<nav className="watch-filters" aria-label="Watches to show">{WATCH_FILTERS.map(name => <button key={name} type="button" aria-pressed={shown === name}
+			onClick={() => { setShown(name); localStorage.setItem(WATCH_FILTER_KEY, name); }}>{name}</button>)}</nav>
 		<section className="settings-group">
-			{!rows.length && <Row label=""><span className="muted">{all.length ? "No matching watches." : older.length === sources.length && older.length ? "Update Desk to see watches here."
-				: "No active watches."}</span></Row>}
+			{!rows.length && <Row label=""><span className="muted">{chosen.length ? "No matching watches." : older.length === sources.length && older.length ? "Update Desk to see watches here."
+				: shown === "Triggered" ? "No watch has triggered in the last 7 days." : "No active watches."}</span></Row>}
 			{rows.map(({ source, watch }) => {
 				const busy = watch.state === "stopping" || stopping.has(watch.id);
-				const about = [watch.agent, watch.home, watch.at ? when(watch.at) : "", watch.state === "new" ? "Starting" : ""].filter(Boolean).join(" · ");
-				return <details className="watch-entry" key={`${source.id ?? ""}:${watch.id}`}>
-					<summary><span><strong>{watch.title}</strong><small>{about}</small></span><Icon name="chevron" /></summary>
+				const { ended, triggers = [], reading } = watch, last = watch.triggered?.last;
+				return <details className={`watch-entry${ended ? " ended" : ""}`} key={`${source.id ?? ""}:${watch.id}`}>
+					<summary><span><strong>{watch.title}</strong><small><span>{[watch.agent, watch.home].filter(Boolean).join(" · ")}</span>
+						<span className={last ? "watch-triggered" : undefined}>{watchStatus(watch)}</span></small></span><Icon name="chevron" /></summary>
 					{watch.detail && <p>{watch.detail}</p>}
-					<footer><span>{watch.name} · Runs on {watch.runs ?? source.name}</span>
-						<button className="danger-action" disabled={!source.connected || busy} onClick={() => stop(watch.id, source.id)}>{busy ? "Stopping…" : "Stop watch"}</button>
+					{triggers.filter(trigger => trigger.status || trigger.output).map(trigger => <WatchOutput key={trigger.at} label={[when(trigger.at), trigger.status].filter(Boolean).join(" · ")} output={trigger.output} />)}
+					{!ended && reading && reading.at > (last ?? 0) && <WatchOutput label={`Its output since ${when(reading.at)}`} output={reading.output || "(nothing)"} />}
+					<footer><span>{watch.name} · {ended ? "Ran" : "Runs"} on {watch.runs ?? source.name}</span>
+						{ended ? ended.reason && <span>Ended {when(ended.at)}: {ended.reason}</span>
+							: <button className="danger-action" disabled={!source.connected || busy} onClick={() => stop(watch.id, source.id)}>{busy ? "Stopping…" : "Stop watch"}</button>}
 					</footer>
 				</details>;
 			})}
 			{several && older.length > 0 && older.length < sources.length && <Row label=""><span className="muted">Update Desk on {older.join(" and ")} to see {older.length > 1 ? "their" : "its"} watches.</span></Row>}
 			{error && <Row label=""><span className="error-text" role="alert">{error}</span></Row>}
 		</section>
+		<p className="settings-note">Ended watches stay here for 7 days. Commands that agents run in the background are listed only while they run.</p>
 	</>;
 }
 export function Presence({ operator }: Pick<WorkspaceState, "operator">) {

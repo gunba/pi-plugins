@@ -5,9 +5,9 @@ import { existsSync, readdirSync, statSync, watch as watchFolder, type FSWatcher
 import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { getPresentation } from "../pi-ui/index.ts";
-import { briefWatch, clockTime, declinedText, describeWatch, elapsed, interval, launchRunner, message, pickClassifier, progressLine, runnerFolder, shellFor, stopCommand, watchEvent,
-	UNTOLD, when, type Shell, type WatchSpec } from "./common.ts";
-import { WATCH_SIGNAL, type KnownComputer, type WatchRow, type WatchStore } from "./store.ts";
+import { briefWatch, clockTime, declinedText, describeWatch, elapsed, interval, launchRunner, message, pickClassifier, progressLine, runnerFolder, shellFor, stopCommand, triggeredText,
+	watchEvent, UNTOLD, when, type Shell, type WatchSpec } from "./common.ts";
+import { triggersOf, WATCH_SIGNAL, type KnownComputer, type WatchRow, type WatchStore } from "./store.ts";
 import { announceWatches, firstReading, plannedWatch, RETRY_MS, startedText, WATCH_ENTRY, WATCH_MESSAGE, WATCH_NEWS, type Params, type WatchBackend, type WatchRecord } from "./tool.ts";
 
 /** Desk is asked to start a watch here, or another computer to start one there, and given this long to say it has. */
@@ -17,6 +17,7 @@ const POLL_MS = 5_000;
 /** An event given to Pi that is not in the conversation by now, while it is idle with nothing queued, was dropped. */
 const DELIVERY_GRACE_MS = 30_000;
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const triggered = (row: WatchRow) => triggeredText(triggersOf(row));
 
 /** A computer as the agent named it: by name, case aside, or by ID. */
 function findComputer(computers: readonly KnownComputer[], name: string): KnownComputer | undefined {
@@ -317,7 +318,7 @@ export class DeskClient implements WatchBackend {
 		if (!rows.length) return "No active watches.";
 		return `Active watches:\n${rows.map(row => {
 			const spec = row.spec, readings = row.progress.readings ?? [];
-			return `- ${row.name}: ${briefWatch({ ...spec, id: row.name })}${row.runs ? ` on ${spec.computer}` : ""}${spec.mode !== "time" && spec.expires ? `; ends ${when(spec.expires)}` : ""}${spec.keep ? "; keeps reporting" : ""}${spec.bash ? `; running ${elapsed(Date.now() - spec.bash.started)}${readings.length ? `; ${progressLine(readings)}` : ""}` : ""}${row.progress.declined ? `; ${declinedText(row.progress.declined)}` : ""}${row.state === "new" ? "; starting" : row.state === "stopping" ? "; stopping" : ""}`;
+			return `- ${row.name}: ${briefWatch({ ...spec, id: row.name })}${row.runs ? ` on ${spec.computer}` : ""}${spec.mode !== "time" && spec.expires ? `; ends ${when(spec.expires)}` : ""}${spec.keep ? "; keeps reporting" : ""}${spec.bash ? `; running ${elapsed(Date.now() - spec.bash.started)}${readings.length ? `; ${progressLine(readings)}` : ""}` : ""}${triggered(row) ? `; ${triggered(row)}` : ""}${row.progress.declined ? `; ${declinedText(row.progress.declined)}` : ""}${row.state === "new" ? "; starting" : row.state === "stopping" ? "; stopping" : ""}`;
 		}).join("\n")}`;
 	}
 
@@ -398,7 +399,7 @@ export class DeskClient implements WatchBackend {
 	private publish(force = false): void {
 		if (this.closed) return;
 		const rows = this.rows();
-		const signature = JSON.stringify([rows.map(row => [row.id, row.state, row.updated, row.progress.readings?.at(-1), row.progress.declined?.at]), this.closing]);
+		const signature = JSON.stringify([rows.map(row => [row.id, row.state, row.updated, row.progress.readings?.at(-1), row.progress.declined?.at, row.progress.triggers?.last.at(-1)?.at]), this.closing]);
 		if (!force && signature === this.signature) return;
 		this.signature = signature;
 		const specs = rows.map(row => ({ ...row.spec, id: row.name }));
@@ -418,6 +419,7 @@ export class DeskClient implements WatchBackend {
 			data: { items: rows.map((row, index) => {
 				const spec = specs[index]!;
 				return { id: row.name, title: spec.label ?? describeWatch(spec), ...(spec.mode === "time" ? { at: spec.at } : {}),
+					...(triggered(row) ? { status: triggered(row).replace(/^./, first => first.toUpperCase()) } : {}),
 					subtitle: [row.name, ...(row.runs ? [`on ${spec.computer}`] : []), ...(spec.label ? [describeWatch(spec)] : []),
 						...(spec.mode !== "time" && spec.expires ? [`ends ${when(spec.expires)}`] : []), ...(spec.keep ? ["keeps reporting"] : []),
 						...(spec.bash ? [`started ${clockTime(spec.bash.started)}`] : []), ...(reading(row) ? [`progress ${reading(row)}`] : []), ...(row.progress.declined ? [declinedText(row.progress.declined)] : []),

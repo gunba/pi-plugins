@@ -61,8 +61,17 @@ from Desk (`desk.ts`); the watch and its events live in Desk's store,
   tools and settings. No one sees it, so a question or approval asked during a run is refused at once, and the run
   carries on with the refusal. A program there can't start watches, and a `bash` command in it runs to its end within
   the run's 2 minutes or is stopped.
-- Each computer's settings page lists the watches Desk runs there and those its agents asked other computers to run;
-  Jordan can stop any, and its agent is told. The Stop action in a conversation's watch list does the same.
+- **Settings → Watches** lists every computer's watches, the latest change first, with whether each has triggered,
+  how often and when. Opened, a watch shows what its last five triggers reported, or what a quiet one shows now.
+  Jordan can stop any, and its agent is told. The Stop action in a conversation's watch list does the same. That list,
+  a sleeping conversation's page and `watch({})` say whether its watches triggered too.
+- A watch has triggered when what it waited for happened, so it woke its agent. One that ran out of time, was stopped,
+  or whose check or command failed to run ended without triggering, though its agent is told of most of these. For a
+  command without `wake_when`, its end is a trigger like its output. "Not read yet" means the news isn't in the
+  agent's conversation yet, as while a long call runs.
+- Watches that ended stay on that page for 7 days. A `bash` command that became a watch is listed only while it runs:
+  its end is in its conversation. Triggers are kept with the watch (`progress.triggers` in the store), on the agent's
+  computer and on the one running it.
 - Removing a conversation from the sidebar, an agent closing it without `keep`, or a move to another computer ends
   its watches, here and on other computers; no one is told then. When the conversation next runs, its agent is told
   which watches ended and why.

@@ -181,6 +181,7 @@ export class HostApi {
 		const updates = this.host.updates, home = this.host.runtimeHome();
 		if (url.pathname === "/api/storage/retry" && request.method === "POST") { this.core.persist(true); return reply({ saved: true }); }
 		if (url.pathname === "/api/watches" && request.method === "GET") return reply(this.host.watches?.()?.list() ?? []);
+		if (url.pathname === "/api/watches/history" && request.method === "GET") return reply(this.host.watches?.()?.history() ?? []);
 		const watch = /^\/api\/watches\/([a-f0-9-]{36})\/stop$/.exec(url.pathname);
 		if (watch && request.method === "POST") {
 			const watches = this.host.watches?.();

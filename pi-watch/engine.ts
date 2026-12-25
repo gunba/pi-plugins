@@ -33,8 +33,8 @@ export interface WatchOwner {
 	progress(spec: WatchSpec, progress: Progress): void;
 	/** Wakes the agent: `text` for it, `status` and `output` for the user. */
 	send(spec: WatchSpec, text: string, status: string, output?: string): void;
-	/** The watch ended for `reason`; `wake` is the agent's message saying so, when it is told. */
-	ended(spec: WatchSpec, reason: string, wake?: { text: string; status: string; output?: string }): void;
+	/** The watch ended for `reason`; `wake` is the agent's message saying so, when it is told, `triggered` when the end is what the watch waited for. */
+	ended(spec: WatchSpec, reason: string, wake?: { text: string; status: string; output?: string; triggered?: boolean }): void;
 	/** Whether `output` shows `condition`, given a change watch's output before when known; throws when it can't be checked. */
 	judge(spec: WatchSpec, condition: string, output: string, previous?: string): Promise<Verdict>;
 	/** One run of a program watch: its result, or undefined when it can't run yet (it is tried again shortly). */
@@ -139,7 +139,7 @@ export class WatchEngine {
 		const now = Date.now();
 		if (spec.mode === "time") {
 			this.at(active, spec.at!, late => this.finishWith(active, late > LATE_MS ? `it was due ${when(spec.at!)}, while ${this.owner.absent} wasn't running`
-				: `it's ${when(spec.at!)}, the time you set`, { kill: false }));
+				: `it's ${when(spec.at!)}, the time you set`, { kill: false, triggered: true }));
 			return;
 		}
 		if (spec.expires !== undefined) {
@@ -167,15 +167,15 @@ export class WatchEngine {
 		for (const { spec } of this.active.values()) if (spec.mode === "change" && spec.command !== undefined) stopCommand(spec);
 	}
 
-	private finishWith(active: Active, reason: string, options: { kill: boolean; output?: string; tell?: boolean }): void {
+	private finishWith(active: Active, reason: string, options: { kill: boolean; output?: string; tell?: boolean; triggered?: boolean }): void {
 		const { spec } = active;
 		if (this.closed || this.active.get(keyOf(spec)) !== active) return;
 		this.active.delete(keyOf(spec));
 		this.disarm(active);
 		if (options.kill) stopCommand(spec);
-		this.owner.ended(spec, reason, options.tell === false ? undefined : spec.mode === "time"
+		this.owner.ended(spec, reason, options.tell === false ? undefined : { triggered: options.triggered, ...spec.mode === "time"
 			? { text: `Watch ${spec.id}: ${reason}.`, status: reason }
-			: { text: message(spec, `ended: ${reason}.`, options.output), status: `ended: ${reason}`, output: options.output });
+			: { text: message(spec, `ended: ${reason}.`, options.output), status: `ended: ${reason}`, output: options.output } });
 		this.owner.changed();
 	}
 
@@ -313,14 +313,16 @@ export class WatchEngine {
 		if (rest.trim()) this.take(active, `${rest}\n`);
 		if (active.settle) { clearTimeout(active.settle); active.settle = undefined; }
 		active.pending = [];
-		let how = fallback ?? "it ended";
+		let how = fallback ?? "it ended", exited = false;
 		if (!fallback) try {
 			const status = JSON.parse(readFileSync(active.spec.exit!, "utf8")) as { code?: number | null; signal?: string | null; error?: string; stopped?: string };
+			exited = typeof status.code === "number";
 			how = status.error ? `it could not start: ${status.error}` : status.stopped ? `it was stopped (${status.stopped})`
 				: status.signal ? `it was ended by ${status.signal}` : `it exited with code ${status.code}`;
 		} catch { /* the generic reason stands */ }
 		if (active.spec.bash) how += ` after ${elapsed(Date.now() - active.spec.bash.started)}${active.readings.length ? ` (${progressLine(active.readings)})` : ""}`;
-		void this.chain(active, () => this.finishWith(active, how, { kill: false, output: active.recent.join("\n") }));
+		// Without a condition, a command's end is news like its output; with one, it isn't what the watch waited for.
+		void this.chain(active, () => this.finishWith(active, how, { kill: false, output: active.recent.join("\n"), triggered: exited && !active.spec.wakeWhen }));
 	}
 
 	/**

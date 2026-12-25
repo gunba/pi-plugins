@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { WatchEvent, WatchSpec } from "./common.ts";
+import type { Triggers, WatchEvent, WatchSpec } from "./common.ts";
 import type { Progress } from "./engine.ts";
 
 /**
@@ -13,6 +13,8 @@ import type { Progress } from "./engine.ts";
 export const WATCH_DB = "watches.sqlite", WATCH_SIGNAL = "watches-changed";
 /** Desk counts as running while it has checked in within this long (it does every 20 seconds). */
 export const HOST_LEASE_MS = 45_000;
+/** Of a watch's triggers, this many keep what they showed. */
+const TRIGGERS_KEPT = 5;
 /** A Pi process delivering an agent's events counts as running while it has checked in within this long (desk.ts does every 5 seconds). */
 export const AGENT_LEASE_MS = 15_000;
 
@@ -36,8 +38,11 @@ export interface WatchRow {
 	reason?: string;
 	created: number;
 	updated: number;
-	/** How far it has got, and a background command's progress readings, as the computer running it keeps them. */
-	progress: Progress & { readings?: { at: number; value: string }[]; next?: number };
+	/**
+	 * How far it has got, and a background command's progress readings, as the computer running it keeps them; its
+	 * triggers, which both computers keep (read them with triggersOf).
+	 */
+	progress: Progress & { readings?: { at: number; value: string }[]; next?: number; triggers?: Triggers };
 }
 export interface EventRow {
 	id: string;
@@ -58,6 +63,17 @@ export interface EventRow {
 	 * agent elsewhere: pending until its computer has it.
 	 */
 	state: "pending" | "delivering" | "delivered";
+}
+/** How a one-off watch's reason says that it ended by triggering (engine.ts). */
+export const TRIGGERED_END = /^(?:it woke you$|it's |it was due )/;
+/**
+ * A watch's triggers; undefined when they aren't known: a background command's, which is only followed to its end, or
+ * those of a watch from before Desk counted them. A one-off watch ends when it triggers, so its state tells either way.
+ */
+export function triggersOf(row: WatchRow): Triggers | undefined {
+	if (row.progress.triggers) return row.progress.triggers;
+	if (row.spec.mode !== "time" && (row.spec.mode !== "change" || row.spec.keep)) return undefined;
+	return row.state === "ended" && TRIGGERED_END.test(row.reason ?? "") ? { times: 1, last: [{ at: row.updated, status: "" }] } : { times: 0, last: [] };
 }
 export interface KnownComputer { id: string; name: string; online: boolean; watches: boolean; platform?: string }
 
@@ -164,6 +180,16 @@ export class WatchStore {
 	}
 	setSpec(id: string, spec: WatchSpec): void { this.db.prepare("UPDATE watches SET spec=?,updated=? WHERE id=?").run(JSON.stringify(spec), Date.now(), id); }
 	setProgress(id: string, progress: WatchRow["progress"]): void { this.db.prepare("UPDATE watches SET progress=? WHERE id=?").run(JSON.stringify(progress), id); }
+	/** Counts a watch's triggers from now on: with none for one that starts, so it is known not to have triggered yet. */
+	countTriggers(row: WatchRow, trigger?: Triggers["last"][number]): void {
+		const { times, last } = row.progress.triggers ?? { times: trigger ? undefined : 0, last: [] };
+		row.progress = { ...row.progress, triggers: { ...(times !== undefined ? { times: times + (trigger ? 1 : 0) } : {}), last: [...last, ...trigger ? [trigger] : []].slice(-TRIGGERS_KEPT) } };
+		this.setProgress(row.id, row.progress);
+	}
+	/** Watches here and elsewhere that ended after `since`, latest first. */
+	ended(since: number): WatchRow[] {
+		return (this.db.prepare("SELECT * FROM watches WHERE state='ended' AND updated>? ORDER BY updated DESC").all(since) as Row[]).map(watchRow);
+	}
 
 	/** Records an event once: false when it is already here. */
 	addEvent(event: EventRow): boolean {
@@ -173,6 +199,10 @@ export class WatchStore {
 	/** Events for an agent here in `state`, oldest first. */
 	events(agent: string, state: EventRow["state"]): EventRow[] {
 		return (this.db.prepare("SELECT * FROM watch_events WHERE home='' AND agent=? AND state=? ORDER BY created,rowid").all(agent, state) as Row[]).map(eventRow);
+	}
+	/** Watches whose news isn't in their agent's conversation yet or, for an agent elsewhere, with its computer. */
+	unread(): Set<string> {
+		return new Set((this.db.prepare("SELECT DISTINCT watch FROM watch_events WHERE state<>'delivered' AND text<>''").all() as { watch: string }[]).map(row => row.watch));
 	}
 	/** Agents here with events not yet given to them. */
 	waitingAgents(): string[] {

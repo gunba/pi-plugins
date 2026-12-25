@@ -1,15 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, statSync, watch as watchFolder, type FSWatcher } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, watch as watchFolder, type FSWatcher } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { describeWatch, DESK_FOLDER, errorText, interval, judged, judgement, launchRunner, MAX_COMMANDS, message, pickClassifier, runnerFolder, shellFor, stopCommand, subject,
-	sweep, watchEvent, type Verdict, type WatchEvent, type WatchSpec } from "../../../pi-watch/common.ts";
+import { clip, CLOSED, describeWatch, DESK_FOLDER, errorText, interval, judged, judgement, launchRunner, MAX_COMMANDS, message, MOVED, pickClassifier, REMOVED, runnerFolder, shellFor,
+	stopCommand, subject, sweep, triggeredText, watchEvent, type Verdict, type WatchEvent, type WatchSpec } from "../../../pi-watch/common.ts";
 import { WatchEngine } from "../../../pi-watch/engine.ts";
-import { WATCH_SIGNAL, WatchStore, type KnownComputer, type WatchRow } from "../../../pi-watch/store.ts";
+import { TRIGGERED_END, triggersOf, WATCH_SIGNAL, WatchStore, type KnownComputer, type WatchRow } from "../../../pi-watch/store.ts";
 import { ServiceUsage } from "../../../pi-service-usage/index.ts";
 import { trackServiceModels } from "../../../pi-service-usage/models.ts";
-import type { WatchSummary } from "../shared/watches.ts";
+import type { WatchRecord, WatchSummary } from "../shared/watches.ts";
 import { ProgramRunner } from "./program-runner.ts";
 
 /** A stop that the agent is told of; it isn't when it stopped the watch itself or its conversation went. */
@@ -29,6 +29,14 @@ const ASKER_WAITS_MS = 60_000;
 /** A classifier that wasn't signed in is looked for again after this long. */
 const CLASSIFIER_RETRY_MS = 60_000;
 const HOUSEKEEPING_MS = 3_600_000;
+/** The app lists a watch for this long after it ended, and at most this many on a computer. */
+const ENDED_SHOWN_MS = 7 * 86_400_000, ENDED_SHOWN = 200;
+/** The most of a watch's output the app shows. */
+const SHOWN_CHARS = 500;
+/** Why a watch ended, as Jordan reads it, where the reason is worded for the agent, whom it calls "you". */
+const REASONS: Readonly<Record<string, string>> = { "you stopped it": "its agent stopped it", [JORDAN_STOPPED]: "you stopped it",
+	"it reached the time you gave it without waking you": "it reached its time limit", "it reached the time you gave it": "it reached its time limit",
+	[REMOVED]: "you removed its conversation", [MOVED]: "its conversation moved to another computer", [CLOSED]: "its conversation was closed" };
 
 export interface WatchHost {
 	readonly agentDir: string;
@@ -85,6 +93,14 @@ function summary(spec: WatchSpec): { title: string; detail: string } {
 		...spec.mode === "change" && spec.every ? [`every ${interval(spec.every)}`] : [], ...spec.wakeWhen ? [`wakes it when ${short(spec.wakeWhen, 200)}`] : [],
 		...spec.keep ? ["keeps reporting"] : []].join(" · ") };
 }
+/** A re-run watch's latest output and since when it shows that, so a quiet watch can be seen to work. */
+function readingOf(spec: WatchSpec): WatchRecord["reading"] {
+	if (!spec.change) return undefined;
+	try {
+		const { at, output } = JSON.parse(readFileSync(spec.change, "utf8")) as { at?: unknown; output?: unknown };
+		return typeof at === "number" && typeof output === "string" ? { at, output: clip(output.trim(), SHOWN_CHARS) } : undefined;
+	} catch { return undefined; /* it hasn't run yet */ }
+}
 /**
  * The longest text each field of a watch event carries between computers. The sender cuts its fields to fit, and the
  * receiver cuts what an older sender didn't: refusing the event would drop the link, and the sender would send it
@@ -100,7 +116,8 @@ function wireEvent(value: unknown): WatchEvent | undefined {
 	const input = record(value);
 	const field = (key: keyof typeof EVENT_LIMITS) => fit(text(input[key], Number.MAX_SAFE_INTEGER), EVENT_LIMITS[key]);
 	return { id: field("id"), title: field("title"), status: field("status"), ...(input.command !== undefined ? { command: field("command") } : {}),
-		...(input.output !== undefined ? { output: field("output") } : {}), ...(input.log !== undefined ? { log: field("log") } : {}) };
+		...(input.output !== undefined ? { output: field("output") } : {}), ...(input.log !== undefined ? { log: field("log") } : {}),
+		...(input.triggered === true ? { triggered: true as const } : {}) };
 }
 
 /**
@@ -126,6 +143,8 @@ export class WatchService {
 	private soon?: NodeJS.Timeout;
 	private announce?: NodeJS.Timeout;
 	private models?: { runtime: Promise<ModelRuntime>; missing?: number };
+	/** The watches with unread news as the app last heard of them. */
+	private unread = "";
 	private housekept = 0;
 	private closed = false;
 
@@ -149,14 +168,14 @@ export class WatchService {
 			},
 			send: (spec, text, status, output) => {
 				const row = this.armed.get(spec.key!);
-				if (row) this.emit(row, text, { event: watchEvent(spec, status, output) });
+				if (row) this.emit(row, text, { event: { ...watchEvent(spec, status, output), triggered: true } });
 			},
 			ended: (spec, reason, wake) => {
 				const row = this.armed.get(spec.key!) ?? this.store.get(spec.key!);
 				this.armed.delete(spec.key!);
 				this.store.setState(spec.key!, "ended", reason);
 				if (row) {
-					this.emit(row, wake?.text ?? "", { ended: reason, ...(wake ? { event: watchEvent(spec, wake.status, wake.output) } : {}) });
+					this.emit(row, wake?.text ?? "", { ended: reason, ...(wake ? { event: { ...watchEvent(spec, wake.status, wake.output), ...(wake.triggered ? { triggered: true as const } : {}) } } : {}) });
 					this.touched(row.agent);
 				}
 				this.retainPrograms();
@@ -236,6 +255,8 @@ export class WatchService {
 			for (const agent of this.store.waitingAgents()) this.deliver(agent);
 			if (this.store.waitingHomes().length || this.store.mirrors().some(row => row.state === "new" || row.state === "stopping")) this.host.flush();
 			for (const agent of agents) this.touched(agent);
+			const unread = [...this.store.unread()].sort().join();
+			if (unread !== this.unread) { this.unread = unread; this.changed(); }
 			if (Date.now() - this.housekept > HOUSEKEEPING_MS) this.housekeeping();
 		} catch (error) { console.error(`Watches: ${errorText(error)}`); }
 	}
@@ -293,6 +314,7 @@ export class WatchService {
 		if (row.state === "new") {
 			this.store.setSpec(row.id, spec);
 			this.store.setState(row.id, "running", undefined, ["new"]);
+			if (fresh && !spec.bash) this.store.countTriggers(row);
 		}
 		const armed: WatchRow = { ...row, spec, state: "running" };
 		this.armed.set(row.id, armed);
@@ -355,12 +377,20 @@ export class WatchService {
 
 	/** Records an event for the agent and sends it on: to its Pi process here, or to its computer. */
 	private emit(row: WatchRow, text: string, options: { event?: WatchEvent; ended?: string } = {}): void {
+		if (options.event?.triggered) this.triggered(row, options.event, Date.now());
 		// An end the agent isn't told of matters only to its computer, when that is another one.
 		if (!text && !row.home) { this.store.signal(); return; }
 		this.store.addEvent({ id: randomUUID(), watch: row.id, agent: row.agent, home: row.home, name: row.name, text, ...(options.event ? { event: options.event } : {}),
 			...(options.ended ? { ended: options.ended } : {}), created: Date.now(), state: "pending" });
 		this.store.signal();
 		if (row.home) this.host.flush(); else this.deliver(row.agent);
+	}
+
+	/** Keeps that a watch triggered and what it showed, for the app and its agent; a background command, which is only followed to its end, has no such record. */
+	private triggered(row: WatchRow, event: WatchEvent, at: number): void {
+		if (row.spec.bash) return;
+		this.store.countTriggers(row, { at, status: event.status, ...(event.output ? { output: clip(event.output, SHOWN_CHARS) } : {}) });
+		this.changed();
 	}
 
 	/** An agent here has news: its Pi process delivers it, or Desk reopens its conversation to. */
@@ -416,7 +446,7 @@ export class WatchService {
 		return { ...(times.length ? { wakes: Math.min(...times) } : {}), ...(specs.some(spec => spec.mode !== "time") ? { watching: true } : {}),
 			...(every.length ? { watchEvery: Math.min(...every) } : {}),
 			waiting: rows.slice(0, 8).map((row, index) => ({ title: (specs[index]!.label ?? describeWatch(specs[index]!)).slice(0, 200),
-				detail: [row.name, ...(row.runs ? [`on ${row.spec.computer}`] : [])].join(" · ") })) };
+				detail: [row.name, ...(row.runs ? [`on ${row.spec.computer}`] : []), triggeredText(triggersOf(row))].filter(Boolean).join(" · ") })) };
 	}
 
 	/**
@@ -440,13 +470,35 @@ export class WatchService {
 
 	/** Every watch this computer runs, and those its agents have elsewhere, for the app. */
 	list(): WatchSummary[] {
-		if (this.closed) return [];
-		const names = new Map(this.host.computers().map(computer => [computer.id, computer.name]));
-		return [...this.store.local(), ...this.store.mirrors()].slice(0, 200).map(row => {
-			const spec = { ...row.spec, id: row.name };
+		return this.closed ? [] : this.summaries([...this.store.local(), ...this.store.mirrors()].slice(0, 200));
+	}
+
+	private summaries(rows: WatchRow[]): WatchSummary[] {
+		const names = new Map(this.host.computers().map(computer => [computer.id, computer.name])), unread = this.store.unread();
+		return rows.map(row => {
+			const spec = { ...row.spec, id: row.name }, triggers = triggersOf(row), last = triggers?.last.at(-1)?.at;
 			return { id: row.id, name: row.name, agent: this.host.label(row.agent, row.home || undefined), ...(row.home ? { home: names.get(row.home) ?? row.home } : {}),
-				...(row.runs ? { runs: names.get(row.runs) ?? row.spec.computer } : {}), ...summary(spec), state: row.state === "ended" ? "stopping" : row.state,
-				created: row.created, ...(spec.mode === "time" ? { at: spec.at } : {}) };
+				...(row.runs ? { runs: names.get(row.runs) ?? row.spec.computer } : {}), ...summary(spec), state: row.state, created: row.created,
+				...(spec.mode === "time" ? { at: spec.at } : {}), ...(spec.bash ? { background: true as const } : {}),
+				...(triggers ? { triggered: { ...(triggers.times !== undefined ? { times: triggers.times } : {}), ...(last !== undefined ? { last } : {}) } } : {}),
+				...(unread.has(row.id) ? { unread: true as const } : {}) };
+		});
+	}
+
+	/**
+	 * The listed watches with what they showed, and those that ended lately, latest first. Background commands that ended
+	 * are left out: there are several times as many as watches, and each one's end is in its conversation.
+	 */
+	history(): WatchRecord[] {
+		if (this.closed) return [];
+		const rows = [...this.store.local(), ...this.store.mirrors(), ...this.store.ended(Date.now() - ENDED_SHOWN_MS).filter(row => !row.spec.bash).slice(0, ENDED_SHOWN)];
+		return this.summaries(rows).map((watch, index) => {
+			const row = rows[index]!, reading = row.state === "ended" ? undefined : readingOf(row.spec), why = row.reason ?? "it ended";
+			const reason = REASONS[why] ?? (TRIGGERED_END.test(why) ? "" : why);
+			// A time watch's status says that its time came, which the time itself does.
+			const triggers = [...triggersOf(row)?.last ?? []].reverse().map(trigger => row.spec.mode === "time" && trigger.status.startsWith("It's ") ? { ...trigger, status: "" } : trigger);
+			return { ...watch, triggers, ...(reading ? { reading } : {}),
+				...(row.state === "ended" ? { ended: { at: row.updated, ...(reason ? { reason } : {}) } } : {}) };
 		});
 	}
 
@@ -555,7 +607,10 @@ export class WatchService {
 		const input = record(value), id = uuid(input.id), row = this.store.get(id);
 		if (!row || row.runs !== computer) return;
 		if (input.state === "running") {
-			if (row.state === "new") this.store.setState(id, "running", undefined, ["new"]);
+			if (row.state === "new") {
+				this.store.setState(id, "running", undefined, ["new"]);
+				if (!row.progress.triggers) this.store.countTriggers(row);
+			}
 			// It started after this computer had given up on it: it is stopped there, quietly, as nothing here wants its news.
 			else if (row.state === "ended") this.store.setState(id, "stopping", row.reason, ["ended"]);
 		} else if (input.state === "ended") {
@@ -609,6 +664,8 @@ export class WatchService {
 		const added = body && wanted && this.store.addEvent({ id, watch, agent, home: "", name: row.name, text: body,
 			...(event ? { event } : {}), ...(ended ? { ended } : {}), created, state: "pending" });
 		if (ended && row.state !== "ended") this.store.setState(watch, "ended", ended);
+		// An older Desk doesn't mark triggers; there, an event that doesn't end the watch is one.
+		if (added && event && (event.triggered || !ended)) this.triggered(row, event, created);
 		this.store.signal();
 		if (added) this.deliver(agent);
 		this.touched(agent);

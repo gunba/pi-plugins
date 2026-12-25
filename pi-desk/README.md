@@ -249,7 +249,7 @@ The sidebar’s **Settings** opens a searchable directory. On a phone, tap a pag
 
 - **Appearance** sets the theme, font and how to show tool use on this device. **Notifications** also applies only to this device.
 - **Computers & updates** manages the workspace’s computers. **Browser access** manages signed-in browsers.
-- Choose a computer on **Model accounts**, **API services**, **Dictation**, **Chrome & MCP**, **Sync & cache** or **Efficiency**. **Watches** lists all computers’ watches together.
+- Choose a computer on **Model accounts**, **API services**, **Dictation**, **Chrome & MCP**, **Sync & cache** or **Efficiency**. **Watches** lists all computers’ watches together, with whether each has triggered, including those that ended in the last 7 days.
 - **Model accounts** manages provider logins and keys, including TypeSafe. Use **API services** for Parallel web search and **Dictation** for ElevenLabs. The commands `/settings web-search` and `/settings dictation` open those pages.
 
 **API services → Model calls** chooses the model and effort that programs' `ask_model` calls use on that computer, the API key they are billed to and a daily spending limit. Choosing lists every provider that takes API keys and, for the chosen one, its models cheapest first, with their prices per million input and output tokens; the key is kept for the same provider when it isn't re-entered. See [pi-model-calls](../pi-model-calls/README.md).

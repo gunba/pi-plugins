@@ -27,7 +27,10 @@ export function asleep(ui: SessionView["ui"]): SessionView["asleep"] {
 export function waiting(ui: SessionView["ui"]): SessionView["waiting"] {
 	const items = (ui?.views ?? []).filter(view => view.wakes || view.watching || view.wakeFiles?.length)
 		.flatMap(view => (view.data as UiDetails | null)?.items ?? []).slice(0, 8)
-		.map(item => ({ title: item.title.slice(0, 200), ...(item.subtitle ? { detail: item.subtitle.slice(0, 400) } : {}) }));
+		.map(item => {
+			const detail = [item.subtitle, item.status?.replace(/^./, first => first.toLowerCase())].filter(Boolean).join(" · ");
+			return { title: item.title.slice(0, 200), ...(detail ? { detail: detail.slice(0, 400) } : {}) };
+		});
 	return items.length ? items : undefined;
 }
 

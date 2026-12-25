@@ -16,6 +16,7 @@ import { SessionWorker } from "./worker-client.ts";
 import { readWorkerRecord, stopUnresponsiveWorker, workerDirectory, workerOccupied } from "./worker-registry.ts";
 import { sessionDisplay } from "./session-display.ts";
 import type { HostState, SessionView, WorkerInit, WorkerMessage } from "../shared/protocol.ts";
+import { sessionTitle } from "../shared/session-title.ts";
 import { PackageUpdates } from "./package-updates.ts";
 import { homeFolder } from "./local-path.ts";
 import { interruptedControls, readSessionHeader, SessionCatalog } from "./session-files.ts";
@@ -742,8 +743,15 @@ export class DeskHost {
 			self: () => this.account.identity?.device.id,
 			label: (agent, computer) => {
 				if (computer) return this.parties?.store.member(agentId(computer, agent))?.label ?? agent.slice(0, 8);
-				const view = conversation(agent)?.view;
-				return view?.snapshot?.name ?? view?.name ?? view?.snapshot?.title ?? view?.title ?? this.parties?.store.member(agent)?.label ?? agent.slice(0, 8);
+				const name = (id: string) => {
+					const view = conversation(id)?.view;
+					return view && sessionTitle(view.snapshot?.name ?? view.name, view.snapshot?.title ?? view.title);
+				};
+				const known = name(agent);
+				if (known) return known;
+				// A helper has no title of its own: it is known by the conversation it works for.
+				const home = this.parties?.store.helperHome(agent), id = home ?? agent;
+				return `${home ? "Helper of " : ""}${home && name(home) || this.parties?.store.member(id)?.label || id.slice(0, 8)}`;
 			},
 			flush: () => this.account.network?.flush(),
 			changed: () => {
