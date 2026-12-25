@@ -18,7 +18,8 @@ import type { MoveRequest } from "./move-conversation.tsx";
 import { PhoneNotifications } from "./phone-notifications.tsx";
 import { ServiceAccounts } from "./service-accounts.tsx";
 import { aliases, pages, perComputer, SettingsNav } from "./settings-navigation.tsx";
-import { CodexSettings, Connections, ConversationPage, Presence, Row, SyncSettings, WatchList } from "./settings-pages.tsx";
+import { CodexSettings, Connections, ConversationPage, Presence, SyncSettings, WatchList } from "./settings-pages.tsx";
+import { Row } from "./settings-row.tsx";
 import { Inspector, useMedia } from "./surfaces.tsx";
 import { conversationTitle, folderName, type WorkspaceSession, type WorkspaceState } from "./workspace.ts";
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./connection.ts";
 import { Icon } from "./icons.tsx";
-import { Row } from "./settings-pages.tsx";
+import { Row } from "./settings-row.tsx";
 import type { Computer } from "./workspace.ts";
 import type { DictationSettings } from "../shared/protocol.ts";
 

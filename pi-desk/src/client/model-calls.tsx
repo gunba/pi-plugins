@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { ModelCallsView, ModelOption, ModelProvider } from "../shared/services.ts";
 import { api } from "./connection.ts";
-import { Row } from "./settings-pages.tsx";
+import { Row } from "./settings-row.tsx";
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const price = (value: number) => "$" + value.toLocaleString(undefined, { maximumFractionDigits: 3 });

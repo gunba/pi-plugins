@@ -17,6 +17,7 @@ import { toolAvailability } from "./tool-availability.ts";
 import { usePicture } from "./picture.tsx";
 import { SettingControl } from "./settings-controls.tsx";
 import { conversationTitle, type Computer, type WorkspaceState, type WorkspaceSession } from "./workspace.ts";
+import { Row } from "./settings-row.tsx";
 
 const tokens = (value: number) => value >= 1_000_000 ? `${+(value / 1_000_000).toFixed(value % 1_000_000 ? 2 : 0)}M` : value >= 1000 ? `${Math.round(value / 1000)}k` : String(value);
 const money = (value: number) => `$${value < 10 ? value.toFixed(2) : Math.round(value).toLocaleString()}`;
@@ -26,11 +27,6 @@ const when = (ms: number) => {
 	return date.toLocaleString([], today ? { hour: "2-digit", minute: "2-digit" } : ms - Date.now() >= 6 * 86_400_000
 		? { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" } : { weekday: "short", hour: "2-digit", minute: "2-digit" });
 };
-/** A labelled row: the label on the left, the content filling the rest. */
-export function Row({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
-	return <div className="settings-row"><div className="settings-row-label">{label}{hint && <details className="row-help">
-		<summary aria-label={`About ${label}`} title={hint}><Icon name="info" /></summary><span>{hint}</span></details>}</div><div className="settings-row-value">{children}</div></div>;
-}
 
 const merged = new Set(["context-window", "pi-usage", "desk-browser", "desk-mcp", "agent-limit", "web-search"]);
 const isSettingsPage = (view: ViewSnapshot) => view.surface === "settings" && !view.scope && !merged.has(view.id);

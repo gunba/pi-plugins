@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { LoginsSnapshot, ProviderAuthType, SignIn } from "../shared/logins.ts";
 import { api } from "./connection.ts";
 import { Icon, ProviderIcon } from "./icons.tsx";
-import { Row } from "./settings-pages.tsx";
+import { Row } from "./settings-row.tsx";
 
 const pending = (operation: SignIn) => ["starting", "waiting"].includes(operation.state);
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);

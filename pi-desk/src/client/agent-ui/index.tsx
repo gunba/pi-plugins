@@ -1,8 +1,9 @@
-import { Component, createContext, lazy, Suspense, useContext, useMemo, type ReactNode } from "react";
+import { Component, lazy, Suspense, useContext, useMemo, type ReactNode } from "react";
 import { createStateStore } from "@json-render/core";
 import { JSONUIProvider, Renderer, type ComponentRegistry, type ComponentRenderProps } from "@json-render/react";
 import { validateJson, validateSpec, type AgentSpec } from "../../../../pi-ui/agent-ui.ts";
 import { catalogValidator, safeUiUrl, workCatalog, type CatalogDefinition } from "../../../../pi-ui/agent-catalog.ts";
+import { AgentFilesContext } from "./files.ts";
 import "./style.css";
 export { workCatalog, catalogValidator } from "../../../../pi-ui/agent-catalog.ts";
 export type { AgentSpec, AgentElement, AgentPatch } from "../../../../pi-ui/agent-ui.ts";
@@ -13,7 +14,6 @@ const number = (value: unknown) => typeof value === "number" && Number.isFinite(
 const props = (value: ComponentRenderProps) => value.element.props as Record<string, unknown>;
 
 /** The containing surface resolves attachment indices; specs never receive arbitrary file URLs. */
-export const AgentFilesContext = createContext<((index: number, imageOnly: boolean, alt?: string) => ReactNode) | undefined>(undefined);
 function Attachment(value: ComponentRenderProps) {
 	const resolve = useContext(AgentFilesContext), p = props(value);
 	return resolve?.(Number(p.item), value.element.type === "Image", text(p.alt)) ?? <p>Attachment unavailable.</p>;

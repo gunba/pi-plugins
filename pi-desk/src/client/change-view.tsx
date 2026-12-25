@@ -1,5 +1,5 @@
 import { HOUR_MINUTE, localTime } from "./local-format.ts";
-import { createContext, memo, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, lazy, memo, Suspense, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import Markdown, { type Components } from "react-markdown";
 import type { ChatBlock, ChatMessage } from "../shared/protocol.ts";
 import { OFFICE_PAGES, type FileInfo, type FileReference } from "../shared/files.ts";
@@ -20,9 +20,11 @@ import { BriefView, type Brief } from "./brief.tsx";
 import { markdownPlugins } from "./markdown-links.ts";
 import { MARKDOWN_FILE, MarkdownFile } from "./markdown-file.tsx";
 import { shownUrl } from "../../../pi-show/extensions/links.ts";
-import { AgentFilesContext, AgentSurface } from "./agent-ui/index.tsx";
+import { AgentFilesContext } from "./agent-ui/files.ts";
 import { visibleWorkItems } from "./work-items.ts";
 import "./work-board.css";
+
+const AgentSurface = lazy(() => import("./agent-ui/index.tsx").then(module => ({ default: module.AgentSurface })));
 
 type DiffBlock = Extract<ChatBlock, { type: "diff" }>;
 type DocumentBlock = Extract<ChatBlock, { type: "document" }>;
@@ -400,7 +402,7 @@ export function WorkBody({ item, session, large }: { item: WorkItem; session: st
 		{block.shown.spec && <AgentFilesContext value={(index, imageOnly, alt) => {
 			const entry = block.shown.items[index];
 			return entry && (!imageOnly || entry.kind === "image") ? <div role={imageOnly ? "img" : undefined} aria-label={imageOnly ? alt : undefined}><ShownEntry item={entry} file={block.files[index] ?? null} session={session} title={block.shown.title} large={large} office={officeCount(block.shown.items)} /></div> : <p className="muted">Attachment unavailable.</p>;
-		}}><AgentSurface spec={block.shown.spec} /></AgentFilesContext>}
+		}}><Suspense fallback={<p className="muted">Loading…</p>}><AgentSurface spec={block.shown.spec} /></Suspense></AgentFilesContext>}
 		{block.shown.note && <ShownNote note={block.shown.note} />}
 		{!block.shown.spec && !block.shown.note && !block.shown.items.length && <p className="muted work-note">No details were provided for this result.</p>}
 		{block.shown.items.map((entry, index) => Object.values(block.shown.spec?.elements ?? {}).some(element => ["File", "Image"].includes(element.type) && element.props.item === index) ? null : <ShownEntry key={index} item={entry} file={block.files[index] ?? null} session={session} title={block.shown.title} large={large} office={officeCount(block.shown.items)} />)}

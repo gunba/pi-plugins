@@ -1,5 +1,5 @@
 import { restorePaneWidths } from "./pane-width.ts";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { UiAnswer, UiConversation, UiDetails } from "../../../pi-ui/index.ts";
 import { isControl } from "../shared/controls.ts";
 import { asksInBackground, openQuestions, questionKey } from "../shared/attention.ts";
@@ -49,7 +49,7 @@ import { trackUse } from "./presence.ts";
 import { useFinishedBadge, useSeen } from "./finished.ts";
 import { useNoticeLinks, useSharedTask } from "./notice-links.ts";
 import { ResumeConversation } from "./resume.tsx";
-import { Settings, type SettingsRequest } from "./settings.tsx";
+import type { SettingsRequest } from "./settings.tsx";
 import { Sidebar } from "./sidebar.tsx";
 import { cacheTranscript, trimCaches, reconcileHistory, reduceEvents, transcriptKey, type ClientState } from "./state.ts";
 import { Inspector, Modal, useMedia } from "./surfaces.tsx";
@@ -59,6 +59,9 @@ import { ViewPreviews } from "./view-previews.tsx";
 import { openView, panelViews } from "./work-views.ts";
 import { Banner } from "./picture.tsx";
 import { conversationTitle, folderName, sessionKey, type WorkspaceState as HostState } from "./workspace.ts";
+
+// Loaded when first opened; most visits never do.
+const Settings = lazy(() => import("./settings.tsx").then(module => ({ default: module.Settings })));
 
 /** What "Review the changes" sends: a review of the turn's work with the code-review skill, reported before anything changes. */
 const REVIEW_REQUEST = "Use the code-review skill to review the changes you made in your last turn. Check each finding against the code before you report it, and don't change anything yet.";
@@ -813,7 +816,7 @@ export function App({ account }: { account?: BrowserAccount }) {
 
       {showWorkPane && <WorkPane items={paneItems} links={loadedLinks} selected={workSelected} select={setWorkSelected} expand={setWorkModal} session={selected}
         close={() => { setMobileWorkOpen(false); hideWork(true); }} />}
-      {settings ? <Settings key={settingsRequest.serial} request={settingsRequest}
+      {settings ? <Suspense fallback={null}><Settings key={settingsRequest.serial} request={settingsRequest}
         host={host} account={account} online={transportConnected} sending={sending ? selected : undefined}
         close={() => setPanel(undefined)} move={setMoving}
         invoke={(target, value) => {
@@ -825,7 +828,7 @@ export function App({ account }: { account?: BrowserAccount }) {
         renderView={(view, target, online, execute) => <ViewCard view={view} session={target.key} generation={target.ui!.generation}
           connected={online} closing={!online} epoch={host.computers?.find(item => item.id === target.computer)?.epoch ?? localEpoch}
           messages={state.messages} onLatest={(source, page) => storeHistory(source, page, target.key)} run={execute}
-          openAgents={() => { setSelected(target.key); openAgentPane(); }} />} />
+          openAgents={() => { setSelected(target.key); openAgentPane(); }} />} /></Suspense>
         : panel && !settingsView && (
         <Inspector className={panel === "agents" ? "agents-panel" : focusedView === "plan" ? "plan-panel" : ""}
           title={panel === "agents" ? "Agents" : visibleViews[0]?.title ?? "Details"}

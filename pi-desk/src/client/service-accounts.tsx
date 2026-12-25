@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { ServicesSnapshot } from "../shared/services.ts";
 import { api, ApiError } from "./connection.ts";
 import { ModelCalls } from "./model-calls.tsx";
-import { Row } from "./settings-pages.tsx";
+import { Row } from "./settings-row.tsx";
 
 const names: Record<string, string> = { parallel: "Parallel", exa: "Exa", typesafe: "TypeSafe", elevenlabs: "ElevenLabs" };
 const message = (error: unknown) => error instanceof ApiError && error.status === 404 ? "Update this computer to manage web search and view service costs."
