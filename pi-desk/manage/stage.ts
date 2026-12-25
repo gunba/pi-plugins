@@ -8,6 +8,7 @@ import { captureSource, within, writeSource } from "./source.ts";
 import { reclaimSpace, unpackDependencies, type VerifiedDependencies } from "./artifact.ts";
 import { atomicJson, readRelease, readState, runtimeId, versionDirectory, type RuntimeRelease } from "./store.ts";
 import { bundleExtensions } from "./bundle-extensions.ts";
+import { packLibraries, slimDependencies } from "./slim-dependencies.ts";
 
 /** Invoke npm's JS entry with this Node, including on Windows without a cmd shim. */
 export function npmEntry(): string {
@@ -140,12 +141,16 @@ export async function stageRuntime(options: StageOptions): Promise<RuntimeReleas
 		if ((await captureSource(source)).digest !== snapshot.digest) throw new Error("The installed package changed during its snapshot. Stage again after the Pi update finishes.");
 		const npm = npmEntry(), app = join(copy, "pi-desk");
 		// Precompiled extensions start conversations without compiling TypeScript; see bundle-extensions.ts.
-		const build = async () => {
+		const build = async (installed = false) => {
 			await run(app, [npm, "run", "build"]);
 			progress("Precompiling extensions");
 			const esbuild = createRequire(join(app, "package.json"))("esbuild");
 			// esbuild keeps a helper process running, and Windows cannot delete a running program.
-			try { await bundleExtensions(copy, esbuild.build); } finally { await esbuild.stop(); }
+			try {
+				await bundleExtensions(copy, esbuild.build);
+				// Restored dependencies were packed before they were archived.
+				if (installed) await packLibraries(app, esbuild.build);
+			} finally { await esbuild.stop(); }
 		};
 		if (options.dependencies) {
 			progress("Restoring verified production dependencies");
@@ -158,11 +163,12 @@ export async function stageRuntime(options: StageOptions): Promise<RuntimeReleas
 			progress("Installing locked Desk build dependencies");
 			await run(app, [npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund"]);
 			progress("Building Desk");
-			await build();
+			await build(true);
 			progress("Removing build-only dependencies");
 			await run(app, [npm, "prune", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"]);
 			progress("Preparing protected credential storage");
 			await run(app, [npm, "rebuild", "keytar", "--ignore-scripts=false"]);
+			await slimDependencies(copy);
 		}
 		await pruneForeignBinaries(app);
 		progress("Checking staged runtime");

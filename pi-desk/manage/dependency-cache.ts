@@ -12,7 +12,7 @@ import { githubProxy, ReleaseNetwork } from "./release-network.ts";
 const execute = promisify(execFile);
 export const dependencyCacheName = () => `pi-desk-dependency-cache-${process.platform}-${process.arch}-node${process.versions.modules}.json`;
 
-const recipe = new Set(["pi-desk/manage/stage.ts", "pi-desk/manage/artifact.ts", "pi-desk/manage/dependency-cache.ts",
+const recipe = new Set(["pi-desk/manage/stage.ts", "pi-desk/manage/slim-dependencies.ts", "pi-desk/manage/artifact.ts", "pi-desk/manage/dependency-cache.ts",
 	"pi-desk/manage/pack-release.ts", "pi-desk/build.mjs", "pi-desk/vite.config.ts"]);
 
 /** Release versions alone do not change dependencies; lock entries and local package contents do. */
