@@ -1,3 +1,4 @@
+import { GROUP_NAME_LIMIT } from "./groups.ts";
 import type { Member, PartyMessage } from "./store.ts";
 
 export const NETWORK_LIMIT = 4096;
@@ -13,10 +14,11 @@ export interface PartyOperation {
 	/** move: the sender moves itself to the receiving computer, into cwd (empty: its home folder); task is its note for continuing there. */
 	/** close: end a conversation the sender started (session), with task as its closing note; only for computers that announce "close". */
 	/** handbook: read the handbook of a conversation (session) on the receiving computer; only for computers that announce "handbook". */
-	kind: "create" | "fork" | "resume" | "move" | "close" | "handbook"; cwd: string; task: string; label: string; call?: string;
+	/** group: put a conversation (session) in the group named by label, or with no label in none; keep: the user asked for it. groups: list the computer's conversations with their groups. Both only for computers that announce "group". */
+	kind: "create" | "fork" | "resume" | "move" | "close" | "handbook" | "group" | "groups"; cwd: string; task: string; label: string; call?: string;
 	/** provider/id or a bare model id; omitted uses the target computer's default. */
 	model?: string; reasoning?: string;
-	/** resume, close, handbook: the native session id of the conversation. Only sent to computers that list the operation. */
+	/** resume, close, handbook, group: the native session id of the conversation. Only sent to computers that list the operation. */
 	session?: string;
 	/** close: stay in the sidebar with watches going on, or not; omitted, kept when it has watches. */
 	keep?: boolean;
@@ -72,7 +74,8 @@ export function remoteMember(computer: string, value: unknown, now: number): Mem
 		room: "", epoch: id(input.epoch), agent_epoch: id(input.agent_epoch),
 		label: text(input.label, 120), cwd: text(input.cwd, 4096), description: text(input.description, 1600),
 		state, kind, heartbeat: state === "offline" ? 0 : now, seen: input.seen === undefined ? 0 : integer(input.seen), wakes: integer(input.wakes, 8),
-		delivery: integer(input.delivery, 1), muted: integer(input.muted, 1) };
+		delivery: integer(input.delivery, 1), muted: integer(input.muted, 1),
+		group_name: input.group_name === undefined ? "" : text(input.group_name, GROUP_NAME_LIMIT) };
 }
 export function remoteMessage(value: unknown): PartyMessage {
 	const input = record(value);
@@ -86,7 +89,7 @@ export function remoteMessage(value: unknown): PartyMessage {
 }
 export function partyOperation(value: unknown): PartyOperation {
 	const input = record(value), kind = text(input.kind, 20);
-	if (kind !== "create" && kind !== "fork" && kind !== "resume" && kind !== "move" && kind !== "close" && kind !== "handbook") throw Error("Invalid agent operation.");
+	if (kind !== "create" && kind !== "fork" && kind !== "resume" && kind !== "move" && kind !== "close" && kind !== "handbook" && kind !== "group" && kind !== "groups") throw Error("Invalid agent operation.");
 	const operation: PartyOperation = { id: id(input.id), sender: id(input.sender), sender_epoch: id(input.sender_epoch),
 		kind, created: integer(input.created), expires: integer(input.expires),
 		cwd: text(input.cwd, 4096), task: text(input.task, MAX_NETWORK_PACKET), label: text(input.label, 120) };
@@ -99,11 +102,12 @@ export function partyOperation(value: unknown): PartyOperation {
 		operation.call = text(input.call, 512);
 		if (!operation.call) throw Error("Specify the executing fork call.");
 	}
+	if (kind === "groups") return operation;
 	if (kind === "resume" || kind === "handbook") {
 		operation.session = id(input.session);
 		return operation;
 	}
-	if (kind === "close") {
+	if (kind === "close" || kind === "group") {
 		operation.session = id(input.session);
 		if (input.keep !== undefined) operation.keep = input.keep === true;
 		return operation;

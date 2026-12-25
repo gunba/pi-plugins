@@ -49,7 +49,7 @@ export class SessionCatalog {
 			file: view.snapshot?.file ?? view.file, name: view.snapshot?.name ?? view.name,
 			title: view.snapshot?.title ?? view.title,
 			leaf: view.snapshot ? view.snapshot.leaf : view.leaf,
-			...(view.home ? { home: true } : {}), pinned: view.pinned, interrupted: view.interrupted, error: view.error, kept: view.kept, ...(view.moved ? { moved: view.moved } : {}), ...(view.wakes ? { wakes: view.wakes } : {}),
+			...(view.home ? { home: true } : {}), pinned: view.pinned, ...(view.group ? { group: view.group } : {}), ...(view.groupChosen ? { groupChosen: true } : {}), interrupted: view.interrupted, error: view.error, kept: view.kept, ...(view.moved ? { moved: view.moved } : {}), ...(view.wakes ? { wakes: view.wakes } : {}),
 			...(view.snapshot?.activity === "running" ? { working: true } : {}), ...(view.resumedAt ? { resumedAt: view.resumedAt } : {}), ...(view.signIn ? { signIn: view.signIn } : {}), ...(view.watching ? { watching: true } : {}), ...(view.watchEvery ? { watchEvery: view.watchEvery } : {}), ...(view.asleep ? { asleep: view.asleep } : {}), ...(view.waiting ? { waiting: view.waiting } : {}), ...(view.questions ? { questions: view.questions } : {}), ...(view.lastModel ? { lastModel: view.lastModel } : {}), ...(view.createdBy ? { createdBy: view.createdBy } : {}), ...(view.finished ? { finished: view.finished } : {}), ...(view.seen ? { seen: view.seen } : {}),
 			controls: view.controls, activation: view.activation,
 		}));

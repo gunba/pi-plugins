@@ -4,6 +4,7 @@ export interface PartyAgent {
 	label: string;
 	cwd: string;
 	description: string;
+	group?: string;
 	kind: string;
 	state: string;
 	delivery: string;

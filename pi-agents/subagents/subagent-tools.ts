@@ -108,11 +108,11 @@ export function sentText(value: { queued?: Receipt[] }): string {
 		+ (item.note ? ` ${item.note}` : item.wakeRequested === false ? " It reads it on its next turn." : "")).join("\n") || "Nothing was sent.";
 }
 
-type Listed = { id: string; handle?: string; label: string; state: string; computer: string | null; cwd: string; description?: string; kind: string; self?: boolean;
+type Listed = { id: string; handle?: string; label: string; state: string; computer: string | null; cwd: string; description?: string; group?: string; kind: string; self?: boolean;
 	delivery?: string; wakeable?: boolean; resumable?: boolean };
 /**
  * Agents as lines: a secondary agent by its path and status; a primary one by its handle (what agent_send takes),
- * state, computer unless the handle names it, folder and the start of its description. Computers by name, as
+ * state, group, computer unless the handle names it, folder and the start of its description. Computers by name, as
  * agent_start takes them.
  */
 export function listText(value: { secondary: { agent_name: string; agent_status: string }[];
@@ -128,7 +128,7 @@ export function listText(value: { secondary: { agent_name: string; agent_status:
 			const description = agent.description ? ` — ${agent.description.length > 140 ? `${agent.description.slice(0, 139)}…` : agent.description}` : "";
 			const handle = agent.handle ?? agent.id, computer = names.get(agent.computer ?? "local") ?? agent.computer;
 			const where = handle.endsWith(` on ${computer}`) ? agent.cwd : `${computer}, ${agent.cwd}`;
-			return `${handle}${agent.kind === "child" ? " (child)" : ""} · ${state} · ${where}${description}`;
+			return `${handle}${agent.kind === "child" ? " (child)" : ""} · ${state}${agent.group ? ` · group ${agent.group}` : ""} · ${where}${description}`;
 		}));
 		if (value.primary.nextOffset !== null) lines.push(`More: offset ${value.primary.nextOffset}.`);
 		lines.push(`Computers: ${value.primary.computers.map(computer => `${computer.name ?? computer.id}${computer.id === "local" ? " (this one)" : ""}${computer.state === "connected" ? "" : ` (${computer.state})`}`).join(", ")}`);

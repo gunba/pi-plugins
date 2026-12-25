@@ -11,6 +11,8 @@ import { object, string } from "./commands.ts";
 import type { ConversationSearch } from "./conversation-search.ts";
 import type { ConversationMoves } from "./conversation-moves.ts";
 import { MAX_DICTATION_BYTES, type Dictation } from "./dictation.ts";
+import { groupName } from "../../../pi-agents/groups.ts";
+import { readGroupHandbook, writeGroupHandbook } from "../../../pi-handbook/src/group.ts";
 import { ServiceUsage } from "../../../pi-service-usage/index.ts";
 import { parallelSettings, saveParallelKey } from "../../../pi-web-search/extensions/settings.ts";
 import { modelCallsView, saveModelCalls } from "../../../pi-model-calls/settings.ts";
@@ -300,6 +302,17 @@ export class HostApi {
 			await launchOperation(home, "apply-now", prepared);
 			updates.refresh();
 			return reply({ accepted: true }, 202);
+		}
+		if (url.pathname === "/api/groups/icon") {
+			const group = groupName(request.method === "POST" ? string(data.group, 200) : url.searchParams.get("group") ?? "");
+			if (!group) throw new Error("Name a group.");
+			return reply(this.host.pictures?.()?.groupIcon(group, request.method === "POST") ?? { error: "Desk can't draw pictures on this computer." });
+		}
+		if (url.pathname === "/api/groups/handbook") {
+			const group = groupName(request.method === "POST" ? string(data.group, 200) : url.searchParams.get("group") ?? ""), { agentDir } = this.core.options;
+			if (!group) throw new Error("Name a group.");
+			if (request.method === "POST") writeGroupHandbook(agentDir, group, string(data.text, 100_000), string(data.was, 100_000));
+			return reply({ text: readGroupHandbook(agentDir, group) });
 		}
 		if (url.pathname === "/api/folders/places" && request.method === "GET") return reply(await this.host.folders().places());
 		if (url.pathname === "/api/folders/drives" && request.method === "GET") return reply(await this.host.folders().volumes());

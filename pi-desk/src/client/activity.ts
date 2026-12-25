@@ -88,6 +88,9 @@ export function rowStatus(session: Parameters<typeof backgroundWork>[0] & Pick<S
 	return { dot, label, ...(background ? { title: background.title } : {}), questions, finished };
 }
 
+/** Whether what a row shows is for the user: a question, an error, or news no one has looked at. */
+export const needsUser = (status: ReturnType<typeof rowStatus>): boolean => status.questions > 0 || status.finished || status.dot === "waiting" || status.dot === "error";
+
 /**
  * Where the sidebar lists a conversation: 0 at work or waiting for the user; 1 only waiting for a watch or timer to wake
  * it, open or asleep (closed, kept to be woken); 2 closed. Those waiting and those closed fold away, each under its own

@@ -30,17 +30,20 @@ export class Parties {
 		try { if (this.store.compact()) console.log("Compacted the agent message store."); }
 		catch (error) { console.error(`The agent message store was not compacted: ${error instanceof Error ? error.message : String(error)}`); }
 	}
-	refresh(sessionIds: string[]): boolean {
+	/** Re-reads the agents running here and Desk's own conversations, given with the group each is in. */
+	refresh(sessions: ReadonlyMap<string, string>): boolean {
 		const peers = new Map<string, Member>();
 		for (const peer of this.store.localMembers()) peers.set(peer.session, peer);
-		for (const id of sessionIds) {
+		for (const [id, group] of sessions) {
 			const peer = this.store.member(id);
-			if (peer) peers.set(peer.session, peer);
+			if (!peer) continue;
+			if (peer.group_name !== group) { this.store.setGroup(id, group); peer.group_name = group; }
+			peers.set(peer.session, peer);
 		}
 		const now = Date.now();
 		const agents = [...peers.values()].map(peer => {
 			const state = peer.heartbeat > now - LEASE_MS ? peer.state : "offline";
-			return { id: peer.session, label: peer.label, cwd: peer.cwd, description: peer.description, kind: peer.kind, state,
+			return { id: peer.session, label: peer.label, cwd: peer.cwd, description: peer.description, ...(peer.group_name ? { group: peer.group_name } : {}), kind: peer.kind, state,
 				...partyDelivery(peer, !!peer.delivery, state) };
 		}).sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
 		const next = { agents, groups: [] }, signature = JSON.stringify(next);

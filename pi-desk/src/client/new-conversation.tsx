@@ -9,8 +9,8 @@ import type { Computer, WorkspaceSession, WorkspaceState } from "./workspace.ts"
 /**
  * "New conversation": its dialog and state. `open` starts on a computer (by default the current conversation's, or
  * the first connected one) in a folder (by default the current conversation's on that computer, or the computer's),
- * with a model (by default the last one chosen on that computer), and an optional name, which otherwise comes from the first
- * message. Ctrl+T opens it too.
+ * with a model (by default the last one chosen on that computer), in a group if it was opened from one, and with an optional
+ * name, which otherwise comes from the first message. Ctrl+T opens it too.
  */
 export function useNewConversation({ host, session, current, created }: {
   host?: WorkspaceState; session?: WorkspaceSession; current?: Computer;
@@ -21,7 +21,7 @@ export function useNewConversation({ host, session, current, created }: {
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
   const createRequest = useRef(0);
-  const [cwd, setCwd] = useState(""), [name, setName] = useState("");
+  const [cwd, setCwd] = useState(""), [name, setName] = useState(""), [group, setGroup] = useState("");
   const [newComputer, setNewComputer] = useState<string>();
   const [newModel, setNewModel] = useState<ModelChoice>({ model: "", reasoning: "" });
   async function create(event: FormEvent) {
@@ -31,7 +31,7 @@ export function useNewConversation({ host, session, current, created }: {
     setCreating(true); setCreateError("");
     try {
       rememberModel(newComputer, newModel);
-      const result = await api<{ key: string }>("/sessions", { cwd, ...(name.trim() ? { name: name.trim() } : {}), ...(newModel.model ? { model: newModel.model } : {}),
+      const result = await api<{ key: string }>("/sessions", { cwd, ...(name.trim() ? { name: name.trim() } : {}), ...(group ? { group } : {}), ...(newModel.model ? { model: newModel.model } : {}),
         ...(newModel.reasoning ? { reasoning: newModel.reasoning } : {}) }, newComputer);
       if (request !== createRequest.current) return;
       setShown(false);
@@ -40,14 +40,14 @@ export function useNewConversation({ host, session, current, created }: {
       if (request === createRequest.current) setCreateError(error instanceof Error ? error.message : String(error));
     } finally { if (request === createRequest.current) setCreating(false); }
   }
-  function open(computerId?: string, folder?: string, model?: ModelChoice) {
+  function open(computerId?: string, folder?: string, model?: ModelChoice, inGroup = "") {
     const computer = computerId ? host?.computers?.find(computer => computer.id === computerId)
       : current?.connected ? current : host?.computers?.find(computer => computer.connected);
     createRequest.current++; setCreateError(""); setCreating(false);
     setNewComputer(computer?.id);
     setNewModel(model ?? rememberedModel(computer?.id));
     setCwd(folder ?? (session && session.computer === computer?.id ? session.cwd : computer?.cwd ?? host?.cwd ?? ""));
-    setName("");
+    setName(""); setGroup(inGroup);
     setShown(true);
   }
   function close() { createRequest.current++; setShown(false); setCreating(false); }
@@ -62,7 +62,7 @@ export function useNewConversation({ host, session, current, created }: {
     return () => window.removeEventListener("keydown", pressed);
   }, []);
   const unavailable = !!host?.computers && !host.computers.some(computer => computer.id === newComputer && computer.connected);
-  const dialog = shown && host && <Modal title="New conversation" close={close}>
+  const dialog = shown && host && <Modal title={group ? `New conversation in ${group}` : "New conversation"} close={close}>
     <form onSubmit={event => void create(event)}>
       <label>Name
         <input aria-label="Name for new conversation" data-autofocus maxLength={300} placeholder="Optional: otherwise from the first message"

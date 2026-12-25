@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import { hostname } from "node:os";
-import type { PartyOperation } from "../../../pi-agents/network.ts";
+import { agentId, type PartyOperation } from "../../../pi-agents/network.ts";
 import type { ConversationCopy } from "../shared/protocol.ts";
 import type { HostCore, ManagedSession } from "./host-core.ts";
 import { homeFolder } from "./local-path.ts";
@@ -128,6 +128,14 @@ export class ConversationMoves {
 		this.core.persist(true); this.core.emit({ type: "session", session: managed.view });
 	}
 
+	/** Opens a conversation that came from another computer, in the group it was in there. */
+	private arrived(source: string, session: string, folder: string, file: string): string {
+		const group = this.host.parties()?.store.member(agentId(source, session))?.group_name;
+		const key = this.core.createSession(folder, file), managed = group ? this.core.sessions.get(key) : undefined;
+		if (managed && !managed.view.group) this.core.setGroup(managed, group!);
+		return key;
+	}
+
 	private destination(source: string, cwd: string) {
 		const teleport = this.host.teleport(), network = this.host.network(), self = this.host.self();
 		if (!teleport || !network || !self) throw new Error("Moving a conversation needs your workspace.");
@@ -148,7 +156,7 @@ export class ConversationMoves {
 			: peer && await teleport.fetch(packet => network.send(holder, packet), source, session, false);
 		if (!fetched) throw new Error("That copy is no longer available.");
 		const file = await placeRecovered(fetched.file, directory, folder, session);
-		return { key: this.core.createSession(folder, file) };
+		return { key: this.arrived(source, session, folder, file) };
 	}
 
 	/** Only the computer running the conversation can release its identity. */
@@ -163,6 +171,6 @@ export class ConversationMoves {
 		const file = placeMoved(fetched.file, directory, folder, session, asked ? undefined : note);
 		teleport.record(session, { from: source, to: self, at: Date.now(), file: realpathSync(file) });
 		network.flush();
-		return { key: this.core.createSession(folder, file), note };
+		return { key: this.arrived(source, session, folder, file), note };
 	}
 }

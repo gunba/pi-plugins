@@ -5,7 +5,7 @@ import { atomicJson } from "../../manage/store.ts";
 
 /**
  * Pi's general setup, mirrored between a workspace's computers: AGENTS.md, settings (key by key), keybindings, models,
- * prompts, skills and themes. Logins, MCP servers, local extensions, tokens and conversations stay on each computer.
+ * prompts, skills, themes and the handbooks of groups (pi-handbook/src/group.ts). Logins, MCP servers, local extensions, tokens and conversations stay on each computer.
  *
  * Every item carries the time it last changed and the computer that changed it; the newest version wins. Items only
  * one computer has are copied to the others; a deletion spreads only from a computer that had the item. Computers
@@ -16,7 +16,7 @@ export type SyncManifest = Record<string, SyncVersion>;
 export type SyncFile = { key: string; version: SyncVersion; data?: string };
 
 const FILES = ["AGENTS.md", "keybindings.json", "models.json"];
-const FOLDERS = ["prompts", "skills", "themes"];
+const FOLDERS = ["prompts", "skills", "themes", "groups"];
 const HOME_FOLDERS = [".agents/skills"];
 /** Settings that name this computer's own paths, programs or network, or record what it has seen. */
 const LOCAL_SETTINGS = new Set(["extensions", "skills", "prompts", "themes", "lastChangelogVersion", "shellPath", "shellCommandPrefix",

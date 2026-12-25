@@ -160,6 +160,7 @@ export class DeskHost {
 			drainInputs: managed => this.drainInputs(managed),
 			attachments: key => this.attachments(key),
 			refreshParties: () => this.refreshParties(),
+			setGroup: (managed, group, chosen) => this.setGroup(managed, group, chosen),
 			// Its helper agents run only in its process, so their watches go with it.
 			endWatches: (agent, reason) => { for (const id of agent ? [agent, ...this.parties?.store.helpers(agent) ?? []] : []) this.watches?.endAgent(id, reason); },
 			answerKept: (managed, id, answer) => this.answerKept(managed, id, answer),
@@ -413,11 +414,19 @@ export class DeskHost {
 			...(this.remoteDesktop ? { remoteDesktop: this.remoteDesktop.view } : {}) };
 	}
 
+	private setGroup(managed: ManagedSession, group: string, chosen = false): void {
+		managed.view = { ...managed.view, group: group || undefined, groupChosen: chosen || undefined };
+		this.persist(true); this.events.emit({ type: "session", session: managed.view }); this.refreshParties();
+	}
+
 	private refreshParties(): void {
 		if (this.closing || !this.parties) return;
-		const ids = [...this.sessions.values()].filter(item => isOpenSession(item.view))
-			.flatMap(({ view }) => view.snapshot?.id ?? view.agentId ?? []);
-		if (this.parties.refresh(ids)) { this.events.emit({ type: "state", state: this.state() }); this.account.network?.flush(); }
+		const sessions = new Map<string, string>();
+		for (const { view } of this.sessions.values()) {
+			const id = view.snapshot?.id ?? view.agentId;
+			if (id && isOpenSession(view) && !sessions.has(id)) sessions.set(id, view.group ?? "");
+		}
+		if (this.parties.refresh(sessions)) { this.events.emit({ type: "state", state: this.state() }); this.account.network?.flush(); }
 	}
 
 	private hostStatus(): HostStatus {

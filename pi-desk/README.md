@@ -210,6 +210,23 @@ turn: `resumedAt` stays saved until the continued turn has run to its end, so a
 second stop during it leaves the conversation interrupted. A message from another agent with `wake` reopens a closed
 conversation, which then starts on it; other messages wait until it runs again.
 
+**Groups** gather conversations that belong together, whichever computers they run on. Each has a button above **New chat**;
+pressed, the sidebar lists only that group's conversations, none of them folded away, and pressed again, all of them. A dot on
+a button says that something in that group needs the user. A group is a name (`SessionView.group`), saved with each
+conversation in it as the pin is; one with no conversations left is gone. **Settings → General → Group** sets it, as does
+the agents' `agent_group` tool. A conversation started while a group is chosen joins it, as does an agent started by one in
+the group, and one that moves to another computer stays in its group.
+
+Home keeps the groups sorted in a scheduled job of its own (`~/.pi/agent/home/jobs/groups/instructions.md` on the workspace
+server): `agent_group` without a group lists every connected computer's sidebar for it. What the user chose himself, in Settings
+or by asking an agent (`SessionView.groupChosen`), it leaves alone.
+
+The button's icon is drawn from the group's name and its agents' names, as banners are (`host/pictures.ts`), the first time a browser asks
+for it; until then, or without a ChatGPT sign-in, the button shows the name's first letter. While a group is chosen, its book
+button opens the group's handbook, which every agent in the group reads
+([`pi-handbook`](../pi-handbook/README.md#group-handbooks)), and can have a new icon drawn. Pointing at a row's name
+shows what its own handbook says it is for.
+
 **Waiting and scheduled work** use the single `watch` tool. “Wake” describes starting a turn with an event, or reopening a kept conversation so its watch can deliver one; it is not another scheduler. `agent_send` has a `wake` delivery option, not a timer. See [watch versus wake](../pi-watch/README.md#watch-versus-wake) for one-off, polling, classifier-filtered, and recurring work.
 
 **Learn mode** is a per-conversation switch in the header and Conversation settings.

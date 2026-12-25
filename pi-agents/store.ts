@@ -55,6 +55,8 @@ export interface Member {
 	agent_epoch: string; cwd: string; description: string; kind: string; delivery: number; muted: number;
 	/** When it was last running (ms); 0 if unknown. Unlike heartbeat, release keeps it. */
 	seen: number;
+	/** The group its conversation is in (groups.ts), or "": Desk's own record, copied here for the agents. */
+	group_name: string;
 	computer?: string;
 }
 export interface PartyMessage {
@@ -162,7 +164,7 @@ export class PartyStore {
 			for (const [name, definition] of Object.entries({
 				agent_epoch: "TEXT NOT NULL DEFAULT ''", cwd: "TEXT NOT NULL DEFAULT ''",
 				description: "TEXT NOT NULL DEFAULT ''", kind: "TEXT NOT NULL DEFAULT 'session'",
-				delivery: "INTEGER NOT NULL DEFAULT 0", muted: "INTEGER NOT NULL DEFAULT 0",
+				delivery: "INTEGER NOT NULL DEFAULT 0", muted: "INTEGER NOT NULL DEFAULT 0", group_name: "TEXT NOT NULL DEFAULT ''",
 			})) if (!members.has(name)) this.db.exec(`ALTER TABLE members ADD COLUMN ${name} ${definition}`);
 			for (const [name, definition] of Object.entries({
 				kind: "TEXT NOT NULL DEFAULT 'message'", invite_room: "TEXT NOT NULL DEFAULT ''",
@@ -211,11 +213,11 @@ export class PartyStore {
 			const fields = ["session", "room", "epoch", "label", "owner", "heartbeat", "state", "wakes",
 				"agent_epoch", "cwd", "description", "kind", "delivery", "muted"];
 			const view = this.db.prepare("SELECT sql FROM sqlite_master WHERE type='view' AND name='party_agents'").get() as { sql: string } | undefined;
-			if (view && !view.sql.includes("seen")) this.db.exec("DROP VIEW party_agents");
-			// Older Desks announce no seen; their closed conversations sort last.
-			this.db.exec(`CREATE VIEW IF NOT EXISTS party_agents AS SELECT ${fields.join(",")}, seen, NULL AS computer FROM members
+			if (view && !view.sql.includes("group_name")) this.db.exec("DROP VIEW party_agents");
+			// Older Desks announce no seen, so their closed conversations sort last, and no group.
+			this.db.exec(`CREATE VIEW IF NOT EXISTS party_agents AS SELECT ${fields.join(",")}, seen, group_name, NULL AS computer FROM members
 				UNION ALL SELECT ${fields.map(field => ["session", "heartbeat"].includes(field) ? field : `json_extract(profile,'$.${field}')`).join(",")},
-				COALESCE(json_extract(profile,'$.seen'),0), computer FROM network_members`);
+				COALESCE(json_extract(profile,'$.seen'),0), COALESCE(json_extract(profile,'$.group_name'),''), computer FROM network_members`);
 		});
 	}
 	close(): void { this.db.close(); }
@@ -551,10 +553,14 @@ export class PartyStore {
 		this.owned(session, owner);
 		this.db.prepare("UPDATE members SET description=? WHERE session=? AND owner=?").run(description, session, owner);
 	}
-	/** Agents whose name, folder, description or computer's name holds query, in any case. */
+	/** Records the group Desk has an agent on this computer in. */
+	setGroup(session: string, group: string): void {
+		this.db.prepare("UPDATE members SET group_name=? WHERE session=?").run(group, session);
+	}
+	/** Agents whose name, folder, description, group or computer's name holds query, in any case. */
 	discover(query = "", includeOffline = false, offset = 0): { agents: Member[]; nextOffset?: number } {
 		const rows = this.db.prepare(`SELECT a.* FROM party_agents a LEFT JOIN network_computers c ON c.computer=a.computer
-			WHERE (?1 OR a.heartbeat>?2) AND instr(lower(a.label || ' ' || a.cwd || ' ' || a.description || ' ' || COALESCE(c.name, IIF(a.computer IS NULL, ?5, ''))),lower(?3))>0
+			WHERE (?1 OR a.heartbeat>?2) AND instr(lower(a.label || ' ' || a.cwd || ' ' || a.description || ' ' || a.group_name || ' ' || COALESCE(c.name, IIF(a.computer IS NULL, ?5, ''))),lower(?3))>0
 			ORDER BY a.heartbeat>?2 DESC, a.seen DESC, a.session LIMIT 51 OFFSET ?4`).all(includeOffline ? 1 : 0, this.now() - LEASE_MS, query, offset, hostname()) as unknown as Member[];
 		return { agents: rows.slice(0, 50), ...(rows.length > 50 ? { nextOffset: offset + 50 } : {}) };
 	}

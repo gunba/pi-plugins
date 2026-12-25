@@ -1,15 +1,16 @@
 import { localDateTime } from "./local-format.ts";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "./connection.ts";
-import { rowStatus, sidebarGroup } from "./activity.ts";
+import { needsUser, rowStatus, sidebarGroup } from "./activity.ts";
 import { useAppUpdate } from "./app-update.ts";
 import { CloseConversationButton } from "./close-conversation.tsx";
 import { openRemoteDesktop } from "./computers.tsx";
 import { connectionLabel, connectionTone, isOffline } from "./connection-state.ts";
 import { VersionTag } from "./conversation-version.tsx";
-
+import { conversationGroups, GroupButton, GroupHandbook } from "./groups.tsx";
 import { Icon, ProviderIcon } from "./icons.tsx";
 import type { MoveRequest } from "./move-conversation.tsx";
+import type { ModelChoice } from "./new-model.tsx";
 import { OsIcon } from "./os-icon.tsx";
 import { Banner } from "./picture.tsx";
 
@@ -18,13 +19,28 @@ import { unseen } from "../shared/attention.ts";
 import { Navigation } from "./surfaces.tsx";
 import { conversationTitle, folderName, type Computer, type WorkspaceState } from "./workspace.ts";
 
-/** Computers whose section, or one of its folded groups, has been toggled; kept per browser under `key`. */
+/**
+ * A section's order: conversations at work or waiting for the user, then those a watch wakes, then closed ones; in each,
+ * pinned ones first and then the newest.
+ */
+const rowOrder = (a: SessionView, b: SessionView) => sidebarGroup(a) - sidebarGroup(b) || Number(a.state === "closed") - Number(b.state === "closed")
+  || Number(!!b.pinned) - Number(!!a.pinned) || b.created - a.created;
+
+/** Computers whose section, or one of its folded parts, has been toggled; kept per browser under `key`. */
 function useComputerSet(key: string): [Set<string>, (id: string) => void] {
-  const [ids, setIds] = useState<Set<string>>(() => { try { return new Set(JSON.parse(localStorage.getItem(key) ?? "[]")); } catch { return new Set(); } });
-  const toggle = (id: string) => setIds(previous => {
-    const next = new Set(previous); if (!next.delete(id)) next.add(id);
-    localStorage.setItem(key, JSON.stringify([...next])); return next;
-  });
+  const saved = () => { try { return new Set<string>(JSON.parse(localStorage.getItem(key) ?? "[]")); } catch { return new Set<string>(); } };
+  const [ids, setIds] = useState(saved);
+  // Open tabs share what is saved: a change in one shows in the others, and saving it leaves theirs as they are.
+  useEffect(() => {
+    const changed = (event: StorageEvent) => { if (event.key === key || event.key === null) setIds(saved()); };
+    window.addEventListener("storage", changed);
+    return () => window.removeEventListener("storage", changed);
+  }, [key]);
+  const toggle = (id: string) => {
+    const next = saved();
+    if (ids.has(id)) next.delete(id); else next.add(id);
+    localStorage.setItem(key, JSON.stringify([...next])); setIds(next);
+  };
   return [ids, toggle];
 }
 
@@ -47,8 +63,8 @@ function SidebarRename({ title, rename, close }: { title: string; rename: (name:
 }
 
 /**
- * The conversation list: Home, then each computer's conversations, with copies of an off computer's
- * conversations to move elsewhere; a drawer on phones.
+ * The conversation list: Home, then each computer's conversations, all of them or one group's, with copies of an off
+ * computer's conversations to move elsewhere; a drawer on phones.
  */
 export function Sidebar({ open, close, host, connected, transportConnected, selected, sending, select, newConversation, resume, openSettings, move, moves, report, closed }: {
   open: boolean; close: () => void; host: WorkspaceState; connected: boolean;
@@ -57,7 +73,7 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
   selected: string; sending: boolean;
   /** Shows a conversation or Home. */
   select: (key: string) => void;
-  newConversation: (computer?: string) => void; resume: () => void; openSettings: (section: string, key?: string) => void;
+  newConversation: (computer?: string, folder?: string, model?: ModelChoice, group?: string) => void; resume: () => void; openSettings: (section: string, key?: string) => void;
   move: (request: MoveRequest) => void; report: (error: string) => void;
   /** Conversations on their way to a computer, by that computer's id. */
   moves: { id: string; title: string; computer: string; recovery: boolean }[];
@@ -85,6 +101,19 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
   const [closedRowsShown, toggleClosedRows] = useComputerSet("pi-desk-closed-shown");
   const computers = host.computers ?? [{ id: undefined, name: host.name, platform: host.platform, connected, updates: host.updates, storageError: host.storageError,
     connection: connected ? "connected" as const : "reconnecting" as const, parties: host.parties, release: host.release, remoteDesktop: host.remoteDesktop }];
+  // The filter: one group's conversations, or all of them. A group whose last conversation left it is no filter.
+  const [filter, setFilter] = useState(() => localStorage.getItem("pi-desk-group") ?? "");
+  const groups = conversationGroups(host.sessions), chosen = groups.find(group => group.key === filter);
+  const choose = (key: string) => { setFilter(key); localStorage.setItem("pi-desk-group", key); };
+  const listed: WorkspaceState["sessions"] = chosen?.items ?? host.sessions.filter(item => !item.home);
+  const [handbook, setHandbook] = useState(false), [redrawn, setRedrawn] = useState(0);
+  /** Opens "New conversation", in the chosen group; on New chat, where most of that group runs unless one of its conversations is open. */
+  const create = (computer?: string) => {
+    const there = (item: (typeof listed)[number]) => listed.filter(other => other.computer === item.computer).length;
+    const near = chosen && !computer && !listed.some(item => item.key === selected)
+      ? listed.filter(item => computers.find(known => known.id === item.computer)?.connected).sort((a, b) => there(b) - there(a))[0] : undefined;
+    newConversation(computer ?? near?.computer, near?.cwd, undefined, chosen?.name);
+  };
   /** A conversation's row in its computer's list. */
   const sessionRow = (item: SessionView, computer: (typeof computers)[number]) => {
     const renamable = computer.connected && item.state === "ready" && !!item.ui;
@@ -93,6 +122,8 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
         rename={name => api(`/sessions/${item.key}/command`, { id: crypto.randomUUID(), generation: item.ui!.generation, command: { kind: "name", name } })} />
     </div>;
     const status = rowStatus(item, unseen(item));
+    /** What its handbook says it is for. */
+    const purpose = computer.parties?.agents.find(agent => agent.id === (item.snapshot?.id ?? item.agentId))?.description;
     // Questions asked without waiting: the agent works on, so they show beside its activity rather than as it.
     const asked = status.questions === 1 ? "Question" : `${status.questions} questions`;
     // A conversation that isn't running shows the model it resumes with.
@@ -101,7 +132,7 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
       <button className={`session-item ${selected === item.key ? "selected" : ""}${status.finished ? " unseen" : ""}`} onClick={() => select(item.key)} onDoubleClick={() => { if (renamable) setRenaming(item.key); }}>
         <Banner session={item} className="session-picture" />
         <span className={`status-dot ${status.dot}`} role="img" aria-label={status.questions ? asked : status.label} title={status.questions ? asked : status.label} />
-        <span><span className="session-label-line"><strong>{item.pinned ? "★ " : ""}{conversationTitle(item)}</strong></span>
+        <span><span className="session-label-line" title={[conversationTitle(item), purpose].filter(Boolean).join("\n\n")}><strong>{item.pinned ? "★ " : ""}{conversationTitle(item)}</strong></span>
           <small className="session-metadata"><span className="session-activity" title={status.title}>
             {status.label}</span>{status.questions > 0 && <><span aria-hidden="true">·</span><span className="session-question" title="The agent asked you something and carries on meanwhile">
             {asked}</span></>}<span aria-hidden="true">·</span><span className="session-folder" title={item.cwd}>{folderName(item.cwd)}</span>
@@ -121,13 +152,22 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
   };
 
   return <Navigation open={open} close={close}>
+    {groups.length > 0 && <div className="group-buttons" role="group" aria-label="List one group">
+      {groups.map(group => <GroupButton key={group.key} group={group} on={group === chosen} faded={!!chosen && group !== chosen}
+        news={group !== chosen && group.items.some(item => needsUser(rowStatus(item, unseen(item))))}
+        computers={computers.filter(computer => computer.connected).map(computer => computer.id ?? "").join(" ")} asked={redrawn}
+        press={() => choose(group === chosen ? "" : group.key)} />)}
+      {chosen && <span className="group-chosen"><span>{chosen.name}</span>
+        <button type="button" className="icon-button" aria-label={`${chosen.name} handbook`} title={`${chosen.name} handbook: what every agent in it reads`}
+          disabled={!connected} onClick={() => setHandbook(true)}><Icon name="book" /></button></span>}
+    </div>}
     <div className="sidebar-actions">
       <button className={`icon-button home-button${homeSelected ? " selected" : ""}`} aria-label="Home" title="Home"
         aria-current={homeSelected ? "page" : undefined} onClick={() => select("home")}>
         <Icon name="home" />
         {host.sessions.some(item => item.home && unseen(item)) && <span className="home-unread" title="New in Home" />}
       </button>
-      <button className="new-chat" aria-label="New conversation" title="New conversation (Ctrl+T)" onClick={() => newConversation()}>
+      <button className="new-chat" aria-label="New conversation" title="New conversation (Ctrl+T)" onClick={() => create()}>
         <Icon name="plus" /> New chat
       </button>
       <button className="resume-chat" title="Resume conversation" aria-label="Resume conversation" onClick={resume}>
@@ -136,13 +176,13 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
     </div>
     <div className="sidebar-scroll">
     <nav className="session-list" aria-label="Computers">
-      {computers.map(computer => <section key={computer.id ?? "local"} aria-label={computer.name}>
+      {computers.filter(computer => !chosen || listed.some(item => item.computer === computer.id)).map(computer => <section key={computer.id ?? "local"} aria-label={computer.name}>
       <div className="computer-heading">
         <button type="button" className="computer-name" aria-expanded={!folded.has(computer.id ?? "local")}
           title={folded.has(computer.id ?? "local") ? `Show ${computer.name}'s conversations` : `Hide ${computer.name}'s conversations`}
           onClick={() => toggleFolded(computer.id ?? "local")}><OsIcon platform={computer.platform} /><strong>{computer.name}</strong>
           {folded.has(computer.id ?? "local") && host.sessions.some(item => item.computer === computer.id) &&
-            <span className="computer-count">{host.sessions.filter(item => !item.home && item.computer === computer.id).length}</span>}
+            <span className="computer-count">{listed.filter(item => item.computer === computer.id).length}</span>}
           <Icon name="chevron" /></button>
         <small title={"latency" in computer && computer.latency !== undefined ? `Connected; round trip to ${computer.name} ${computer.direct ? "directly on this computer" : "through the relay"}: ${computer.latency} ms` : connectionLabel(computer)}>
           <span className={`status-dot ${connectionTone(computer)}`} role="img" aria-label={connectionLabel(computer)} />
@@ -154,7 +194,7 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
           title={computer.remoteDesktop.viewing > 0 ? `Open remote desktop on ${computer.name} (${computer.remoteDesktop.viewing} connected)` : `Open remote desktop on ${computer.name}`}
           disabled={!computer.connected} onClick={() => openRemoteDesktop(computer.id)}><Icon name="computer" /></button>}
         <button className="icon-button computer-create" aria-label={`New agent on ${computer.name}`} title={`New agent on ${computer.name}`}
-          disabled={!computer.connected} onClick={() => newConversation(computer.id)}><Icon name="plus" /></button>
+          disabled={!computer.connected} onClick={() => create(computer.id)}><Icon name="plus" /></button>
       </div>
       {!folded.has(computer.id ?? "local") && <>
       {computer.storageError && <details className="computer-storage-error"><summary><Icon name="warning" />Session save delayed</summary>
@@ -168,13 +208,10 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
       {computer.connection === "upgrade" && <div className="sidebar-hint upgrade-hint"><p>Update this computer and the app. Native conversations are retained.</p>
         <button onClick={() => location.reload()}>Reload app</button></div>}
       {(() => {
-        // Within each group, open ones first.
-        const rows = host.sessions.filter(item => !item.home && item.computer === computer.id)
-          .sort((a, b) => sidebarGroup(a) - sidebarGroup(b) || Number(a.state === "closed") - Number(b.state === "closed")
-            || Number(!!b.pinned) - Number(!!a.pinned) || b.created - a.created);
+        const rows = listed.filter(item => item.computer === computer.id).sort(rowOrder);
         const id = computer.id ?? "local";
-        /** A folded group's heading and rows. Folded away, a conversation still shows while it is open here or has something new. */
-        const group = (rank: number, shown: boolean, toggle: () => void, label: string, what: string) => {
+        /** The heading and rows of those waiting, or closed. Folded away, one still shows while it is open here or has something new. */
+        const resting = (rank: number, shown: boolean, toggle: () => void, label: string, what: string) => {
           const items = rows.filter(item => sidebarGroup(item) === rank);
           if (!items.length) return null;
           return <>
@@ -183,12 +220,14 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
             {(shown ? items : items.filter(item => item.key === selected || unseen(item))).map(item => sessionRow(item, computer))}
           </>;
         };
+        // A group is few enough to list whole.
+        if (chosen) return rows.map(item => sessionRow(item, computer));
         return <>
           {rows.filter(item => sidebarGroup(item) === 0).map(item => sessionRow(item, computer))}
           {moves.filter(item => item.computer === computer.id).map(item => <div className="session-row kept-copy" key={item.id} role="status">
             <span className="kept-copy-name"><strong>{item.title}</strong><small>{item.recovery ? "Recovering a copy…" : "Moving here…"}</small></span></div>)}
-          {group(1, waitingShown.has(id), () => toggleWaiting(id), "Waiting", "conversations a watch or timer will wake")}
-          {group(2, closedRowsShown.has(id), () => toggleClosedRows(id), "Closed", "closed conversations")}
+          {resting(1, waitingShown.has(id), () => toggleWaiting(id), "Waiting", "conversations a watch or timer will wake")}
+          {resting(2, closedRowsShown.has(id), () => toggleClosedRows(id), "Closed", "closed conversations")}
         </>;
       })()}
       {computer.connection !== "upgrade" && !host.sessions.some(item => item.computer === computer.id) &&
@@ -208,6 +247,8 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
       </section>)}
     </nav>
     </div>
+    {handbook && chosen && <GroupHandbook group={chosen.name} computer={computers.find(computer => computer.connected)?.id}
+      redrawn={() => setRedrawn(count => count + 1)} close={() => setHandbook(false)} />}
     <div className="sidebar-bottom">
       {appUpdate && <button className="sidebar-update" title="It loads by itself when this tab has been out of sight for a few minutes."
         onClick={() => location.reload()}><Icon name="update" /><span>New version of Desk: reload</span></button>}

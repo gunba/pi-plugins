@@ -1,4 +1,5 @@
 import { existsSync, realpathSync, rmSync } from "node:fs";
+import { groupName } from "../../../pi-agents/groups.ts";
 import { isControl } from "../shared/controls.ts";
 import type { InputSubmission } from "../shared/inputs.ts";
 import type { WorkerCommand } from "../shared/protocol.ts";
@@ -29,8 +30,10 @@ export async function sessionRoute(core: HostCore, saved: () => SavedSessionInde
 		// Validate everything first: a rejected request must not leave a conversation behind.
 		const model = data.model === undefined ? undefined : string(data.model, 300), reasoning = data.reasoning === undefined ? undefined : string(data.reasoning, 20);
 		const name = data.name === undefined ? undefined : string(data.name, 300).trim();
+		const group = data.group === undefined ? "" : groupName(string(data.group, 200));
 		const key = core.createSession(string(data.cwd, 4000) || core.options.cwd);
 		const managed = core.sessions.get(key);
+		if (managed && group) core.setGroup(managed, group, true);
 		if (managed && (model || reasoning || name)) managed.setup = { ...(model ? { model } : {}), ...(reasoning ? { reasoning } : {}), ...(name ? { name } : {}) };
 		return reply({ key }, 202);
 	}
@@ -144,7 +147,8 @@ export async function sessionRoute(core: HostCore, saved: () => SavedSessionInde
 			managed.view = { ...managed.view, seen: Date.now() };
 		} else {
 			if (managed.worker && data.generation !== managed.view.ui?.generation) throw new StaleGeneration();
-			managed.view = { ...managed.view, pinned: data.pinned === true };
+			if (data.group !== undefined) core.setGroup(managed, groupName(string(data.group, 200)), true);
+			if (data.pinned !== undefined) managed.view = { ...managed.view, pinned: data.pinned === true };
 		}
 		core.persist(true);
 		core.emit({ type: "session", session: managed.view });

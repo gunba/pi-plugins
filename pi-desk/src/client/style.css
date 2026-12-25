@@ -360,6 +360,21 @@ details[open] > summary:before {
 .os-icon { width:19px; height:19px; flex:none; }
 .computer-create { flex:none; width:28px; height:28px; padding:5px; border:0; border-radius:6px; background:transparent; }
 .computer-create:hover:not(:disabled) { background:var(--hover); }
+.group-handbook textarea { min-height:min(46dvh,460px); line-height:1.55; resize:vertical; }
+/* One row of buttons above New chat; the chosen group's name and handbook take what room is left. */
+.group-buttons { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:10px; }
+.group-button { position:relative; flex:none; display:grid; place-items:center; width:40px; height:40px; min-height:0; padding:0; border:0; border-radius:10px;
+  background:var(--hover) center/cover; color:var(--text); font-size:17px; font-weight:650; }
+.group-button:hover { filter:brightness(1.12); }
+.group-button.faded { opacity:.45; }
+.group-button.faded:hover { opacity:.85; }
+.group-button[aria-pressed="true"] { box-shadow:0 0 0 2px var(--sidebar), 0 0 0 4px var(--accent); }
+.group-news { position:absolute; right:-3px; top:-3px; width:11px; height:11px; border:2px solid var(--sidebar); border-radius:50%; background:var(--accent); }
+.group-chosen { display:flex; align-items:center; justify-content:flex-end; gap:4px; flex:1; min-width:0; font-size:14px; font-weight:600; }
+.group-chosen > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.group-redraw { margin-right:auto; }
+.group-naming { display:flex; align-items:center; gap:8px; }
+.group-naming button { flex:none; white-space:nowrap; }
 .computer-remote-active { color:var(--accent); }
 .transcript-scroll { container-type:size; }
 .inline-question { flex:none; margin:12px 28px; padding:16px; border:1px solid var(--border); border-radius:12px; background:var(--surface); max-height:min(42dvh,440px); overflow:hidden; overscroll-behavior:contain; }
@@ -394,8 +409,11 @@ details[open] > summary:before {
 .session-rename { position:absolute; right:31px; top:14px; transform:translateY(-50%); display:grid; place-items:center; min-width:26px; min-height:26px; padding:5px; border-radius:7px; color:var(--muted); opacity:0; pointer-events:none; }
 .session-rename .ui-icon { width:14px; height:14px; }
 .session-rename:hover:not(:disabled) { color:var(--accent); background:var(--surface); }
-.session-row:has(.session-close) .session-label-line { padding-right:26px; }
-.session-row:has(.session-rename) .session-label-line { padding-right:54px; }
+/* Until a row is pointed at, its name has the whole line. */
+@media (hover:hover) and (pointer:fine) {
+  .session-row:has(.session-close):is(:hover, :focus-within) .session-label-line { padding-right:26px; }
+  .session-row:has(.session-rename):is(:hover, :focus-within) .session-label-line { padding-right:54px; }
+}
 .session-rename-form { display:grid; gap:4px; padding:6px 8px; }
 .session-rename-form input { width:100%; margin:0; padding:7px 9px; font-size:13px; }
 .session-close:hover:not(:disabled) { color:var(--danger); background:var(--surface); }
@@ -403,7 +421,6 @@ details[open] > summary:before {
   .session-close { opacity:1; pointer-events:auto; min-width:40px; min-height:40px; right:2px; top:50%; }
   /* Touch renames from the conversation's own title, so the name keeps the room. */
   .session-row .icon-button.session-rename { display:none; }
-  .session-row:has(.session-close) .session-label-line { padding-right:0; }
   .session-row:has(.session-close) .session-item { padding-right:44px; }
 }
 .session-item {

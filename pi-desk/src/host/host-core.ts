@@ -78,6 +78,8 @@ export interface HostCore {
 	inputEvent(managed: ManagedSession): void;
 	drainInputs(managed: ManagedSession): void;
 	attachments(key: string): Attachments;
+	/** Puts a conversation in a group, or with "" in none, saves that, and tells browsers and the agents. chosen: the user did. */
+	setGroup(managed: ManagedSession, group: string, chosen?: boolean): void;
 	/** Re-read the agent directory the app shows, and tell browsers and the other computers when it changed. */
 	refreshParties(): void;
 	/** Ends an agent's watches, here and those it asked for elsewhere, without telling it: its conversation is gone from here (watches.ts). */

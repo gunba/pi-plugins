@@ -18,7 +18,9 @@ import { partyForkPoint } from "./fork.ts";
 import { partyDelivery } from "./availability.ts";
 import { providePrimaryAgents, rememberAgentLabels, type PrimaryAgents } from "./primary.ts";
 import { readHandbookFile } from "../pi-handbook/src/file.ts";
-import { provideHandbookReader } from "../pi-handbook/src/peers.ts";
+import { groupHandbookFile, readGroupHandbook } from "../pi-handbook/src/group.ts";
+import { provideHandbookPeers } from "../pi-handbook/src/peers.ts";
+import { groupName } from "./groups.ts";
 import { PROGRAM_AGENT, type ProgramAgent } from "../pi-tools/saved.ts";
 
 export const PARTY_MESSAGE = "pi-party/message";
@@ -107,6 +109,7 @@ export default function party(pi: ExtensionAPI): void {
 			: partyDelivery(peer, !!peer.delivery && state !== "offline", state);
 		return {
 			id: peer.session, handle: handles.get(peer.session) ?? peer.label, computer: peer.computer ?? null, label: peer.label, description: peer.description, cwd: peer.cwd,
+			...(peer.group_name ? { group: peer.group_name } : {}),
 			kind: peer.kind, self: peer.session === session, state, ...delivery, ...(state === "offline" ? { resumable } : {}),
 		};
 	};
@@ -138,8 +141,17 @@ export default function party(pi: ExtensionAPI): void {
 		try { return (await operations().wait(request.id, signal)).result?.text ?? `${name} has no handbook.`; }
 		catch (error) { throw Error((error instanceof Error ? error.message : String(error)).replace(/ Receipt: \S+$/, "")); }
 	};
-	// A managed child shares its conversation's process, and its own reader would stop working when it ends.
-	if (!isManagedChild(pi)) provideHandbookReader(readHandbook);
+	/** What the handbook says this conversation is for, given to the directory once the conversation is registered. */
+	let purpose: { text: string; earlier: readonly string[] } | undefined;
+	const describe = () => {
+		const self = purpose && member(), text = purpose?.text.slice(0, 1600);
+		if (!self || self.owner !== owner || !text || self.description === text) return;
+		if (self.description && !purpose!.earlier.some(item => item.slice(0, 1600) === self.description)) return;
+		store!.profile(session, owner, text); signal();
+	};
+	// A managed child shares its conversation's process, and what it provided would stop working when it ends.
+	if (!isManagedChild(pi)) provideHandbookPeers({ read: readHandbook, group: () => member()?.group_name ?? "",
+		describe: (text, earlier) => { purpose = { text, earlier }; safely(describe); } });
 	const publish = () => {
 		const self = member();
 		if (!self || self.owner !== owner || !store) { chat?.close(); remote?.close(); remote = undefined; source?.set(undefined); return; }
@@ -257,6 +269,7 @@ export default function party(pi: ExtensionAPI): void {
 			}
 			if (!child) { armed = true; database().setDelivery(session, owner, armed); }
 			database().admit(session, owner, deliveredPartyIds(ctx!.sessionManager.getBranch()));
+			describe();
 			bindRemote();
 			startTransport(); publish();
 		});
@@ -490,7 +503,7 @@ export default function party(pi: ExtensionAPI): void {
 		},
 	};
 	// Rarely used tools are loaded with tool_search when needed rather than declared in every request.
-	const AGENTS = { exposure: "deferred" as const, namespace: { name: "agents", description: "Move this conversation to another of Jordan's computers." } };
+	const AGENTS = { exposure: "deferred" as const, namespace: { name: "agents", description: "Move this conversation to another of Jordan's computers; put agents in groups." } };
 	pi.registerTool({
 		name: "agent_move", label: "Move to another computer", ...AGENTS,
 		description: "When Jordan asks, move this conversation to another of his computers. Your turn ends; you continue there from note. Files stay here.",
@@ -506,6 +519,43 @@ export default function party(pi: ExtensionAPI): void {
 			// The move waits for this turn to end: stopping now lets it go at once.
 			return { ...result({ moving: true, computer, cwd: params.cwd ?? "its home folder",
 				next: "This conversation stops here now and continues there from your note. If the move fails, you are told here." }), terminate: true };
+		},
+	});
+	pi.registerTool({
+		name: "agent_group", label: "Group agents", ...AGENTS,
+		description: "Put agents in a group, or with an empty group take them out. A group has a button in Desk's sidebar that lists only its agents, whichever computers they run on; "
+			+ "they share a handbook, and an agent that one of them starts joins it. Without group, lists the conversations in the sidebar with their groups. "
+			+ "Only when Jordan asks, or in Home's sorting job.",
+		parameters: Type.Object({ group: Type.Optional(Type.String({ description: "Its name, such as Tax; a new name makes a new group." })),
+			asked: Type.Optional(Type.Boolean({ description: "Jordan asked for this himself: sorting then leaves these agents where he put them." })),
+			agents: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { minItems: 1, maxItems: 50, description: "Names or IDs from agent_list. Default: you." })) }),
+		async execute(_id, params, abort) {
+			const acting = actor("change groups"), store = database();
+			if (params.group === undefined) {
+				const lists = await Promise.all([{ id: "local", name: hostname(), state: "connected" }, ...store.computers()].map(async computer => {
+					const heading = `${computer.name ?? computer.id}:`;
+					if (computer.state !== "connected" || computer.id !== "local" && !store.computerSupports(computer.id, "group")) return `${heading} offline, or its Desk is too old for groups`;
+					try { return `${heading}\n${(await operations().wait(operations().queue(store, ...acting, { kind: "groups", computer: computer.id }).id, abort)).result?.text || "nothing"}`; }
+					catch (error) { return `${heading} ${error instanceof Error ? error.message : String(error)}`; }
+				}));
+				const text = "One conversation a line: ID; name; state; folder; group (chosen by Jordan: leave it); what it does.\n" + lists.join("\n");
+				return { content: [{ type: "text" as const, text }], details: {}, structuredContent: { text } };
+			}
+			const group = groupName(params.group);
+			const peers = params.agents?.map(name => name === session ? store.member(session)! : store.peer(session, name)) ?? [store.member(session)!];
+			const handles = store.handles(), done: string[] = [], failed: string[] = [];
+			await Promise.all(peers.map(async peer => {
+				const computer = peer.computer ?? "local", name = handles.get(peer.session) ?? peer.label;
+				try {
+					if (computer !== "local" && !store.computerOnline(computer)) throw Error("its computer is offline.");
+					if (computer !== "local" && !store.computerSupports(computer, "group")) throw Error("its computer's Desk is too old for groups; it updates itself.");
+					await operations().wait(operations().queue(store, ...acting, { kind: "group", computer, session: nativeId(peer.session), group, asked: params.asked === true }).id, abort);
+					done.push(name);
+				} catch (error) { failed.push(`${name}: ${(error instanceof Error ? error.message : String(error)).replace(/ Receipt: \S+$/, "")}`); }
+			}));
+			if (!done.length) throw Error(failed.join(" "));
+			return result({ group: group || null, agents: done, ...(failed.length ? { failed } : {}),
+				...(group ? { handbook: groupHandbookFile(getAgentDir(), group), handbookText: readGroupHandbook(getAgentDir(), group) || "(empty)" } : {}) });
 		},
 	});
 	pi.registerMessageRenderer(PARTY_MESSAGE, renderPartyNotice);

@@ -1,4 +1,4 @@
-import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, type ExtensionAPI, type ExtensionContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type, type Static } from "typebox";
 import { SIDE_REQUEST_HEADER } from "../../pi-compaction-context/extensions/brief.ts";
@@ -8,7 +8,8 @@ import { getPresentation, type Presentation, type UiAction, type UiValue, type U
 import { isManagedChild } from "../../pi-work-coordination/index.ts";
 import { CHANGE_ENTRY, PUBLISHED_ENTRY, applyChange, emptyState, foldBranch, lastPublished, live, normal, quotes,
 	type Actor, type Change, type Draft, type Op, type State } from "../src/domain.ts";
-import { handbookReader } from "../src/peers.ts";
+import { groupSection } from "../src/group.ts";
+import { handbookPeers } from "../src/peers.ts";
 import { ENTRY_LIMIT, SECTION_TAG, fullText, sectionText, viewData } from "../src/render.ts";
 
 /** Paths as given, and the items of a list an agent sent as one JSON text: '["a.ts", "b.ts"]' was saved as one path. */
@@ -162,7 +163,10 @@ class Handbook {
 	}
 
 	private section(ctx: ExtensionContext): string | undefined {
-		const text = sectionText(this.state);
+		let shared = "";
+		try { const group = handbookPeers()?.group(); if (group) shared = groupSection(getAgentDir(), group); }
+		catch { return this.published || undefined; /* Locked while it is replaced, say: the model keeps what it has. */ }
+		const text = [sectionText(this.state), shared].filter(Boolean).join("\n\n");
 		if (text !== (this.published ?? "") && this.mayPublish(ctx)) {
 			this.published = text; this.publishedAt = Date.now(); this.compacted = false; this.userChanged = false;
 			this.pi.appendEntry(PUBLISHED_ENTRY, { text });
@@ -257,9 +261,9 @@ class Handbook {
 	private async tool(params: Params, signal?: AbortSignal): Promise<string> {
 		const state = this.state, text = params.text?.trim();
 		if (params.action === "read" && params.agent?.trim()) {
-			const read = handbookReader();
-			if (!read) throw new Error("Other agents' handbooks can be read only in Desk, with agent messaging loaded.");
-			return await read(params.agent.trim(), signal);
+			const peers = handbookPeers();
+			if (!peers) throw new Error("Other agents' handbooks can be read only in Desk, with agent messaging loaded.");
+			return await peers.read(params.agent.trim(), signal);
 		}
 		if (params.action === "read") return fullText(state);
 		if (params.action === "purpose") {
@@ -311,8 +315,10 @@ class Handbook {
 
 	private refresh(): void {
 		const ctx = this.ctx;
-		if (!ctx || !this.remote || this.stopping || !this.topLevel) return;
+		if (!ctx || this.stopping || !this.topLevel) return;
 		const state = this.state, entries = [...state.entries.values()];
+		if (state.purpose) handbookPeers()?.describe(state.purpose.text, state.log.flatMap(item => item.was ?? []));
+		if (!this.remote) return;
 		const active = entries.filter(entry => entry.status === "active"), waiting = entries.filter(entry => entry.status === "pending").length;
 		const instructions = active.filter(entry => entry.kind === "instruction").length;
 		const data = viewData(state, {

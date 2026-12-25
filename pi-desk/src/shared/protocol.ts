@@ -208,6 +208,10 @@ export interface SessionView {
 	name?: string;
 	title?: string;
 	pinned?: boolean;
+	/** The user's name for the agents it belongs with (pi-agents/groups.ts); the sidebar can list one group alone. */
+	group?: string;
+	/** The user chose that group, or none, himself: an agent sorting conversations leaves it. */
+	groupChosen?: boolean;
 	interrupted?: boolean;
 	/** The agent was working when the catalog was last saved; read back only for a conversation that didn't close. */
 	working?: boolean;

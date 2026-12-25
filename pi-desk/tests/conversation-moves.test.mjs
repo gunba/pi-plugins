@@ -45,7 +45,7 @@ test("only explicit recovery opens an offline copy, with fresh identity and no r
 	let copies = 0;
 	const teleport = { copyLocal() { copies++; return { file }; }, record: () => assert.fail("recovery retired the original") };
 	const core = { options: { agentDir: dir, sessionDir: dir }, createSession: (_, path) => path };
-	const moves = new ConversationMoves(core, { self: () => "here", network: () => ({ computers: () => [] }), teleport: () => teleport });
+	const moves = new ConversationMoves(core, { self: () => "here", parties: () => undefined, network: () => ({ computers: () => [] }), teleport: () => teleport });
 	await assert.rejects(moves.move("away", "original", dir), /original computer must be online/);
 	assert.equal(copies, 0);
 	const { key } = await moves.recover("away", "original", "here", dir);

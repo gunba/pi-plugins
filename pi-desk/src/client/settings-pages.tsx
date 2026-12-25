@@ -2,8 +2,10 @@ import { useState, type ReactNode } from "react";
 import type { UiAction, UiDetails } from "../../../pi-ui/index.ts";
 import type { SessionView, ViewSnapshot, WorkerCommand } from "../shared/protocol.ts";
 import type { WatchSummary } from "../shared/watches.ts";
+import { GROUP_NAME_LIMIT, groupKey } from "../../../pi-agents/groups.ts";
 import { api } from "./connection.ts";
 import { DetailsView } from "./details-view.tsx";
+import { conversationGroups, type ConversationGroup } from "./groups.tsx";
 import { ModelPicker } from "./model-picker.tsx";
 import { VersionBanner } from "./conversation-version.tsx";
 import { Icon } from "./icons.tsx";
@@ -77,6 +79,7 @@ export function ConversationPage({ section, choose, session, computer, host, vie
 			<section className="settings-group">
 				<Row label="Pinned"><input type="checkbox" role="switch" aria-label="Pin conversation" checked={!!session.pinned} disabled={!connected}
 					onChange={event => run(api(`/sessions/${session.key}/metadata`, { generation: ui?.generation, pinned: event.target.checked }))} /></Row>
+				<GroupRow session={session} groups={conversationGroups(host.sessions)} connected={connected} run={run} />
 				<BannerRow session={session} connected={connected} run={run} />
 				<Row label="Computer"><span>{computer?.name ?? host.name}</span>
 					{move && <button className="quiet-action" disabled={busy} onClick={move}>Move…</button>}</Row>
@@ -113,6 +116,24 @@ export function ConversationPage({ section, choose, session, computer, host, vie
 			<p className="muted empty-activity">No recent activity.</p>
 		</>}
 	</div>;
+}
+
+/** The group the conversation is in: one there is, a new one, or none. */
+function GroupRow({ session, groups, connected, run }: { session: WorkspaceSession; groups: ConversationGroup[]; connected: boolean; run: (work: Promise<unknown>) => void }) {
+	const [naming, setNaming] = useState<string>();
+	// A Desk from before groups takes a change without `pinned` as unpinning it.
+	const save = (group: string) => run(api(`/sessions/${session.key}/metadata`, { generation: session.ui?.generation, pinned: !!session.pinned, group }));
+	return <Row label="Group" hint="A group has a button at the top of the sidebar that lists only its conversations, whichever computers they run on. They share a handbook, and an agent that one of them starts joins the group.">
+		{naming === undefined ? <select aria-label="Group" value={session.group ? groupKey(session.group) : ""} disabled={!connected}
+			onChange={event => { const value = event.target.value; if (value === "+") setNaming(""); else save(groups.find(group => group.key === value)?.name ?? ""); }}>
+			<option value="">None</option>
+			{groups.map(group => <option key={group.key} value={group.key}>{group.name}</option>)}
+			<option value="+">New group…</option>
+		</select> : <form className="group-naming" onSubmit={event => { event.preventDefault(); if (naming.trim()) save(naming); setNaming(undefined); }}>
+			<input autoFocus aria-label="Name of the new group" placeholder="Such as Tax" maxLength={GROUP_NAME_LIMIT} value={naming} onChange={event => setNaming(event.target.value)}
+				onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setNaming(undefined); } }} />
+			<button className="quiet-action">Create</button></form>}
+	</Row>;
 }
 
 /** The conversation's banner, drawn from its name by its computer with that computer's ChatGPT sign-in, and a new one on asking. */
