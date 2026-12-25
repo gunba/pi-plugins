@@ -190,6 +190,9 @@ export interface SessionView {
 	finished?: number;
 	/** When someone last looked at it, on any device. */
 	seen?: number;
+	/** How many messages the user has written in it, which orders the list, and how much of its file they were counted in
+	 * (host session-files.ts countWritten). */
+	written?: { messages: number; bytes: number };
 	/** The model and reasoning it last ran with, kept while it isn't running; Pi resumes it with them. */
 	lastModel?: { provider: string; id: string; name: string; thinking?: string };
 	/** Native state; presentation data is carried once in ui below. */

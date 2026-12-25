@@ -198,7 +198,10 @@ including during startup. Its confirmation identifies the worker and outstanding
 work. Closing stops that worker and removes the session from the workspace;
 its native history remains available in **Resume conversation**. The sidebar
 lists open sessions, including interrupted sessions awaiting an explicit Resume,
-not every previously opened conversation. Native Pi
+not every previously opened conversation. Pinned ones come first, then those the user
+has written the most messages in (`SessionView.written`), so the main conversations keep
+their places. Each computer counts them in the conversations' files, reading only what
+was added since the last count. Native Pi
 messages still queued for delivery are discarded; unresolved host admissions
 remain available for review. A host restart restores
 session references and marks interrupted sessions; it does not replay browser
@@ -212,7 +215,7 @@ conversation, which then starts on it; other messages wait until it runs again.
 
 **Groups** gather conversations about the same work, whichever computers they run on. The user makes them, with the **+** beside
 their buttons above **New chat** or in **Settings → General → Group**. A pressed button lists only that group's conversations, none
-of them folded away, and pressed again, all of them. A dot on a button says that something in that group needs the user.
+of them folded away, closed ones last, starting with the computer its main one is on; pressed again, all of them. A dot on a button says that something in that group needs the user.
 
 Conversations join and leave by themselves: each agent reads which groups there are and uses `agent_group` as its work fits, but
 can't make one. A conversation started while a group is chosen joins it, as does an agent started by one in the group, and one
@@ -537,8 +540,8 @@ own action lock, so a launch dialog does not block another agent's controls.
 
 **Home** shows Jordan's tasks and live work on one page. It includes
 conversations waiting for answers or approvals, working agents and blocked
-plans. There is no separate task list: requests to add, finish, reschedule or
-rearrange work go to Home's Terra conversation, which keeps the tasks file.
+plans. There is no separate task list: Jordan changes the tasks file on the page
+himself, or asks Home's Terra conversation, which keeps it.
 
 The workspace server keeps Home. Remote live-work snapshots are sent when their status changes, not on token
 deltas; disconnected computers are labelled as last-known state.

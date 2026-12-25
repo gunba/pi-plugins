@@ -1,4 +1,5 @@
-import { closeSync, existsSync, openSync, readSync, readFileSync } from "node:fs";
+import { closeSync, createReadStream, existsSync, openSync, readSync, readFileSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { SessionView } from "../shared/protocol.ts";
 import { atomicJson } from "../../manage/store.ts";
@@ -16,6 +17,27 @@ export function readSessionHeader(file: string): { cwd: string; id: string } {
 		const text = buffer.subarray(0, readSync(fd, buffer)).toString("utf8");
 		return parseSessionHeader(text);
 	} finally { closeSync(fd); }
+}
+
+const USER_MESSAGE = Buffer.from('"message":{"role":"user"');
+/**
+ * Counts the messages the user has written in a conversation, reading its file from where `known` stopped. It looks for
+ * the bytes that begin a user's message, which quoted text can't contain because its quotes are escaped: parsing isn't
+ * needed, and a gigabyte takes about a second.
+ */
+export async function countWritten(file: string, known?: SessionView["written"]): Promise<NonNullable<SessionView["written"]>> {
+	const { size } = await stat(file);
+	// A file shorter than what was counted is another one, such as an earlier copy put back.
+	const from = known && known.bytes <= size ? known : { messages: 0, bytes: 0 };
+	if (from.bytes === size) return from;
+	let { messages } = from, tail = Buffer.alloc(0);
+	// Reads overlap by one byte less than what they look for, so one that ends inside it loses nothing.
+	for await (const chunk of createReadStream(file, { start: Math.max(0, from.bytes - USER_MESSAGE.length + 1), end: size - 1, highWaterMark: 1 << 20 })) {
+		const text = Buffer.concat([tail, chunk as Buffer]);
+		for (let at = text.indexOf(USER_MESSAGE); at >= 0; at = text.indexOf(USER_MESSAGE, at + USER_MESSAGE.length)) messages++;
+		tail = text.subarray(1 - USER_MESSAGE.length);
+	}
+	return { messages, bytes: size };
 }
 
 /** A worker that reconnects reports its own outcomes; a replacement cannot finish the previous worker's controls. */
@@ -50,7 +72,7 @@ export class SessionCatalog {
 			title: view.snapshot?.title ?? view.title,
 			leaf: view.snapshot ? view.snapshot.leaf : view.leaf,
 			...(view.home ? { home: true } : {}), pinned: view.pinned, ...(view.group ? { group: view.group } : {}), ...(view.groupChosen ? { groupChosen: true } : {}), interrupted: view.interrupted, error: view.error, kept: view.kept, ...(view.moved ? { moved: view.moved } : {}), ...(view.wakes ? { wakes: view.wakes } : {}),
-			...(view.snapshot?.activity === "running" ? { working: true } : {}), ...(view.resumedAt ? { resumedAt: view.resumedAt } : {}), ...(view.signIn ? { signIn: view.signIn } : {}), ...(view.watching ? { watching: true } : {}), ...(view.watchEvery ? { watchEvery: view.watchEvery } : {}), ...(view.asleep ? { asleep: view.asleep } : {}), ...(view.waiting ? { waiting: view.waiting } : {}), ...(view.questions ? { questions: view.questions } : {}), ...(view.lastModel ? { lastModel: view.lastModel } : {}), ...(view.createdBy ? { createdBy: view.createdBy } : {}), ...(view.finished ? { finished: view.finished } : {}), ...(view.seen ? { seen: view.seen } : {}),
+			...(view.snapshot?.activity === "running" ? { working: true } : {}), ...(view.resumedAt ? { resumedAt: view.resumedAt } : {}), ...(view.signIn ? { signIn: view.signIn } : {}), ...(view.watching ? { watching: true } : {}), ...(view.watchEvery ? { watchEvery: view.watchEvery } : {}), ...(view.asleep ? { asleep: view.asleep } : {}), ...(view.waiting ? { waiting: view.waiting } : {}), ...(view.questions ? { questions: view.questions } : {}), ...(view.lastModel ? { lastModel: view.lastModel } : {}), ...(view.createdBy ? { createdBy: view.createdBy } : {}), ...(view.finished ? { finished: view.finished } : {}), ...(view.seen ? { seen: view.seen } : {}), ...(view.written ? { written: view.written } : {}),
 			controls: view.controls, activation: view.activation,
 		}));
 		atomicJson(this.file, { version: 1, sessions: records }, { compact: true });

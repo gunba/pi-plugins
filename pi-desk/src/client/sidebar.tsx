@@ -20,11 +20,13 @@ import { Navigation } from "./surfaces.tsx";
 import { conversationTitle, folderName, type Computer, type WorkspaceState } from "./workspace.ts";
 
 /**
- * A section's order: conversations at work or waiting for the user, then those a watch wakes, then closed ones; in each,
- * pinned ones first and then the newest.
+ * A list's order: pinned conversations first, then those the user has written in most, so that the main ones lead and
+ * nothing moves as conversations start and stop work. Among equals, such as new ones, the newest is first.
  */
-const rowOrder = (a: SessionView, b: SessionView) => sidebarGroup(a) - sidebarGroup(b) || Number(a.state === "closed") - Number(b.state === "closed")
-  || Number(!!b.pinned) - Number(!!a.pinned) || b.created - a.created;
+const rowOrder = (a: SessionView, b: SessionView) => Number(!!b.pinned) - Number(!!a.pinned)
+  || (b.written?.messages ?? 0) - (a.written?.messages ?? 0) || b.created - a.created;
+/** A group's, which lists its conversations whole: the same, with closed ones after the rest. */
+const groupOrder = (a: SessionView, b: SessionView) => Number(sidebarGroup(a) === 2) - Number(sidebarGroup(b) === 2) || rowOrder(a, b);
 
 /** Computers whose section, or one of its folded parts, has been toggled; kept per browser under `key`. */
 function useComputerSet(key: string): [Set<string>, (id: string) => void] {
@@ -105,7 +107,9 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
   const [filter, setFilter] = useState(() => localStorage.getItem("pi-desk-group") ?? "");
   const groups = conversationGroups(host), chosen = groups.find(group => group.key === filter);
   const choose = (key: string) => { setFilter(key); localStorage.setItem("pi-desk-group", key); };
-  const listed: WorkspaceState["sessions"] = chosen?.items ?? host.sessions.filter(item => !item.home);
+  const listed: WorkspaceState["sessions"] = chosen ? [...chosen.items].sort(groupOrder) : host.sessions.filter(item => !item.home).sort(rowOrder);
+  // A group shows only the computers its conversations are on, starting with that of its first one.
+  const shownComputers = chosen ? [...new Set(listed.map(item => item.computer))].flatMap(id => computers.filter(computer => computer.id === id)) : computers;
   const [handbook, setHandbook] = useState(false), [redrawn, setRedrawn] = useState(0);
   /** Opens "New conversation", in the chosen group; on New chat, where most of that group runs unless one of its conversations is open. */
   const create = (computer?: string) => {
@@ -178,7 +182,7 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
     <div className="sidebar-scroll">
     <nav className="session-list" aria-label="Computers">
       {chosen && !listed.length && <p className="group-empty muted">No conversations in {chosen.name} yet. New chats you start here join it, and others join by themselves when their work fits.</p>}
-      {computers.filter(computer => !chosen || listed.some(item => item.computer === computer.id)).map(computer => <section key={computer.id ?? "local"} aria-label={computer.name}>
+      {shownComputers.map(computer => <section key={computer.id ?? "local"} aria-label={computer.name}>
       <div className="computer-heading">
         <button type="button" className="computer-name" aria-expanded={!folded.has(computer.id ?? "local")}
           title={folded.has(computer.id ?? "local") ? `Show ${computer.name}'s conversations` : `Hide ${computer.name}'s conversations`}
@@ -210,7 +214,7 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
       {computer.connection === "upgrade" && <div className="sidebar-hint upgrade-hint"><p>Update this computer and the app. Native conversations are retained.</p>
         <button onClick={() => location.reload()}>Reload app</button></div>}
       {(() => {
-        const rows = listed.filter(item => item.computer === computer.id).sort(rowOrder);
+        const rows = listed.filter(item => item.computer === computer.id);
         const id = computer.id ?? "local";
         /** The heading and rows of those waiting, or closed. Folded away, one still shows while it is open here or has something new. */
         const resting = (rank: number, shown: boolean, toggle: () => void, label: string, what: string) => {

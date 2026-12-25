@@ -5,7 +5,7 @@ import { useConfirmation } from "./confirmation.tsx";
 import type { HomeWatch, HomeWork } from "../shared/home.ts";
 import { wakeLabel } from "./activity.ts";
 import { markdownPlugins, markdownUrl } from "./markdown-links.ts";
-import { columnEnd, locate, parseItem, shownText, subtreeEnd, withAdded, withShift, withText } from "./home-lines.ts";
+import { headingLevel, lastUnder, locate, parseItem, shownText, subtreeEnd, withAdded, withHeading, withoutNotes, withShift, withText } from "./home-lines.ts";
 
 /** A run of the page's lines: line is the file line (from 1) of the body's first line, end its last. */
 interface Part { body: string; line: number; end: number }
@@ -14,8 +14,7 @@ interface Part { body: string; line: number; end: number }
  * parts keep their line breaks, so each shown line has its file line and a change on the page goes to the right line.
  */
 function sections(page: string): { lead: Part; columns: (Part & { title: string; heading: number })[] } {
-	// Notes the agent keeps for itself sit in HTML comments, which the page doesn't show.
-	const lines = page.replace(/<!--[\s\S]*?-->/g, comment => "\n".repeat(comment.split("\n").length - 1)).split("\n");
+	const lines = withoutNotes(page).split("\n");
 	const columns: (Part & { title: string; heading: number })[] = [], lead: Part = { body: "", line: 1, end: 0 };
 	let fence = false, titled = false;
 	lines.forEach((text, index) => {
@@ -51,9 +50,10 @@ const WAKES = 16;
 const TASK = /^(\s*(?:[-*+]|\d+[.)])\s+)\[([ xX])\]/;
 
 /**
- * The line Jordan is writing in place: new text for the item on line at (edit), or a new item after that item's subtree,
- * beside it or beneath it when child (add). original is that line as it read, by which it is found again when lines
- * above it change meanwhile; id names one line's writing while its text changes.
+ * The line Jordan is writing in place: new text for the item or heading on line at (edit), or a new item (add), after
+ * that item's subtree, beside it or beneath it when child, or right under that heading. original is that line as it
+ * read, by which it is found again when lines above it change meanwhile; id names one line's writing while its text
+ * changes.
  */
 interface Open { id: number; kind: "edit" | "add"; at: number; original: string; text: string; initial?: string; child?: boolean; task?: boolean }
 /** How writing a line ends: kept, kept with the next line started, moved in or out, or dropped. */
@@ -119,7 +119,7 @@ function LineEditor({ open }: { open: Open }) {
 		{open.kind === "add" && <button type="button" className={"home-line-kind" + (open.task ? " task" : "")} aria-label={open.task ? "Make it a note" : "Make it a task"}
 			title={open.task ? "A task · click for a note" : "A note · click for a task"} onMouseDown={event => event.preventDefault()}
 			onClick={() => { stay(); edit.update(open.id, { task: !open.task }); field.current?.focus(); }} />}
-		<textarea ref={field} className="home-line-editor" rows={1} value={open.text} aria-label={open.kind === "add" ? "New line" : "Edit line"}
+		<textarea ref={field} className="home-line-editor" rows={1} value={open.text} aria-label={open.kind === "add" ? "New line" : headingLevel(open.original) ? "Edit heading" : "Edit line"}
 			placeholder={open.kind === "add" ? (open.task ? "New task" : "Note") : undefined}
 			onChange={event => edit.update(open.id, { text: event.target.value })}
 			// Moving to the field's own control is not leaving it.
@@ -136,6 +136,9 @@ function LineEditor({ open }: { open: Open }) {
 			}} />
 	</span>;
 }
+
+/** A new item's field, in the place the item takes. */
+const NewItem = ({ open }: { open: Open }) => <li className={"home-new-line" + (open.task ? " task-list-item" : "")}><LineEditor key={open.id} open={open} /></li>;
 
 type Parts = ReturnType<typeof Children.toArray>;
 const isList = (child: unknown) => isValidElement(child) && (child.type === "ul" || child.type === "ol");
@@ -173,7 +176,7 @@ function Item({ node, children, className }: ComponentProps<"li"> & ExtraProps) 
 		if (editing && own(event) && !(event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement)) event.preventDefault();
 	};
 	const parts = Children.toArray(children);
-	const added = adding && <li key="home-new-line" className={"home-new-line" + (adding.task ? " task-list-item" : "")}><LineEditor key={adding.id} open={adding} /></li>;
+	const added = adding && <NewItem key="home-new-line" open={adding} />;
 	const body = <ItemContext.Provider value={first}><li className={(className ?? "") + (item ? " home-editable" : "")} onClick={begin} onMouseDown={keep}>
 		{editing ? <>{checkbox(parts)}<LineEditor key={editing.id} open={editing} />{parts.filter(isList)}</> : children}
 		{adding?.child && <ul>{added}</ul>}
@@ -197,14 +200,17 @@ function Item({ node, children, className }: ComponentProps<"li"> & ExtraProps) 
 	return adding && !adding.child ? <>{body}{added}</> : body;
 }
 /**
- * The page's lines without the category whose heading is on file line `first`: the heading and the lines under it, up
- * to the next heading, apart from the notes Home keeps in HTML comments. Also how many list items went with it.
+ * The page's lines without the category or column whose heading is on file line `first`: the heading and the lines under
+ * it, up to the next heading of its level or above, apart from the notes Home keeps in HTML comments. Also how many list
+ * items went with it.
  */
 export function withoutCategory(lines: readonly string[], first: number): { lines: string[]; items: number } {
+	const level = headingLevel(lines[first - 1]);
 	let end = first, fence = false;
 	for (; end < lines.length; end++) {
 		if (/^\s*(```|~~~)/.test(lines[end]!)) fence = !fence;
-		if (!fence && /^#{1,3}\s/.test(lines[end]!)) break;
+		const next = fence ? 0 : headingLevel(lines[end]);
+		if (next && next <= level) break;
 	}
 	const kept: string[] = [];
 	let items = 0, comment = false;
@@ -217,28 +223,65 @@ export function withoutCategory(lines: readonly string[], first: number): { line
 	});
 	return { lines: kept, items };
 }
-function Category({ node, children }: ComponentProps<"h3"> & ExtraProps) {
-	const column = useContext(ColumnContext), shared = useContext(EditContext), line = useContext(LineContext);
-	// Only a column's categories are changed here; the text above the columns is changed with Edit page.
-	const edit = column ? shared : undefined;
-	const start = node?.position?.start.line, first = start === undefined ? undefined : line + start - 1;
-	const confirmation = useConfirmation(`home-category:${first}`);
+/** Opens a new line under the heading on file line `line`, after what it holds. */
+function addUnder(edit: Editing, line: number): void {
+	const original = edit.lines[line - 1] ?? "", settled = edit.settle(line), lines = edit.current(), at = locate(lines, original, settled.line);
+	if (at === undefined || edit.writing()) return;
+	const after = lastUnder(lines, at), item = parseItem(lines[after - 1]);
+	edit.write({ id: ++writes, kind: "add", at: after, original: lines[after - 1]!, text: "", task: !item || item.task !== undefined });
+}
+/** Adds a category at the end of the column on file line `column`, or without one a column to the page; then its first task, going on. */
+function addHeading(edit: Editing, text: string, on: boolean, column?: number): boolean {
+	const original = column === undefined ? undefined : edit.lines[column - 1] ?? "", settled = edit.settle(column ?? 1), lines = edit.current();
+	const at = original === undefined ? undefined : locate(lines, original, settled.line);
+	const added = original !== undefined && at === undefined ? undefined : withHeading(lines, text, at);
+	if (!added) return false;
+	void edit.apply(added.lines, text);
+	if (on && !edit.writing()) edit.write({ id: ++writes, kind: "add", at: added.at, original: added.lines[added.at - 1]!, text: "", task: true });
+	return true;
+}
+/**
+ * A column's heading (h2) or a category's in it (h3), on file line `line`. Jordan writes it in place, starts a task under
+ * a category's, and deletes either with what it holds.
+ */
+function Heading({ tag: Tag, line, children }: { tag: "h2" | "h3"; line: number; children: ReactNode }) {
+	const edit = useContext(EditContext), what = Tag === "h2" ? "column" : "category";
+	const original = edit?.lines[line - 1] ?? "", name = shownText(original.replace(/^#+\s*/, ""))?.shown;
+	const open = edit?.at === line ? edit.open : undefined;
+	const confirmation = useConfirmation(`home-${what}:${line}`);
+	const begin = (event: MouseEvent<HTMLElement>) => {
+		if (!edit || !name || open?.kind === "edit" || (event.target as HTMLElement).closest("a, input, button, textarea") || !window.getSelection()?.isCollapsed) return;
+		const settled = edit.settle(line), at = locate(edit.current(), original, settled.line);
+		if (at !== undefined && !edit.writing()) edit.write({ id: ++writes, kind: "edit", at, original, text: name, initial: name });
+	};
 	const remove = async () => {
-		if (!edit || first === undefined) return;
-		const heading = edit.lines[first - 1]!, name = heading.replace(/^#+\s*/, ""), { line } = edit.settle(first);
-		const before = edit.current(), at = locate(before, heading, line), { items } = at === undefined ? { items: 0 } : withoutCategory(before, at);
-		// An empty category goes at once; one with tasks only once Jordan has seen what goes with it.
-		if (items && !await confirmation.request({ title: "Delete this category?", context: name, accept: "Delete",
+		if (!edit) return;
+		const settled = edit.settle(line), before = edit.current(), at = locate(before, original, settled.line);
+		const { items } = at === undefined ? { items: 0 } : withoutCategory(before, at);
+		// An empty one goes at once; one with tasks only once Jordan has seen what goes with it.
+		if (items && !await confirmation.request({ title: `Delete this ${what}?`, context: name ?? "", accept: "Delete",
 			body: <p>Its {items === 1 ? "task goes" : `${items} tasks go`} with it.</p> })) return;
-		// The page can change while he decides: the category is found again in the lines as they are then.
-		const lines = edit.current(), now = locate(lines, heading, at ?? first);
+		// The page can change while he decides: the heading is found again in the lines as they are then.
+		const lines = edit.current(), now = locate(lines, original, at ?? line);
 		if (now !== undefined) void edit.apply(withoutCategory(lines, now).lines);
 	};
-	return <h3>{children}
-		{edit && first !== undefined && <button type="button" className="home-item-delete"
-			aria-label="Delete category" title="Delete category" onClick={() => void remove()}>×</button>}
+	const first = open?.kind === "add" ? <ul><NewItem open={open} /></ul>
+		: edit && Tag === "h3" && lastUnder(edit.lines, line) === line && <button type="button" className="home-add" onClick={() => addUnder(edit, line)}>+ Task</button>;
+	return <>
+		<Tag className={edit && name ? "home-editable" : undefined} onClick={begin}>
+			{open?.kind === "edit" ? <LineEditor key={open.id} open={open} /> : <>{children}
+				{edit && Tag === "h3" && <button type="button" className="home-item-add" aria-label="Add a task under this heading" title="Add a task under this heading"
+					onClick={() => addUnder(edit, line)}>+</button>}
+				{edit && <button type="button" className="home-item-delete" aria-label={`Delete ${what}`} title={`Delete ${what}`} onClick={() => void remove()}>×</button>}</>}
+		</Tag>
 		{confirmation.dialog}
-	</h3>;
+		{first && Tag === "h2" ? <div className="markdown">{first}</div> : first}
+	</>;
+}
+function Category({ node, children }: ComponentProps<"h3"> & ExtraProps) {
+	const column = useContext(ColumnContext), line = useContext(LineContext), start = node?.position?.start.line;
+	// The text above the columns is changed with Edit page.
+	return column && start !== undefined ? <Heading tag="h3" line={line + start - 1}>{children}</Heading> : <h3>{children}</h3>;
 }
 // Constant, so React updates the rendered page in place rather than replacing elements whose component changed.
 const COMPONENTS: Components = {
@@ -255,21 +298,30 @@ const Text = memo(function Text({ children, line, column = false }: { children: 
 		<Markdown remarkPlugins={PLUGINS} urlTransform={pageUrl} components={COMPONENTS}>{children}</Markdown></div></LineContext.Provider></ColumnContext.Provider>;
 });
 
-/** A line Jordan adds to a column, as an open task after the last line of the column whose ## heading is on line heading. */
-function AddTask({ heading }: { heading: number }) {
-	const edit = useContext(EditContext), [text, setText] = useState(""), [open, setOpen] = useState(false);
+/**
+ * The field of a heading the page doesn't have yet. Enter keeps it and goes on to its first task, leaving it keeps it,
+ * and Escape drops it. It stays open when it can't be kept.
+ */
+function NewHeading({ label, keep, close }: { label: string; keep: (text: string, on: boolean) => boolean; close: () => void }) {
+	const [text, setText] = useState(""), ended = useRef(false);
+	// Closing takes the field away, which leaves it once more.
+	const end = (kept: () => boolean) => { if (ended.current) return; ended.current = true; if (kept()) close(); else ended.current = false; };
+	return <input className="home-line-editor" autoFocus aria-label={label} placeholder={label} value={text} onChange={event => setText(event.target.value)}
+		onBlur={() => end(() => !text.trim() || keep(text, false))}
+		onKeyDown={event => {
+			if (event.nativeEvent.isComposing) return;
+			if (event.key === "Escape") { event.stopPropagation(); end(() => true); }
+			else if (event.key === "Enter") { event.preventDefault(); end(() => !text.trim() || keep(text, true)); }
+		}} />;
+}
+
+/** What Jordan adds at the end of the column whose heading is on file line `column`: a task, or a category. */
+function AddToColumn({ column }: { column: number }) {
+	const edit = useContext(EditContext), [heading, setHeading] = useState(false);
 	if (!edit) return null;
-	if (!open) return <button type="button" className="home-add" onClick={() => setOpen(true)}>+ Add</button>;
-	return <form className="home-add-form" onSubmit={event => {
-		event.preventDefault();
-		if (!text.trim()) return;
-		const original = edit.lines[heading - 1]!, { line } = edit.settle(heading);
-		const lines = edit.current(), at = locate(lines, original, line);
-		if (at === undefined) return;
-		const after = columnEnd(lines, at);
-		void edit.apply([...lines.slice(0, after), "- [ ] " + text.trim(), ...lines.slice(after)], text); setText("");
-	}}><input autoFocus aria-label="New task" placeholder="New task" value={text} onChange={event => setText(event.target.value)}
-		onKeyDown={event => { if (event.key === "Escape") { setOpen(false); setText(""); } }} onBlur={() => { if (!text.trim()) setOpen(false); }} /></form>;
+	if (heading) return <div className="markdown"><h3><NewHeading label="New heading" keep={(text, on) => addHeading(edit, text, on, column)} close={() => setHeading(false)} /></h3></div>;
+	return <div className="home-adds"><button type="button" className="home-add" onClick={() => addUnder(edit, column)}>+ Task</button>
+		<button type="button" className="home-add" onClick={() => setHeading(true)}>+ Heading</button></div>;
 }
 
 function Wakes({ title, items }: { title: string; items: { key: string; at: number; title: string; hint: string; home: boolean; open: () => void }[] }) {
@@ -282,8 +334,9 @@ function Wakes({ title, items }: { title: string; items: { key: string; at: numb
 /**
  * Home: the live work Desk knows about, then Jordan's tasks file as his page, which the Home conversation keeps and
  * lays out. Each ## section is a column, side by side when there is room and stacked on a phone. Jordan can tick,
- * delete, add and edit lines himself, write an item in place and add notes and subtasks beneath it. change saves the
- * whole file over the version it was made on and resolves to the new version; it is absent when the page can't change.
+ * delete, add and edit lines and headings himself, write them in place and add notes and subtasks beneath an item.
+ * change saves the whole file over the version it was made on and resolves to the new version; it is absent when the
+ * page can't change.
  */
 export const HomePage = memo(function HomePage({ page, version, work, watches, open, openWatches, change }: {
 	page: string; version?: string; work: HomeWork[]; watches: HomeWatch[]; open: (work: HomeWork) => void; openWatches: () => void;
@@ -294,7 +347,7 @@ export const HomePage = memo(function HomePage({ page, version, work, watches, o
 	const shown = useMemo(() => pending?.join("\n") ?? page, [pending, page]);
 	const { lead, columns } = useMemo(() => sections(shown), [shown]), lines = useMemo(() => shown.split("\n"), [shown]);
 	const shares = useMemo(() => weights(columns.map(column => column.body)), [columns]);
-	const [draft, setDraft] = useState<string>(), [writing, setWriting] = useState<Open>();
+	const [draft, setDraft] = useState<string>(), [writing, setWriting] = useState<Open>(), [newColumn, setNewColumn] = useState(false);
 	// What handlers need between renders: the lines shown and the line being written as soon as they change.
 	const latest = useRef({ page, lines, version, change, writing });
 	latest.current = { page, lines, version, change, writing };
@@ -360,7 +413,7 @@ export const HomePage = memo(function HomePage({ page, version, work, watches, o
 		if (at === undefined) return undefined;
 		if (current.kind === "add") {
 			// A new line moves in and out before it is saved.
-			if (how === "in" || how === "out") { write({ ...current, at, child: how === "in" }); return undefined; }
+			if (how === "in" || how === "out") { write({ ...current, at, child: how === "in" && !headingLevel(lines[at - 1]) }); return undefined; }
 			const added = withAdded(lines, at, !!current.child, !!current.task, current.text);
 			if (!added) { write(undefined); return undefined; }
 			void apply(added.lines, current.text);
@@ -371,10 +424,15 @@ export const HomePage = memo(function HomePage({ page, version, work, watches, o
 		let changed = typed ? withText(lines, at, current.text) : lines, now = at;
 		if (how === "in" || how === "out") ({ lines: changed, at: now } = withShift(changed, at, how === "in"));
 		if (changed.length !== lines.length || changed.some((text, index) => text !== lines[index])) void apply(changed, typed ? current.text : undefined);
-		// Writing on, the field shows the line as saved: "[ ] " typed on a note became its checkbox.
-		const item = parseItem(changed[now - 1]), shown = item && shownText(item.text)?.shown;
-		write(how === "next" ? { id: ++writes, kind: "add", at: now, original: changed[now - 1]!, text: "", task: item?.task !== undefined }
-			: how === "keep" ? undefined : { ...current, at: now, original: changed[now - 1]!, text: shown ?? current.text, initial: shown ?? current.text });
+		const original = changed[now - 1]!, heading = headingLevel(original) > 0, item = parseItem(original);
+		// Going on from a heading starts its first task; one that holds something was only renamed.
+		if (how === "keep" || (how === "next" && heading && lastUnder(changed, now) !== now)) write(undefined);
+		else if (how === "next") write({ id: ++writes, kind: "add", at: now, original, text: "", task: heading || item?.task !== undefined });
+		else {
+			// Writing on, the field shows the line as saved: "[ ] " typed on a note became its checkbox.
+			const text = (item && shownText(item.text)?.shown) ?? current.text;
+			write({ ...current, at: now, original, text, initial: text });
+		}
 		return now;
 	};
 	const settle = (line: number) => {
@@ -415,16 +473,18 @@ export const HomePage = memo(function HomePage({ page, version, work, watches, o
 			<div className="home-edit-actions"><button type="submit" disabled={!!pending || draft === shown}>Save</button>
 				<button type="button" className="quiet-action" disabled={!!pending} onClick={() => setDraft(undefined)}>Cancel</button></div>
 		</form> : <EditContext.Provider value={editing}>
-			{editing && <button type="button" className="quiet-action home-edit-page" onClick={() => { settle(1); setDraft(latest.current.lines.join("\n")); }}>Edit page</button>}
+			{editing && <div className="home-page-actions"><button type="button" className="quiet-action" onClick={() => setNewColumn(true)}>+ Column</button>
+				<button type="button" className="quiet-action" onClick={() => { settle(1); setDraft(latest.current.lines.join("\n")); }}>Edit page</button></div>}
 			{writing && at === undefined && !gone && <div className="home-notice" role="alert"><p>The line you were writing was changed meanwhile, so this wasn't saved:</p>
 				<blockquote>{writing.text || "(nothing yet)"}</blockquote><button type="button" className="quiet-action" onClick={() => write(undefined)}>Dismiss</button></div>}
 			{unsaved.length > 0 && <div className="home-notice" role="alert"><p>{unsaved.length === 1 ? "This wasn't" : "These weren't"} saved, because the page changed at the same moment or Desk couldn't be reached:</p>
 				{unsaved.map((text, index) => <blockquote key={index}>{text}</blockquote>)}<button type="button" className="quiet-action" onClick={() => setUnsaved([])}>Dismiss</button></div>}
 			{lead.body.trim() && <div className="home-lead"><Text line={lead.line}>{lead.body}</Text></div>}
-			{columns.length ? <div className="home-columns">{columns.map((column, index) => {
-				return <section key={index} className="home-column" style={{ "--weight": shares[index] } as CSSProperties}><h2>{column.title}</h2><Text line={column.line} column>{column.body}</Text>
-					<AddTask heading={column.heading} /></section>;
-			})}</div> : !hasPage && <p className="home-empty muted">No tasks yet.</p>}
+			{(columns.length > 0 || newColumn) && <div className="home-columns">{columns.map((column, index) =>
+				<section key={index} className="home-column" style={{ "--weight": shares[index] } as CSSProperties}><Heading tag="h2" line={column.heading}>{column.title}</Heading>
+					<Text line={column.line} column>{column.body}</Text><AddToColumn column={column.heading} /></section>)}
+				{newColumn && editing && <section className="home-column"><h2><NewHeading label="New column" keep={(text, on) => addHeading(editing, text, on)} close={() => setNewColumn(false)} /></h2></section>}</div>}
+			{!hasPage && !newColumn && <p className="home-empty muted">No tasks yet.</p>}
 		</EditContext.Provider>}
 	</div></div>;
 });

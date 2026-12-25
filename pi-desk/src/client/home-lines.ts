@@ -1,9 +1,11 @@
 /**
- * Jordan's own changes to list items on his Home page, made on the tasks file's lines (numbered from 1, as Markdown
- * positions are). An item is one line: its indent, its marker, a checkbox when it is a task, and its text. The lines
- * indented further beneath it are its subtree: subtasks and notes, which are items without a checkbox.
+ * Jordan's own changes to list items and headings on his Home page, made on the tasks file's lines (numbered from 1, as
+ * Markdown positions are). An item is one line: its indent, its marker, a checkbox when it is a task, and its text. The
+ * lines indented further beneath it are its subtree: subtasks and notes, which are items without a checkbox.
  */
 const ITEM = /^(\s*)([-*+]|\d+[.)])[ \t]+(?:\[([ xX])\][ \t]+)?(.*)$/;
+/** A heading: ## titles a column and ### a category in it. */
+const HEADING = /^(#{1,6})[ \t]+(.*)$/;
 export interface Item { indent: number; marker: string; task?: string; text: string }
 
 /** A line's indentation in columns, a tab reaching the next multiple of 4 as Markdown counts it. Lines are rewritten with spaces. */
@@ -22,6 +24,30 @@ const itemLine = (indent: number, marker: string, task: string | undefined, text
 	" ".repeat(indent) + marker + " " + (task === undefined ? "" : `[${task}] `) + text;
 /** Where an item's subtasks and notes start: past its marker. */
 export const childIndent = (item: Item) => item.indent + item.marker.length + 1;
+
+/** How deep the heading on a line is (2 for ##), or 0 when the line isn't a heading. */
+export const headingLevel = (line: string | undefined): number => HEADING.exec(line ?? "")?.[1]!.length ?? 0;
+
+/** The page without the notes Home keeps in HTML comments, which it doesn't show; every line keeps its number. */
+export const withoutNotes = (page: string): string => page.replace(/<!--[\s\S]*?-->/g, comment => "\n".repeat(comment.split("\n").length - 1));
+
+/**
+ * The line that the next line written under the heading on line `heading` follows: its last outermost item, or its last
+ * heading when no item comes after that. The heading's part ends at the next one of its level or above.
+ */
+export function lastUnder(lines: readonly string[], heading: number): number {
+	const shown = withoutNotes(lines.join("\n")).split("\n"), level = headingLevel(shown[heading - 1]);
+	let last = heading, fence = false;
+	for (let index = heading; index < shown.length; index++) {
+		const text = shown[index]!, deeper = headingLevel(text);
+		if (/^\s*(```|~~~)/.test(text)) fence = !fence;
+		if (fence) continue;
+		if (deeper && deeper <= level) break;
+		// An item whose comment runs on past its line can't be written beside (shownText).
+		if (deeper || (parseItem(text) && shownText(lines[index]!) && (headingLevel(shown[last - 1]) || indentOf(text) <= indentOf(shown[last - 1]!)))) last = index + 1;
+	}
+	return last;
+}
 
 /** The last line of the item on line `first` and of everything indented beneath it. */
 export function subtreeEnd(lines: readonly string[], first: number): number {
@@ -67,25 +93,41 @@ export function shownText(text: string): { shown: string; notes: string } | unde
 	return { shown: text.replace(/\s*<!--[\s\S]*?-->\s*/g, " ").trim(), notes: (text.match(/<!--[\s\S]*?-->/g) ?? []).join(" ") };
 }
 
-/** The item on line `at` with new text; "[ ] " typed at the start of a note's text makes it a task. */
+const oneLine = (text: string) => text.replace(/\s*\n\s*/g, " ").trim();
+
+/** The item or heading on line `at` with new text; "[ ] " typed at the start of a note's text makes it a task. */
 export function withText(lines: readonly string[], at: number, text: string): string[] {
-	const item = parseItem(lines[at - 1]), notes = item && shownText(item.text);
-	const clean = text.replace(/\s*\n\s*/g, " ").trim();
-	if (!item || !notes || !clean) return [...lines];
-	const typed = item.task === undefined ? /^\[([ xX])\][ \t]+(.*)$/.exec(clean) : null;
+	const heading = HEADING.exec(lines[at - 1] ?? ""), item = heading ? undefined : parseItem(lines[at - 1]), notes = shownText(heading?.[2] ?? item?.text ?? "");
+	const clean = oneLine(text);
+	if (!(heading || item) || !notes || !clean) return [...lines];
 	const kept = notes.notes ? " " + notes.notes : "";
 	const next = [...lines];
+	if (!item) { next[at - 1] = heading![1] + " " + clean + kept; return next; }
+	const typed = item.task === undefined ? /^\[([ xX])\][ \t]+(.*)$/.exec(clean) : null;
 	next[at - 1] = typed ? itemLine(item.indent, item.marker, typed[1], typed[2]! + kept) : itemLine(item.indent, item.marker, item.task, clean + kept);
 	return next;
 }
 
-/** A new item after the subtree of the item on line `anchor`: beneath it when `child`, else beside it. */
+/**
+ * A new item after the subtree of the item on line `anchor`, beneath it when `child`, else beside it; or right under the
+ * heading there.
+ */
 export function withAdded(lines: readonly string[], anchor: number, child: boolean, task: boolean, text: string): { lines: string[]; at: number } | undefined {
-	const item = parseItem(lines[anchor - 1]), clean = text.replace(/\s*\n\s*/g, " ").trim();
+	const heading = headingLevel(lines[anchor - 1]) > 0, item = heading ? { indent: 0, marker: "-", text: "" } : parseItem(lines[anchor - 1]), clean = oneLine(text);
 	if (!item || !clean) return undefined;
-	const at = subtreeEnd(lines, anchor) + 1;
-	const added = itemLine(child ? childIndent(item) : item.indent, /^\d/.test(item.marker) && child ? "-" : item.marker, task ? " " : undefined, clean);
+	const at = (heading ? anchor : subtreeEnd(lines, anchor)) + 1, beneath = child && !heading;
+	const added = itemLine(beneath ? childIndent(item) : item.indent, /^\d/.test(item.marker) && beneath ? "-" : item.marker, task ? " " : undefined, clean);
 	return { lines: [...lines.slice(0, at - 1), added, ...lines.slice(at - 1)], at };
+}
+
+/** A new category at the end of the column whose heading is on line `column`, or without one a new column at the end of the page. */
+export function withHeading(lines: readonly string[], text: string, column?: number): { lines: string[]; at: number } | undefined {
+	const clean = oneLine(text);
+	if (!clean) return undefined;
+	let after = column === undefined ? lines.length : columnEnd(lines, column);
+	while (after && !lines[after - 1]!.trim()) after--;
+	const before = [...lines.slice(0, after), ...after ? [""] : []], rest = lines.slice(after);
+	return { lines: [...before, (column === undefined ? "## " : "### ") + clean, ...rest[0]?.trim() ? [""] : [], ...rest], at: before.length + 1 };
 }
 
 /**

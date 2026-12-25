@@ -55,11 +55,13 @@
  * has the column's whole width. Hidden, they take no clicks.
  */
 .home-item-delete, .home-item-add { position:absolute; top:0; right:0; z-index:1; width:20px; height:20px; min-height:0; padding:0; border:0; border-radius:4px; background:var(--bg); color:var(--muted); font-size:15px; line-height:20px; text-indent:0; opacity:0; pointer-events:none; }
-.home-item-add, .home-column .markdown h3 > .home-item-delete, li:not(:has(> .home-item-add)) > .home-item-delete { box-shadow:-6px 0 6px var(--bg); }
-.home-column .markdown h3 { position:relative; padding-right:22px; }
-.home-column .markdown h3 > .home-item-delete { top:-3px; letter-spacing:0; }
+.home-item-add, .home-column h2 > .home-item-delete, li:not(:has(> .home-item-add)) > .home-item-delete { box-shadow:-6px 0 6px var(--bg); }
+.home-column h2 { position:relative; padding-right:24px; }
+.home-column h2 > .home-item-delete { top:calc(50% - 5px); }
+.home-column .markdown h3 { position:relative; padding-right:42px; }
+.home-column .markdown h3 > :is(.home-item-delete, .home-item-add) { top:-3px; letter-spacing:0; }
 .home-item-add { right:20px; }
-.home-column .markdown :is(li, h3):hover > :is(.home-item-delete, .home-item-add), :is(.home-item-delete, .home-item-add):focus-visible { opacity:1; pointer-events:auto; }
+.home-column :is(.markdown li, .markdown h3, h2):hover > :is(.home-item-delete, .home-item-add), :is(.home-item-delete, .home-item-add):focus-visible { opacity:1; pointer-events:auto; }
 .home-item-delete:hover { color:var(--danger); background:var(--surface); }
 .home-item-add:hover { color:var(--home-hue); background:var(--surface); }
 /* Without a pointer they always show, beside the text. */
@@ -69,7 +71,7 @@
  .home-column .markdown :is(ul, ol) :is(ul, ol) { margin-right:-42px; }
 }
 /* Jordan writes a line in place: its text becomes a field of the same size, and a new line takes the next row. */
-.home-column .markdown li.home-editable { cursor:text; }
+.home-column .home-editable { cursor:text; }
 .home-line-editor { display:block; width:calc(100% + 8px); min-height:0; margin:-2px -4px; padding:1px 4px; border:1px solid color-mix(in srgb,var(--home-hue) 55%,var(--border)); border-radius:5px; background:var(--surface); color:var(--text); font:inherit; line-height:inherit; resize:none; overflow:hidden; box-shadow:none; }
 .home-line-editor:focus { outline:none; border-color:var(--home-hue); }
 .home-line-kind { position:absolute; left:0; top:0; width:14px; height:22px; min-height:0; padding:0; border:0; border-radius:0; background:none; cursor:pointer; }
@@ -80,9 +82,11 @@
 .home-notice blockquote { margin:0 0 6px; padding-left:10px; border-left:2px solid var(--border); white-space:pre-wrap; user-select:text; }
 .home-add { margin:2px 0 0; padding:2px 0; border:0; background:none; color:var(--muted); font-size:12.5px; opacity:.7; }
 .home-add:hover, .home-add:focus-visible { opacity:1; color:var(--home-hue); }
-.home-add-form input { width:100%; margin:2px 0 0; font-size:14px; }
+.home-adds { display:flex; gap:14px; }
 .home-page { position:relative; }
-.home-edit-page { position:absolute; top:8px; right:40px; font-size:12px; }
+/* In the gap above the columns, so it takes no room and covers nothing. */
+.home-page-actions { display:flex; justify-content:flex-end; gap:4px; height:24px; margin:-26px 0 2px; }
+.home-page-actions button { height:24px; min-height:0; padding:0 6px; font-size:12px; }
 .home-edit { display:flex; flex-direction:column; gap:8px; }
 .home-edit textarea { min-height:60vh; width:100%; font:13px/1.5 ui-monospace,monospace; resize:vertical; }
 .home-edit-actions { display:flex; gap:10px; align-items:center; }
@@ -130,8 +134,8 @@
  .home-live { display:grid; grid-auto-flow:column; grid-template-rows:repeat(2, auto); grid-auto-columns:max-content; overflow-x:auto; scrollbar-width:none; margin-left:-16px; margin-right:-16px; padding:0 16px; }
  .home-wakes ol { margin:0 -16px; padding:0 16px 4px; }
  .home-wake-rows { flex-direction:column; }
- .home-edit-page { top:2px; right:16px; }
- .home-edit textarea, .home-add-form input, .home-line-editor { font-size:16px; }
+ .home-page-actions { margin:-14px 0 6px; }
+ .home-edit textarea, .home-line-editor { font-size:16px; }
  .home-page { padding:18px 16px 32px; }
  .home-columns { gap:26px; }
  .home-column { flex-basis:100%; }

@@ -28,9 +28,9 @@ export const forgetList = (): void => localStorage.removeItem(KEY);
 const QUEUE = { count: 0, previews: [] };
 function row(session: SessionView): SessionView {
 	const { key, home, agentId, activation, createdBy, cwd, created, state, kept, moved, interrupted, unanswered, historyReady, wakes, watching, watchEvery, finished, seen,
-		lastModel, workerRuntime, name, pinned, group, picture, snapshot, ui } = session;
+		lastModel, workerRuntime, name, pinned, group, picture, written, snapshot, ui } = session;
 	return { key, home, agentId, activation, createdBy, cwd, created, state, kept, moved, interrupted, unanswered, historyReady, wakes, watching, watchEvery, finished, seen,
-		lastModel, workerRuntime, name, pinned, group, picture, partial: true,
+		lastModel, workerRuntime, name, pinned, group, picture, written, partial: true,
 		...(snapshot ? { snapshot: { id: snapshot.id, cwd: snapshot.cwd, name: snapshot.name, model: snapshot.model, thinking: snapshot.thinking, thinkingLevels: [],
 			activity: snapshot.activity, tools: [], extensions: [], commands: [], models: [], queue: { steering: QUEUE, followUp: QUEUE } } } : {}),
 		...(ui ? { ui: { generation: ui.generation, views: [], interactions: [], statuses: {}, notifications: [], editorText: "", editorId: "", title: "" } } : {}) };

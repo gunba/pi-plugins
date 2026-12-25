@@ -167,3 +167,32 @@ test("requests beyond those in flight wait their turn instead of failing", { tim
 	assert.deepEqual((await Promise.all(answers)).map(answer => answer.status), Array(40).fill(200));
 });
 
+test("a computer whose saved direct port refuses at once is reached through the relay", { timeout: 15_000 }, async t => {
+	// The port belonged to another computer's Desk, which refused before the account service answered: the page then
+	// showed Connecting for good.
+	const fixture = await accountFixture(), host = await fixture.device("host"), browser = await fixture.device("browser");
+	const relay = new RelayServer({ origin: fixture.config.relayOrigin, appOrigin: "https://app.example", account: fixture.config, verifier: fixture.verifier });
+	const window = new EventTarget(), document = Object.assign(new EventTarget(), { hidden: false }), refused = deferred(), dialled = [];
+	const stored = new Map([[`pi-desk-direct:${host.device.id}`, "1"]]);
+	const globals = { document, navigator: { onLine: true }, addEventListener: window.addEventListener.bind(window), removeEventListener: window.removeEventListener.bind(window),
+		localStorage: { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem: key => stored.delete(key) },
+		WebSocket: class extends WebSocket { constructor(url) { super(url, { headers: { Origin: "https://app.example" } }); dialled.push(new URL(url).pathname); this.on("error", () => {}); this.on("close", refused.resolve); } } };
+	const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, value });
+	const available = deferred();
+	let client, connector;
+	t.after(async () => {
+		client?.close(); connector?.close(); await relay.close();
+		for (const [key, descriptor] of saved) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else delete globalThis[key]; }
+	});
+	await relay.start(0);
+	fixture.config.relayOrigin = relay.origin = `http://127.0.0.1:${relay.server.address().port}`;
+	connector = new RelayConnector({ appOrigin: "https://app.example", account: host, status: value => { if (value.state === "online") available.resolve(); },
+		request: async () => ({ status: 200, body: {} }), watch: () => () => {} });
+	connector.start(); await available.promise;
+	const lease = browser.lease.bind(browser);
+	browser.lease = async hosts => { await refused.promise; return lease(hosts); };
+	client = new RemoteClient(browser, host.device);
+	await state(client, "connected");
+	assert.deepEqual(dialled.slice(0, 2), ["/direct", "/connect"]);
+});

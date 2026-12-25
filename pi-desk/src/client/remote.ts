@@ -241,6 +241,8 @@ export class RemoteClient {
 			if (this.closed || generation !== this.generation || document.hidden) { handshake!.close(); socket.close(); return; }
 			if (until <= performance.now()) throw new Error("Account authorization expired.");
 			this.leaseUntil = until;
+			// The socket may have closed meanwhile, and open then connects again, which it couldn't while this was starting.
+			this.starting = false;
 			this.open(handshake!, socket, direct);
 		} catch (error) {
 			handshake?.close(); socket.close();

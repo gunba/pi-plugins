@@ -19,7 +19,7 @@ import type { HostState, SessionView, WorkerInit, WorkerMessage } from "../share
 import { sessionTitle } from "../shared/session-title.ts";
 import { PackageUpdates } from "./package-updates.ts";
 import { homeFolder } from "./local-path.ts";
-import { interruptedControls, readSessionHeader, SessionCatalog } from "./session-files.ts";
+import { countWritten, interruptedControls, readSessionHeader, SessionCatalog } from "./session-files.ts";
 import { SavedSessionIndex } from "./saved-sessions.ts";
 import { WorkerConnectionError, WorkerUnresponsiveError } from "./worker-errors.ts";
 import { HostControl, removeHostRecord, type HostStatus } from "./host-control.ts";
@@ -343,6 +343,7 @@ export class DeskHost {
 			await this.account.start();
 			this.control.publish(directory);
 			this.updates.start();
+			void this.countAllWritten();
 			if (!restoreTicket) {
 				for (const [key, instance] of adoption) {
 					const managed = this.sessions.get(key)!;
@@ -563,7 +564,7 @@ export class DeskHost {
 		}
 		else {
 			// A turn ended, perhaps faster than snapshots are sent; the next snapshot says whether it finished (shared/attention.ts).
-			if (message.type === "event" && (message.event as { type?: string }).type === "agent_end") { managed.settling = true; void this.checkSignIn(managed); }
+			if (message.type === "event" && (message.event as { type?: string }).type === "agent_end") { managed.settling = true; void this.checkSignIn(managed); void this.countWritten(managed); }
 			this.events.emit({ type: "worker", key, message }); return;
 		}
 		if (message.type === "snapshot" && managed.view.resumedAt) {
@@ -630,6 +631,20 @@ export class DeskHost {
 		if (provider && (!isOpenSession(view) || view.moved)) return;
 		managed.view = { ...view, signIn: provider ? { provider, name: name!, error: reply!.error!, at: reply!.at ?? Date.now(), stamp: stamp ?? "unknown" } : undefined };
 		this.events.emit({ type: "session", session: managed.view }); this.persistEvent(true);
+	}
+	/** Brings up to date how many messages the user has written in a conversation. Read from its file, as above. */
+	private async countWritten(managed: ManagedSession): Promise<void> {
+		const { view } = managed, file = view.snapshot?.file ?? view.file;
+		if (!file || view.home) return;
+		const written = await countWritten(file, view.written).catch(() => undefined);
+		if (!written || written === managed.view.written || this.sessions.get(view.key) !== managed) return;
+		const news = written.messages !== managed.view.written?.messages;
+		managed.view = { ...managed.view, written };
+		if (news) { this.events.emit({ type: "session", session: managed.view }); this.persistEvent(); }
+	}
+	/** The same for every conversation listed, one at a time: Desk may have been off while one was used, or never counted it. */
+	private async countAllWritten(): Promise<void> {
+		for (const managed of [...this.sessions.values()]) { if (this.closing) return; await this.countWritten(managed); }
 	}
 	private async providerName(id: string): Promise<string> {
 		try { return (await this.logins?.snapshot())?.providers.find(provider => provider.id === id)?.name ?? id; } catch { return id; }
@@ -1170,6 +1185,7 @@ export class DeskHost {
 			this.saved?.invalidate();
 			this.events.emit({ type: "session", session: managed.view });
 			this.persistEvent(true);
+			void this.countWritten(managed);
 			this.refreshParties();
 			managed.reconciling = true;
 			void this.reconcileInputs(managed);

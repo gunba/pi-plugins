@@ -10,8 +10,8 @@ as any Desk conversation. Local-only Desk keeps Home on that computer.
 Jordan's tasks are a Markdown file the Home conversation keeps,
 `~/.pi/agent/home/tasks.md` on the workspace server: tasks with their subtasks as
 checkboxes, dates, appointments, routines with their repeat rules, and a Today
-section. It is the only task list. Jordan changes it by telling Home; agents add
-work for him by messaging Home with `agent_send`. A daily job at 05:00 Perth time
+section. It is the only task list. Jordan changes it on the page or by telling Home;
+agents add work for him by messaging Home with `agent_send`. A daily job at 05:00 Perth time
 brings the Today section up to date.
 
 ## Page and conversation
@@ -26,9 +26,13 @@ shown. Live work comes from Desk directly, so it never needs an agent turn. Two
 timelines of next wakes follow the chips: Home's own watches, labelled with their
 job, which open its list of watches; and other conversations' watches.
 
-Jordan can change the page himself: tick checkboxes, delete an item (× beside it),
-add a task at the end of a column (+ Add), or edit the whole file (Edit page). Each
-change is saved over the version of the file he sees; if Home changed it meanwhile,
+Jordan can change the page himself. A click on a task, a note or a heading writes it in
+place: Enter keeps it and starts the next line, Tab moves a line in or out, and Escape
+drops the change. Pointing at one shows its controls: **+** adds a line beneath an item,
+or a task under a heading, and **×** deletes it, asking first when tasks go with a
+heading. A heading with nothing under it shows **+ Task**; each column ends with
+**+ Task** and **+ Heading**; **+ Column** and **Edit page**, for the whole file, are at
+the top. Each change is saved over the version of the file he sees; if Home changed it meanwhile,
 nothing is written and he is told to make the change again. Home is told to re-read
 the file right before each change it makes, so it doesn't undo his.
 
