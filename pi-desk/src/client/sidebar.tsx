@@ -107,7 +107,11 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
   const [filter, setFilter] = useState(() => localStorage.getItem("pi-desk-group") ?? "");
   const groups = conversationGroups(host), chosen = groups.find(group => group.key === filter);
   const choose = (key: string) => { setFilter(key); localStorage.setItem("pi-desk-group", key); };
-  const listed: WorkspaceState["sessions"] = chosen ? [...chosen.items].sort(groupOrder) : host.sessions.filter(item => !item.home).sort(rowOrder);
+  // Without a filter, each group's conversations are together, in the order of the icons above; those in no group come last.
+  const places = new Map(groups.flatMap((group, place) => group.items.map(item => [item.key, place] as const)));
+  const place = (item: SessionView) => places.get(item.key) ?? groups.length;
+  const listed: WorkspaceState["sessions"] = chosen ? [...chosen.items].sort(groupOrder)
+    : host.sessions.filter(item => !item.home).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || place(a) - place(b) || rowOrder(a, b));
   // A group shows only the computers its conversations are on, starting with that of its first one.
   const shownComputers = chosen ? [...new Set(listed.map(item => item.computer))].flatMap(id => computers.filter(computer => computer.id === id)) : computers;
   const [handbook, setHandbook] = useState(false), [redrawn, setRedrawn] = useState(0);

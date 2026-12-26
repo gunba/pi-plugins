@@ -198,9 +198,10 @@ including during startup. Its confirmation identifies the worker and outstanding
 work. Closing stops that worker and removes the session from the workspace;
 its native history remains available in **Resume conversation**. The sidebar
 lists open sessions, including interrupted sessions awaiting an explicit Resume,
-not every previously opened conversation. Pinned ones come first, then those the user
-has written the most messages in (`SessionView.written`), so the main conversations keep
-their places. Each computer counts them in the conversations' files, reading only what
+not every previously opened conversation. Pinned ones come first, then each group's together
+in the order of the group icons, those in no group last. Within a group, those the user
+has written the most messages in (`SessionView.written`) lead, so the main conversations
+keep their places. Each computer counts them in the conversations' files, reading only what
 was added since the last count. A conversation the user hasn't written in or opened for
 two weeks, and that has finished nothing for them since, leaves the sidebar by itself, as
 if closed and removed (`unused` in `host/sleep.ts`); it stays in **Resume conversation**.
