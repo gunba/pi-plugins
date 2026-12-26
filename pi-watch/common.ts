@@ -7,6 +7,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, wri
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ownNode } from "./own-node.ts";
 
 /**
  * What watches are and how they read, shared by the two owners that run them: a Pi process on its own (index.ts) and
@@ -330,6 +331,8 @@ export interface LaunchOptions {
 	file?: string;
 	/** How long to wait for the runner process to take it (TAKE_MS). */
 	takeMs?: number;
+	/** Runs it at normal priority on Linux, not a command's lower one: something that the user or a game waits for. */
+	normal?: boolean;
 }
 
 /**
@@ -349,7 +352,7 @@ export async function launchRunner(spec: WatchSpec, folder: string, shell: Shell
 	if (spec.change && !again) rmSync(spec.change, { force: true });
 	const sent = shellInput(shell, spec.command!), env = { ...(options.env ?? process.env), ...sent.env };
 	const job = { shell: shell.shell, args: shell.args, transport: shell.commandTransport ?? "argv",
-		command: sent.command, cwd: spec.cwd, log: spec.log, change: spec.change, every: spec.every, exit: spec.exit, expires: spec.expires };
+		command: sent.command, cwd: spec.cwd, log: spec.log, change: spec.change, every: spec.every, exit: spec.exit, expires: spec.expires, normal: options.normal };
 	const jobs = join(options.runners, "jobs"), run = join(jobs, randomUUID()), wait = options.takeMs ?? TAKE_MS;
 	mkdirSync(jobs, { recursive: true, mode: 0o700 });
 	// The environment can hold secrets: the file is the user's alone, and the runner deletes it as it takes it.
@@ -366,7 +369,7 @@ export async function launchRunner(spec: WatchSpec, folder: string, shell: Shell
 			const config = join(folder, `${file}.json`);
 			writeFileSync(config, JSON.stringify(job));
 			// The job file leaves the environment out, so the command inherits this runner's.
-			const runner = spawn(process.execPath, [RUNNER, config], { cwd: spec.cwd, detached: true, stdio: "ignore", windowsHide: true, env });
+			const runner = spawn(ownNode(dirname(options.runners), "pi-watch"), [RUNNER, config], { cwd: spec.cwd, detached: true, stdio: "ignore", windowsHide: true, env });
 			runner.once("error", () => {});
 			runner.unref();
 			if (!runner.pid) throw new Error("The command could not be started.");
@@ -395,7 +398,7 @@ function runnerAlive(folder: string): boolean {
 function startRunner(folder: string): void {
 	if (runnerAlive(folder)) return;
 	// Its working folder is the home folder: on Windows, a process's working folder can't be removed while it runs.
-	const child = spawn(process.execPath, [RUNNER, "--service", folder], { cwd: homedir(), detached: true, stdio: "ignore", windowsHide: true });
+	const child = spawn(ownNode(dirname(folder), "pi-watch"), [RUNNER, "--service", folder], { cwd: homedir(), detached: true, stdio: "ignore", windowsHide: true });
 	child.once("error", () => {});
 	child.unref();
 }

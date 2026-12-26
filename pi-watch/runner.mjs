@@ -27,8 +27,8 @@ import { join } from "node:path";
 // When memory runs out where the runner shares a memory limit with Pi (Desk's service), the kernel kills the
 // highest-scored process: the watched commands and the runner rather than Pi, whose processes keep the default.
 if (process.platform === "linux") try { writeFileSync("/proc/self/oom_score_adj", "800"); } catch { /* Left as inherited. */ }
-// Busy commands leave Desk and the desktop the processors they need. The commands inherit this.
-if (process.platform === "linux") try { setPriority(10); } catch { /* Left as inherited. */ }
+/** The nice value of a command on Linux: a busy one leaves Desk and the desktop the processors they need. */
+const NICE = 10;
 /** Output kept from one run of a repeated command: its end, which is what changes. */
 const RUN_CHARS = 16_000;
 const RUN_LIMIT_MS = 120_000;
@@ -54,6 +54,8 @@ function start(job, stdout) {
 		// Its own process group, so stopping it reaches everything it started.
 		detached: process.platform !== "win32",
 	});
+	// Set at once, so that what the command starts inherits it.
+	if (process.platform === "linux" && child.pid && !job.normal) try { setPriority(child.pid, NICE); } catch { /* It has just ended. */ }
 	if (viaStdin) { child.stdin.once("error", () => {}); child.stdin.end(job.command); }
 	return child;
 }

@@ -188,7 +188,7 @@ export async function launchDashboard(agentDir: string, key: string): Promise<vo
 		if (!existsSync(cwd)) throw Error(`Its folder is gone: ${cwd}`);
 		if (await answers(port)) throw Error(`Another program is using port ${port}.`);
 		const spec: WatchSpec = { id: key, mode: "output", command, cwd, created: run.at, computer: hostname() };
-		await launchRunner(spec, runs(agentDir), shellFor(cwd, agentDir, false), { runners: runnerFolder(agentDir), env: environment() });
+		await launchRunner(spec, runs(agentDir), shellFor(cwd, agentDir, false), { runners: runnerFolder(agentDir), env: environment(), normal: true });
 		write(runFile, { ...run, pid: spec.child ?? spec.pid });
 	} catch (error) {
 		write(processFile(agentDir, key, "exit"), { error: errorText(error) });

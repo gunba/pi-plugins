@@ -14,8 +14,9 @@ and stops them. Without it, each agent wrote a service of its own, and nothing l
 
 `add` and `start` answer once the page does, or say why it doesn't, with the last of its output.
 
-The command serves the page on `port` of 127.0.0.1 and keeps running. It starts at low priority, without Pi's own
-environment variables, and is asked to end (SIGTERM) before it is made to. Desk shows the page in a frame, so links to
+The command serves the page on `port` of 127.0.0.1 and keeps running. It runs at normal priority, unlike agents' other
+commands, so put `nice` before one that computes for long. It has none of Pi's own environment variables, and is asked to
+end (SIGTERM) before it is made to. Desk shows the page in a frame, so links to
 other sites need `target=_blank`, and browsers block `alert`, `confirm` and `prompt` there.
 
 ## Who runs them

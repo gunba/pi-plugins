@@ -506,7 +506,7 @@ on. Watch commands raise their score to 800, and so do `bash` commands when
 one killed rather than Desk or the desktop. On Linux, Desk's host and conversations run
 as `pi-desk`, a link to Node in Desk's data folder, because CachyOS's `ananicy-cpp` keeps
 every process named `node` at the lowest priority; commands run at a lower one than Desk
-(nice 10). Each release rewrites an installed unit that an earlier one wrote differently. The
+(nice 10, by pi-watch's runner, which runs as `pi-watch` for the same reason). Each release rewrites an installed unit that an earlier one wrote differently. The
 Windows logon task does not restart a host that exits. There is no forced
 process-tree termination. A restart restores references, not active workers or
 tool requests.

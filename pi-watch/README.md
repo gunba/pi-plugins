@@ -188,7 +188,8 @@ watch's ID. pi-codex-wire uses this to wake a conversation when a usage limit re
   never stopped had run an outdated version for days). It is
   started by the first command and ends after a minute without any. A command it doesn't take within 10 seconds runs under a runner of its own. On Linux the runner raises
   its OOM score to 800, which its commands inherit, so when memory runs out the kernel kills the watched commands
-  before Pi, and its nice value to 10, so busy commands leave Desk and the desktop the processors they need. A background command keeps running when Desk restarts or updates a conversation, or when its Pi process
+  before Pi, and gives each command a nice value of 10, so busy ones leave Desk and the desktop the processors they
+  need. It runs as `pi-watch`, a link to Node (`own-node.ts`): CachyOS keeps every process named `node`, and what it starts, at the lowest priority. A background command keeps running when Desk restarts or updates a conversation, or when its Pi process
   stops. A re-run command stops with the process unless the conversation is going to sleep (below), and starts again
   with the watch; one gone with a computer restart starts again too. Watches are recorded in the conversation, and are
   picked up again when it next starts: missed output and changes are read from the runner's files, and a time that has
