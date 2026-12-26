@@ -44,8 +44,9 @@ Writes compaction summaries the way Claude Code does, and briefs from the prompt
   tool calls, from the cached request only.
 - **Context left.** Each tool result ends with the tokens left before the automatic summary (`context-left.ts`), worked
   out from the provider's own count for the reply that made the call. A section of the system prompt says what the number
-  means and that work goes on after the summary, because models that see a countdown otherwise tend to stop early. The
-  line is saved with the result and never changed. Desk doesn't show it.
+  means and that work goes on after the summary. The last 40,000 tokens before a summary aren't counted: a model that
+  sees a few thousand left puts its work off until the summary, or ends its turn with nothing to bring it back. The line
+  is saved with the result and never changed. Desk doesn't show it.
 
 `/compaction-context` shows how the last summary was written: ahead of time, from the cached request, or from the whole
 conversation and why.

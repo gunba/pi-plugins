@@ -31,7 +31,8 @@ The reply that starts a re-run command or program watch shows its first reading,
 bash waits for a command. A watch without `wake_when` takes that reading as its baseline and wakes only for a change,
 so one whose job had finished before it started never woke; with the reading in front of it, the agent sees that, or a
 check that fails, at once; when that reading already ends the watch (the condition holds, or the check is broken), the
-reply says so. Leave
+reply says so. A command that throws its errors away (`2>/dev/null`) is also run once with them left in, and the reply
+shows them: otherwise a check that can't work reads like one still waiting. Leave
 `wake_when` out when any change should wake the agent; one that asks for no more than that ("changed", "when the output
 changes") is treated as left out, since judged as a condition it woke agents for some changes and not others.
 

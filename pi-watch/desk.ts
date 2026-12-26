@@ -5,7 +5,7 @@ import { existsSync, readdirSync, statSync, watch as watchFolder, type FSWatcher
 import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { getPresentation } from "../pi-ui/index.ts";
-import { briefWatch, clockTime, declinedText, describeWatch, elapsed, interval, launchRunner, message, pickClassifier, progressLine, runnerFolder, shellFor, stopCommand, triggeredText,
+import { briefWatch, clockTime, declinedText, describeWatch, discardedErrors, elapsed, interval, launchRunner, message, pickClassifier, progressLine, runnerFolder, shellFor, stopCommand, triggeredText,
 	watchEvent, UNTOLD, when, type Shell, type WatchSpec } from "./common.ts";
 import { triggersOf, WATCH_SIGNAL, type KnownComputer, type WatchRow, type WatchStore } from "./store.ts";
 import { announceWatches, firstReading, plannedWatch, RETRY_MS, startedText, WATCH_ENTRY, WATCH_MESSAGE, WATCH_NEWS, type Params, type WatchBackend, type WatchRecord } from "./tool.ts";
@@ -254,8 +254,9 @@ export class DeskClient implements WatchBackend {
 			return ended(row, reading);
 		}
 		if (!row || row.state === "new") return `${startedText(spec)} Desk hasn't started it yet; it does once it is running.`;
-		const started = { ...row.spec, id: row.name }, reading = await firstReading(started, undefined, signal), now = this.store.get(id);
-		return now?.state === "ended" && reading ? ended(now, reading) : startedText(started, undefined, reading);
+		const started = { ...row.spec, id: row.name };
+		const [reading, errors] = await Promise.all([firstReading(started, undefined, signal), discardedErrors(started, this.shell())]), now = this.store.get(id);
+		return now?.state === "ended" && reading ? ended(now, reading) : startedText(started, undefined, reading, errors);
 	}
 
 	/** Whether an agent's computer name is this computer: its host name or its ID in the workspace. */

@@ -2,9 +2,18 @@ import { calculateContextTokens, estimateTokens, type ExtensionAPI, type Extensi
 import { compactionThreshold } from "./ahead.ts";
 import { contextNote } from "./context-note.ts";
 
-const SUMMARISED = "Your tool results end with how many tokens are left before this conversation is summarised automatically. Go by the newest number, not by your own sense of how full the context is; one kept from before a summary no longer holds. "
-  + "The summary doesn't end the task: you carry on from it with the same plan, files and watches. So never stop early, hand work back, or skip steps or checks to save context. "
-  + "Once fewer than about 40,000 are left, put what a summary could lose (exact values, decisions, what comes next) in the plan if there is one, and leave large reads until after the summary.";
+/**
+ * No count is given once fewer than this are left before the summary, which is about when it starts being written
+ * (AHEAD_TOKENS). Counted down to zero, models put work off until the summary: replayed 24 times each from the last step
+ * before three turns that had left a release or a test unfinished with 1,000 or 2,000 tokens showing, Opus 5.6 saved
+ * notes, set a timer or ended its turn in 67 of 72, and nothing brought it back when it ended. Without a count it went on
+ * with the work in 71 of 72 (December 2026).
+ */
+const COUNTED_TO = 40_000;
+
+const SUMMARISED = `Your tool results end with how many tokens are left before this conversation is summarised automatically, until about ${COUNTED_TO.toLocaleString("en-US")} are. Go by the newest number, not by your own sense of how full the context is; one kept from before a summary no longer holds. `
+  + "The summary then comes by itself, between two of your steps, and you go straight on with the same plan, files and watches. "
+  + "It needs nothing from you: never stop early, end your turn, hand work back, take smaller steps, or skip steps or checks because of the number.";
 const UNSUMMARISED = "Your tool results end with how many tokens are left in this conversation's context. Go by that number, not by your own sense of how full the context is. "
   + "Automatic summaries are off here, so the work has to fit in what is left.";
 
@@ -45,8 +54,9 @@ export function contextLeft(pi: ExtensionAPI): void {
     if (event.parentToolCallId || !model || model.contextWindow <= 0) return;
     const tokens = contextTokens(ctx, { role: "toolResult", toolCallId: event.toolCallId, toolName: event.toolName, content: event.content, isError: event.isError, timestamp: 0 });
     if (tokens === undefined) return;
-    const threshold = compactionThreshold(pi, model);
-    return { content: [...event.content, { type: "text" as const, text: contextNote((threshold ?? model.contextWindow) - tokens, threshold !== undefined) }],
+    const threshold = compactionThreshold(pi, model), left = (threshold ?? model.contextWindow) - tokens;
+    if (threshold !== undefined && left < COUNTED_TO) return;
+    return { content: [...event.content, { type: "text" as const, text: contextNote(left, threshold !== undefined) }],
       // Replacing the content alone would drop a result's structured form.
       ...(event.structuredContent !== undefined ? { structuredContent: event.structuredContent } : {}) };
   });

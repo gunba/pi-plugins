@@ -150,8 +150,8 @@ export async function firstReading(spec: WatchSpec, wait = FIRST_READING_MS, sig
 	}
 }
 
-/** What the agent is told when a watch starts; `reading` is its first reading, if any. */
-export function startedText(spec: WatchSpec, where?: string, reading = ""): string {
+/** What the agent is told when a watch starts: its first reading, if any, and the errors its command throws away. */
+export function startedText(spec: WatchSpec, where?: string, reading = "", errors = ""): string {
 	const ending = !spec.expires || spec.mode === "time" ? ""
 		: spec.keep ? ` It ends at ${when(spec.expires)} and wakes you with its latest reading.`
 		: ` If it hasn't woken you by ${when(spec.expires)}, it ends then and wakes you with its latest reading.`, on = where ? ` on ${where}` : "";
@@ -160,6 +160,7 @@ export function startedText(spec: WatchSpec, where?: string, reading = ""): stri
 		: spec.program !== undefined ? `Watching as ${spec.id}${on}, running the program every ${interval(spec.every!)}: you'll be woken when ${spec.wakeWhen ? "a run's result shows that" : "its result changes"}${then}.${ending}`
 		: spec.mode === "change" ? `Watching as ${spec.id}${on}, every ${interval(spec.every!)}: you'll be woken when ${spec.wakeWhen ? "a run's output shows that" : "its output changes"}${then}.${ending}`
 		: `Watching as ${spec.id}${on}: you'll be woken ${spec.wakeWhen ? "when its output shows that" : "with its new output"}, and when it ends.${ending}${spec.log ? ` Output: ${spec.log}` : ""}`;
-	return `${text}${reading ? `\n${reading}\n` : " "}End your turn now unless you have other work.`;
+	const hidden = errors ? `\nThe command throws away these errors. If they mean that it can't work, it will go on reading as if it were still waiting:\n${errors}` : "";
+	return `${text}${reading || hidden ? `${reading && `\n${reading}`}${hidden}\n` : " "}End your turn now unless you have other work.`;
 }
 

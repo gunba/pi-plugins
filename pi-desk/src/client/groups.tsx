@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import { GROUP_NAME_LIMIT, groupKey } from "../../../pi-agents/groups.ts";
 import { api } from "./connection.ts";
 import { Icon } from "./icons.tsx";
@@ -15,28 +15,39 @@ export function conversationGroups(host: WorkspaceState): ConversationGroup[] {
   return [...groups.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** Group icons loaded so far, by group. */
-const icons = new Map<string, string>();
+/** Group icons loaded so far, by group: each group's button loads its icon, and the marks on its conversations show it too. */
+const icons = new Map<string, string>(), iconListeners = new Set<() => void>();
+const useLoadedIcon = (key: string): string | undefined =>
+  useSyncExternalStore(listener => { iconListeners.add(listener); return () => { iconListeners.delete(listener); }; }, () => icons.get(key));
 /**
  * A group's icon once a computer has it. `computers` are the connected ones, separated by spaces: the first draws the
  * icon if there is none, or the next when it can't. `asked` changes when a new icon was asked for.
  */
 function useGroupIcon(name: string, computers: string, asked: number): string | undefined {
-  const key = groupKey(name), [, loaded] = useState("");
+  const key = groupKey(name);
   useEffect(() => {
     const ids = computers.split(" ");
     let timer: ReturnType<typeof setTimeout> | undefined, left = false, at = 0, tries = 0;
     const ask = (): void => void api<{ icon?: string; drawing?: boolean }>(`/groups/icon?group=${encodeURIComponent(name)}`, undefined, ids[at] || undefined).catch(() => ({}))
       .then((result: { icon?: string; drawing?: boolean }) => {
         if (left) return;
-        if (result.icon) { icons.set(key, result.icon); loaded(result.icon); }
+        if (result.icon) { icons.set(key, result.icon); for (const listener of iconListeners) listener(); }
         if (result.drawing && ++tries < 60) timer = setTimeout(ask, 4_000);
         else if (!result.icon && ++at < ids.length) ask();
       });
     if (computers || !ids[0]) ask();
     return () => { left = true; clearTimeout(timer); };
   }, [key, computers, asked]);
-  return icons.get(key);
+  return useLoadedIcon(key);
+}
+
+const iconStyle = (icon: string | undefined) => icon ? { backgroundImage: `url("${icon}")` } : undefined;
+const initial = (name: string) => name.slice(0, 1).toUpperCase();
+
+/** The small icon before a conversation's name that says which group it is in. */
+export function GroupMark({ group }: { group: ConversationGroup }) {
+  const icon = useLoadedIcon(group.key);
+  return <span className="group-mark" role="img" aria-label={`In ${group.name}`} title={`In ${group.name}`} style={iconStyle(icon)}>{!icon && initial(group.name)}</span>;
 }
 
 /** A group's button: pressed, only its conversations are listed; pressed again, all are. */
@@ -46,7 +57,7 @@ export function GroupButton({ group, on, faded, news, computers, asked, press }:
   const icon = useGroupIcon(group.name, computers, asked);
   return <button type="button" className={`group-button${faded ? " faded" : ""}`} aria-pressed={on} aria-label={group.name} onClick={press}
     title={on ? `${group.name}: press again for all conversations` : `${group.name}: ${group.items.length} conversation${group.items.length === 1 ? "" : "s"}${news ? ", something needs you" : ""}`}
-    style={icon ? { backgroundImage: `url("${icon}")` } : undefined}>{!icon && <span>{group.name.slice(0, 1).toUpperCase()}</span>}{news && <i className="group-news" />}</button>;
+    style={iconStyle(icon)}>{!icon && <span>{initial(group.name)}</span>}{news && <i className="group-news" />}</button>;
 }
 
 /** Makes a group: a + that becomes a field for its name. `computer` is any connected one, as the others get the group from it. */

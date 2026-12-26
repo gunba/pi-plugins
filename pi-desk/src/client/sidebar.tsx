@@ -7,7 +7,7 @@ import { CloseConversationButton } from "./close-conversation.tsx";
 import { openRemoteDesktop } from "./computers.tsx";
 import { connectionLabel, connectionTone, isOffline } from "./connection-state.ts";
 import { VersionTag } from "./conversation-version.tsx";
-import { conversationGroups, GroupButton, GroupHandbook, NewGroup } from "./groups.tsx";
+import { conversationGroups, GroupButton, GroupHandbook, GroupMark, NewGroup } from "./groups.tsx";
 import { Icon, ProviderIcon } from "./icons.tsx";
 import type { MoveRequest } from "./move-conversation.tsx";
 import type { ModelChoice } from "./new-model.tsx";
@@ -132,11 +132,13 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
     const asked = status.questions === 1 ? "Question" : `${status.questions} questions`;
     // A conversation that isn't running shows the model it resumes with.
     const model = item.snapshot?.model ?? item.lastModel, thinking = item.snapshot ? item.snapshot.thinking : item.lastModel?.thinking;
+    // Only among all conversations: with a group chosen, every row is in it.
+    const group = chosen ? undefined : groups.find(group => group.items.some(member => member.key === item.key));
     return <div className="session-row" key={item.key}>
       <button className={`session-item ${selected === item.key ? "selected" : ""}${status.finished ? " unseen" : ""}`} onClick={() => select(item.key)} onDoubleClick={() => { if (renamable) setRenaming(item.key); }}>
         <Banner session={item} className="session-picture" />
         <span className={`status-dot ${status.dot}`} role="img" aria-label={status.questions ? asked : status.label} title={status.questions ? asked : status.label} />
-        <span><span className="session-label-line" title={[conversationTitle(item), purpose].filter(Boolean).join("\n\n")}><strong>{item.pinned ? "★ " : ""}{conversationTitle(item)}</strong></span>
+        <span><span className="session-label-line" title={[conversationTitle(item), purpose].filter(Boolean).join("\n\n")}>{group && <GroupMark group={group} />}<strong>{item.pinned ? "★ " : ""}{conversationTitle(item)}</strong></span>
           <small className="session-metadata"><span className="session-activity" title={status.title}>
             {status.label}</span>{status.questions > 0 && <><span aria-hidden="true">·</span><span className="session-question" title="The agent asked you something and carries on meanwhile">
             {asked}</span></>}<span aria-hidden="true">·</span><span className="session-folder" title={item.cwd}>{folderName(item.cwd)}</span>

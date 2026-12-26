@@ -275,20 +275,42 @@ export function judged(result: ClassifierResult): Verdict {
 	return answer?.type === "bool" && answer.probability >= 0.5 ? "met" : "not_yet";
 }
 
-/** Runs a short command in the bash tool's shell; its last line of output, or why there is none. */
-export function lastLine(shell: Shell, command: string, cwd: string): Promise<string> {
+/** Runs a short command in the bash tool's shell: the end of what it wrote, of its errors alone, and why it couldn't run. */
+function shortRun(shell: Shell, command: string, cwd: string): Promise<{ output: string; errors: string; failure?: string }> {
 	return new Promise(resolve => {
 		const viaStdin = shell.commandTransport === "stdin", sent = shellInput(shell, command);
 		const child = spawn(shell.shell, viaStdin || shell.commandTransport === "env" ? shell.args : [...shell.args, sent.command],
 			{ cwd, env: { ...process.env, ...sent.env }, stdio: [viaStdin ? "pipe" : "ignore", "pipe", "pipe"], windowsHide: true });
-		let output = "";
-		const take = (chunk: Buffer) => { output = (output + chunk.toString("utf8")).slice(-4_000); };
-		child.stdout!.on("data", take); child.stderr!.on("data", take);
+		let output = "", errors = "";
+		const added = (text: string, chunk: Buffer) => (text + chunk.toString("utf8")).slice(-4_000);
+		child.stdout!.on("data", chunk => { output = added(output, chunk); });
+		child.stderr!.on("data", chunk => { output = added(output, chunk); errors = added(errors, chunk); });
 		if (viaStdin) child.stdin!.end(sent.command);
 		const timer = setTimeout(() => child.kill(), PROGRESS_LIMIT_MS);
-		child.once("error", error => { clearTimeout(timer); resolve(`(progress unavailable: ${error.message})`); });
-		child.once("close", () => { clearTimeout(timer); resolve((output.trim().split(/\r?\n/).filter(line => line.trim()).at(-1) ?? "(no progress output)").slice(0, 200)); });
+		child.once("error", error => { clearTimeout(timer); resolve({ output, errors, failure: error.message }); });
+		child.once("close", () => { clearTimeout(timer); resolve({ output, errors }); });
 	});
+}
+
+/** The last line a short command writes, or why there is none. */
+export async function lastLine(shell: Shell, command: string, cwd: string): Promise<string> {
+	const { output, failure } = await shortRun(shell, command, cwd);
+	if (failure) return `(progress unavailable: ${failure})`;
+	return (output.trim().split(/\r?\n/).filter(line => line.trim()).at(-1) ?? "(no progress output)").slice(0, 200);
+}
+
+/** A redirection that throws a command's errors away, in bash and in PowerShell. */
+const DISCARD = /\s*2>\s*(?:\/dev\/null\b|\$null\b|&-)/g;
+
+/**
+ * The errors a re-run command throws away, from one more run of it with them left in; "" when it throws none away. A
+ * check that can't work otherwise reads as one still waiting: `gh run list … 2>/dev/null | grep ended || echo waiting`,
+ * set outside the repository, said "waiting" for 51 minutes after the run had passed (26 December 2026).
+ */
+export async function discardedErrors(spec: WatchSpec, shell: Shell): Promise<string> {
+	const shown = spec.mode === "change" ? spec.command?.replace(DISCARD, "") : undefined;
+	if (shown === undefined || shown === spec.command) return "";
+	return clip((await shortRun(shell, shown, spec.cwd)).errors.trim(), 600);
 }
 
 export interface LaunchOptions {

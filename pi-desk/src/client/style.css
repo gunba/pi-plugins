@@ -278,7 +278,7 @@ details[open] > summary:before {
 }
 .app {
   --workspace-pane: clamp(300px, 22vw, 420px);
-  --sidebar-pane: clamp(236px, 16.5vw, 288px);
+  --sidebar-pane: clamp(236px, 16.5vw, 320px);
   height: 100dvh;
   display: flex;
   overflow: hidden;
@@ -365,6 +365,7 @@ details[open] > summary:before {
 .group-buttons { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:10px; }
 .group-button { position:relative; flex:none; display:grid; place-items:center; width:40px; height:40px; min-height:0; padding:0; border:0; border-radius:10px;
   background:var(--hover) center/cover; color:var(--text); font-size:17px; font-weight:650; }
+.group-mark { flex:none; display:grid; place-items:center; width:18px; height:18px; border-radius:5px; background:var(--hover) center/cover; color:var(--muted); font-size:11px; font-weight:650; }
 /* The general button:hover sets background, which would also reset the picture's size and place. */
 .group-button:hover { background-position:center; background-size:cover; filter:brightness(1.12); }
 .group-button.faded { opacity:.45; }

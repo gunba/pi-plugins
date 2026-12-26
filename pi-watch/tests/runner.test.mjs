@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import * as piSdk from "@earendil-works/pi-coding-agent";
-import { alive, judgement, lastLine, launchRunner, parseTime, runnerFolder, shellFor, stopCommand } from "../common.ts";
+import { alive, discardedErrors, judgement, lastLine, launchRunner, parseTime, runnerFolder, shellFor, stopCommand } from "../common.ts";
 
 /** Commands are JavaScript run by Node, so they read the same on every platform. */
 const node = { shell: process.execPath, args: ["-e"] };
@@ -108,6 +108,13 @@ test("a shell command's text is in no process's arguments, where pgrep -f in it 
 		assert.doesNotMatch(readFileSync(own.log, "utf8"), /cmdline/);
 		assert.doesNotMatch(await lastLine(shell, "tr '\\0' ' ' < /proc/$$/cmdline", process.cwd()), /cmdline/);
 	} finally { await remove(dir, whole.pid); }
+});
+
+// 26 December 2026: `gh run list … 2>/dev/null | grep ended || echo waiting` failed on every run and read "waiting".
+test("the errors a re-run command throws away are found when it starts", async () => {
+	const shell = shellFor(process.cwd(), tmpdir(), false), check = "ls ./no-such-folder";
+	assert.match(await discardedErrors(spec("w1", "change", `${check} 2>/dev/null | grep ended || echo waiting`), shell), /no-such-folder/);
+	assert.equal(await discardedErrors(spec("w2", "change", `${check} | grep ended || echo waiting`), shell), "", "its reading shows them");
 });
 
 test("until refuses text that isn't a time rather than reading a date into it", () => {

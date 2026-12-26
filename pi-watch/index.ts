@@ -7,7 +7,7 @@ import { getPresentation, type Presentation } from "../pi-ui/index.ts";
 import { callDescription } from "../pi-ui/tool-descriptions.ts";
 import { registerBash } from "./bash.ts";
 import { RUN_PROGRAM, type ProgramRun } from "../pi-tools/saved.ts";
-import { briefWatch, clockTime, declinedText, describeWatch, elapsed, interval, judged, judgement, launchRunner, message, parseTime, pickClassifier,
+import { briefWatch, clockTime, declinedText, describeWatch, discardedErrors, elapsed, interval, judged, judgement, launchRunner, message, parseTime, pickClassifier,
 	PROGRAM_LIMIT_MS, progressLine, runnerFolder, SHORT_WAIT_MS, shellFor, stopCommand, sweep, watchEvent, when, type Shell, type WatchEvent, type WatchSpec } from "./common.ts";
 import { WatchEngine } from "./engine.ts";
 import { DeskClient } from "./desk.ts";
@@ -212,7 +212,8 @@ export class Watches implements WatchBackend {
 		this.pi.appendEntry(WATCH_ENTRY, { op: "start", watch: spec } satisfies WatchRecord);
 		this.engine.arm(spec);
 		this.publish();
-		const text = startedText(spec, undefined, await firstReading(spec, undefined, signal));
+		const [reading, errors] = await Promise.all([firstReading(spec, undefined, signal), discardedErrors(spec, this.shell())]);
+		const text = startedText(spec, undefined, reading, errors);
 		return spec.program !== undefined ? text.replace(/(\s)End your turn now/, "$1It runs while this conversation is open. End your turn now") : text;
 	}
 
