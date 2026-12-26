@@ -22,6 +22,7 @@ export interface Computer {
 	settingsSync?: HostState["settingsSync"];
 	watches?: HostState["watches"];
 	groups?: HostState["groups"];
+	dashboards?: HostState["dashboards"];
 	githubProxy?: HostState["githubProxy"];
 	remoteDesktop?: HostState["remoteDesktop"];
 }

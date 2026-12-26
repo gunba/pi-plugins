@@ -295,10 +295,15 @@ details[open] > summary:before {
   flex-direction: column;
   gap: 6px;
 }
-/* Home, then New chat and Resume, in one row above the computers. */
-.sidebar-actions { display:grid; grid-template-columns:auto 1fr 1fr; gap:6px; }
-.sidebar-actions > button { min-width:0; justify-content:center; padding:8px; font-size:12px; background:var(--surface); font-weight:550; }
+/* Home and Dashboards, then New chat and Resume, in one row above the computers. */
+.sidebar-actions { display:grid; grid-template-columns:auto auto 1fr 1fr; gap:6px; container-type:inline-size; }
+.sidebar-actions > button { min-width:0; justify-content:center; padding:8px; font-size:12px; background:var(--surface); font-weight:550; white-space:nowrap; }
 .sidebar-actions .ui-icon { width:16px; height:16px; color:var(--muted); }
+/* Too narrow for four icons and two words, the words go without theirs. */
+@container (max-width:290px) {
+  .sidebar-actions > :is(.new-chat, .resume-chat) { padding:8px 2px; }
+  .sidebar-actions > :is(.new-chat, .resume-chat) .ui-icon { display:none; }
+}
 .sidebar-actions > .home-button { position:relative; display:grid; place-items:center; width:36px; padding:0; border:1px solid var(--border); }
 .sidebar-actions > .home-button.selected { background:color-mix(in srgb, var(--accent) 19%, var(--sidebar)); border-color:transparent; }
 .sidebar-actions > .home-button.selected .ui-icon, .sidebar-actions > button:hover .ui-icon { color:var(--text); }

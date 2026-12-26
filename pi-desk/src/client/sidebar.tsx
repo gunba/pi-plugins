@@ -178,6 +178,8 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
         <Icon name="home" />
         {host.sessions.some(item => item.home && unseen(item)) && <span className="home-unread" title="New in Home" />}
       </button>
+      <button className={`icon-button home-button${selected === "dashboards" ? " selected" : ""}`} aria-label="Dashboards" title="Dashboards"
+        aria-current={selected === "dashboards" ? "page" : undefined} onClick={() => select("dashboards")}><Icon name="dashboards" /></button>
       <button className="new-chat" aria-label="New conversation" title="New conversation (Ctrl+T)" onClick={() => create()}>
         <Icon name="plus" /> New chat
       </button>

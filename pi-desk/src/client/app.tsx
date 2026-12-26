@@ -32,6 +32,7 @@ import { deskCommandCatalog } from "./desk-commands.ts";
 import { DeskStatusBar } from "./desk-status-bar.tsx";
 import { LiveNotices, reportDeskError } from "./desk-status.ts";
 import { dictationComputer } from "./dictation.tsx";
+import { Dashboards } from "./dashboards.tsx";
 import { Home } from "./home.tsx";
 import { Icon } from "./icons.tsx";
 import { InteractionForm, type AnswerUploads, type InteractionDraft } from "./interaction-form.tsx";
@@ -625,7 +626,9 @@ export function App({ account }: { account?: BrowserAccount }) {
         move={setMoving} moves={moves} report={setError} closed={key => { if (selectedRef.current === key) setPanel(undefined); }} />
       <main className={`main${homeSelected ? " main-home" : ""}`} data-primary-focus tabIndex={-1}>
         {homeSelected ? <Home host={host} connected={connected} openNavigation={() => setSidebar(true)}
-          openConversation={(key, view) => { setSelected(key); setSidebar(false); setPanel(view ? "view" : undefined); if (view) setFocusedView(view); }} /> : <>
+          openConversation={(key, view) => { setSelected(key); setSidebar(false); setPanel(view ? "view" : undefined); if (view) setFocusedView(view); }} />
+          : selected === "dashboards" ? <Dashboards host={host} connected={connected} openNavigation={() => setSidebar(true)}
+          openConversation={key => { setSelected(key); setPanel(undefined); }} /> : <>
         <header className="topbar">
           <Banner session={session} className="topbar-picture" />
           <button

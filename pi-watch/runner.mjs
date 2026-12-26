@@ -4,7 +4,7 @@
 //
 // One process runs the commands of an agent folder: `node runner.mjs --service <folder>`, where <folder> is
 // <agent folder>/watch/runner-<digest of this file> (common.ts runnerFolder), so each version has a process of its own. Commands come as files in its jobs folder: <run>.json starts
-// one, and the process answers with <run>.taken, holding its process ID; <run>.stop stops it. It takes a job by
+// one, and the process answers with <run>.taken, holding its process ID and the command's; <run>.stop stops it. It takes a job by
 // renaming its file, so a job runs once however many processes look. One process holds the folder's lock; it ends after
 // a minute without jobs, or when the folder is removed. `node runner.mjs <job file>` runs one command alone, for when
 // that process doesn't answer.
@@ -125,9 +125,10 @@ function run(job, done) {
 		void loop().catch(error => end({ error: errorText(error) }));
 	} else {
 		try {
-			// Write mode, not append: on Windows an append-mode handle allows appending only, which MSYS programs (Git Bash)
-			// cannot write to. pi-watch has just created the log empty, and one handle serves both streams.
-			const log = openSync(job.log, "w");
+			// Appending, so that a log emptied while the command writes to it (pi-dashboards) starts again from its beginning. Not on
+			// Windows, where an append-mode handle allows appending only, which MSYS programs (Git Bash) cannot write to.
+			// pi-watch has just created the log empty, and one handle serves both streams.
+			const log = openSync(job.log, process.platform === "win32" ? "w" : "a");
 			try { current = start(job, log); } finally { closeSync(log); }
 		} catch (error) {
 			end({ error: errorText(error) });
@@ -142,7 +143,7 @@ function run(job, done) {
 			check();
 		}
 	}
-	return { stop };
+	return { stop, child: current?.pid };
 }
 
 /**
@@ -190,7 +191,7 @@ async function serve(folder) {
 		let ended = false;
 		const handle = run(job, () => { ended = true; running.delete(id); });
 		if (!ended) running.set(id, handle);
-		atomic(join(jobs, `${id}.taken`), { pid: process.pid });
+		atomic(join(jobs, `${id}.taken`), { pid: process.pid, child: handle.child });
 	};
 	const leave = () => {
 		// A job written since the last look was written for this process: it stays for it.

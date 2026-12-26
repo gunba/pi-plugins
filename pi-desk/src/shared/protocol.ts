@@ -258,6 +258,8 @@ export interface HostState { release: ReleaseInfo; operator?: import("./operator
 	watches?: import("./watches.ts").WatchSummary[];
 	/** The user's groups of conversations, by name (pi-handbook/src/group.ts); each computer has them all, once mirrored. */
 	groups?: string[];
+	/** The pages that agents serve on this computer (host dashboards.ts). */
+	dashboards?: import("./dashboards.ts").DashboardView[];
 	/** Built-in loopback CONNECT proxy for GitHub HTTPS traffic (host github-proxy.ts). */
 	githubProxy?: { enabled: boolean; listening: boolean; port: number; error?: string };
 	/** Built-in native Windows remote desktop and keep-awake status (host remote-desktop.ts). */

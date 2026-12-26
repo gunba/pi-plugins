@@ -22,7 +22,8 @@ const upload = (attachments, bytes, sha256) => {
 test("a conversation keeps attaching files once its room is full: the oldest sent files go", t => {
 	// A long conversation reached 128 MiB of screenshots it had already sent, and every new attachment was refused.
 	const dir = mkdtempSync(join(tmpdir(), "attachments-")); t.after(() => rmSync(dir, { recursive: true, force: true }));
-	let pending;
+	// Each file has a time of its own: of two made in the same millisecond, either may go.
+	let pending, now = Date.now(); t.mock.method(Date, "now", () => now++);
 	const attachments = new Attachments(dir, "session", id => id === pending), image = png(), sent = [];
 	for (let n = 0; n < 256; n++) { const { id } = upload(attachments, image); attachments.retain([id]); sent.push(id); }
 	// One still waiting to go with a message is kept, even when it is the oldest.

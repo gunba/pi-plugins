@@ -58,6 +58,7 @@ import { HostUpdates } from "./host-updates.ts";
 import { asksInBackground, settle } from "../shared/attention.ts";
 import { WATCHES, WatchService } from "./watches.ts";
 import { Pictures } from "./pictures.ts";
+import { Dashboards } from "./dashboards.ts";
 import { GitHubProxy } from "./github-proxy.ts";
 import { RemoteDesktopHost } from "./remote-desktop.ts";
 import { RemoteDesktopBridge } from "./remote-desktop-lan.ts";
@@ -101,6 +102,7 @@ export class DeskHost {
 	private watches?: WatchService;
 	private pictures?: Pictures;
 	private dictation?: Dictation;
+	private dashboards?: Dashboards;
 	private githubProxy?: GitHubProxy;
 	private remoteDesktop?: RemoteDesktopHost;
 	private remoteDesktopBridge?: RemoteDesktopBridge;
@@ -198,7 +200,7 @@ export class DeskHost {
 		this.api = new HostApi(this.core, { access: () => this.access, runtimeHome: () => this.runtimeHome, logins: () => this.logins, home: () => this.home,
 			dictation: () => this.dictation, folders: () => this.folders!, saved: () => this.saved!, teleport: () => this.teleport, search: () => this.search,
 			account: this.account, agents: this.agents, moves: this.moves, updates: this.updates, efficiency: this.efficiency, events: this.events,
-			presence: () => this.presence, watches: () => this.watches, pictures: () => this.pictures, githubProxy: () => this.githubProxy,
+			presence: () => this.presence, watches: () => this.watches, pictures: () => this.pictures, dashboards: () => this.dashboards, githubProxy: () => this.githubProxy,
 			remoteDesktop: () => this.remoteDesktop, remoteDesktopBridge: () => this.remoteDesktopBridge });
 		this.http = new HostHttp(this.core, { access: () => this.access, control: () => this.control, status: () => this.hostStatus(), checkpoints: () => this.checkpoints,
 			runtime: () => this.runtime, runtimeHome: () => this.runtimeHome, signingIn,
@@ -293,6 +295,10 @@ export class DeskHost {
 				console.error("Desk can't run watches:", error instanceof Error ? error.message : String(error));
 				const failed = this.watches; this.watches = undefined; await failed?.close().catch(() => {});
 			}
+			try {
+				this.dashboards = new Dashboards(this.options.agentDir, () => { if (!this.closing) this.events.emit({ type: "state", state: this.state() }); });
+				this.dashboards.start();
+			} catch (error) { console.error("Desk can't run dashboards:", error instanceof Error ? error.message : String(error)); }
 			try { this.pictures = new Pictures(this.core); this.pictures.start(); }
 			catch (error) { console.error("Desk can't draw banners:", error instanceof Error ? error.message : String(error)); }
 			this.home = new Home(this.core,
@@ -336,7 +342,7 @@ export class DeskHost {
 			this.stalls.unref();
 			this.heartbeat = setInterval(() => {
 				this.events.heartbeat();
-				this.updates.refresh(); this.refreshParties(); void this.updates.maintain(); void this.retireLogins(); this.wakeDue(); this.resumeSignedIn(); this.sleepIdle(); this.watches?.heartbeat();
+				this.updates.refresh(); this.refreshParties(); void this.updates.maintain(); void this.retireLogins(); this.wakeDue(); this.resumeSignedIn(); this.sleepIdle(); this.watches?.heartbeat(); this.dashboards?.look();
 				try { this.partyOperations?.touchHost(); this.agents.flushLocal(); }
 				catch { console.error("Party service presence could not be saved."); }
 			}, 20_000);
@@ -369,7 +375,7 @@ export class DeskHost {
 		} catch (error) {
 			clearInterval(this.heartbeat); clearInterval(this.stalls); this.presence?.close();
 			await this.githubProxy?.close();
-			this.remoteDesktop?.close(); this.remoteDesktopBridge?.close(); this.groupFiles?.close();
+			this.remoteDesktop?.close(); this.remoteDesktopBridge?.close(); this.groupFiles?.close(); this.dashboards?.close();
 			this.updates.close();
 			await this.saved?.close();
 			this.checkpoints?.dispose(); await this.checkpoints?.settled();
@@ -416,7 +422,7 @@ export class DeskHost {
 			...(this.updates.cacheCompaction ? { cacheCompaction: this.updates.cacheCompaction } : {}),
 			...(this.settingsSync?.last ? { settingsSync: this.settingsSync.last } : {}),
 			...(this.teleport ? { teleport: { ...this.teleport.settings, copies: this.moves.keptCopies() } } : {}),
-			...(this.watches ? { watches: this.watches.list() } : {}), groups: this.groups,
+			...(this.watches ? { watches: this.watches.list() } : {}), groups: this.groups, ...(this.dashboards ? { dashboards: this.dashboards.list } : {}),
 			...(this.githubProxy ? { githubProxy: this.githubProxy.view } : {}),
 			...(this.remoteDesktop ? { remoteDesktop: this.remoteDesktop.view } : {}) };
 	}
@@ -1238,7 +1244,7 @@ export class DeskHost {
 		try { await this.watches?.close(); } catch (error) { errors.push(error); }
 		try { await this.pictures?.close(); } catch (error) { errors.push(error); }
 		try { await this.githubProxy?.close(); } catch (error) { errors.push(error); }
-		try { this.remoteDesktop?.close(); this.remoteDesktopBridge?.close(); this.groupFiles?.close(); } catch (error) { errors.push(error); }
+		try { this.remoteDesktop?.close(); this.remoteDesktopBridge?.close(); this.groupFiles?.close(); this.dashboards?.close(); } catch (error) { errors.push(error); }
 		try { this.home?.close(); this.partyOperations?.stopHost(); this.partyOperations?.close(); this.parties?.close(); } catch (error) { errors.push(error); }
 		try { await this.saved?.close(); } catch (error) { errors.push(error); }
 		this.events.end();

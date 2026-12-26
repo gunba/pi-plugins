@@ -18,7 +18,7 @@ const OUTPUTS: Record<string, TSchema> = {
     Type.Object({ declined: Type.Literal(true), note: Type.String() })]), agent_move: OBJECT, agent_group: OBJECT,
   ask_user: Type.Object({ response: Type.Unknown(), cancelled: Type.Boolean(), pending: Type.Optional(Type.String()), withdrawn: Type.Optional(Type.Boolean()),
     note: Type.Optional(Type.String()) }),
-  show: OBJECT,
+  show: OBJECT, dashboard: OBJECT,
   web_search: Type.Object({ pages: Type.Array(OBJECT), failures: Type.Array(OBJECT) }),
   web_fetch: Type.Object({ pages: Type.Array(OBJECT), failures: Type.Array(OBJECT) }),
   tool_search: Type.Object({ loaded: Type.Array(Type.String()) }),
@@ -87,6 +87,7 @@ const signature = (name: string, parameters: unknown) => {
 /** What each operation is for, in at most 100 characters, worded so agents reach for it at the right moment. */
 const INTROS: Record<string, string> = {
   show: "Show Jordan a finished result, work to review or a file you changed for him; not routine steps.",
+  dashboard: "Any page you serve on this computer for Jordan: Desk runs it, and he opens, starts and stops it there.",
   create_plan: "Before multi-step work: state the objective and steps; a step's detail comes back when you reach it.",
   update_plan: "As you work: mark steps done or change them; pause, resume, complete or block the plan.",
   agent_start: "Only when Jordan asks: start a helper that reports back, or (primary) a new Desk conversation.",

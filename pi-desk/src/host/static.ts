@@ -16,8 +16,8 @@ export function securityHeaders(response: ServerResponse, pathname?: string): vo
 export const SANDBOX_PAGE = "/sandbox.html";
 /**
  * Inline scripts and styles run, but nothing loads from or connects to anywhere, and the sandbox gives the page an
- * opaque origin: it cannot reach Desk's storage or API. The app's own frame-src 'self' keeps the frame from being
- * navigated to another site.
+ * opaque origin: it cannot reach Desk's storage or API. The app's own frame-src keeps the frame from being navigated to
+ * another site.
  */
 export const SANDBOX_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; "
 	+ "frame-ancestors 'self'; base-uri 'none'; form-action 'none'; sandbox allow-scripts";
@@ -25,7 +25,8 @@ export function contentSecurityPolicy(options: { socketOrigin?: string; accountO
 	// The website also connects to a host on the browser's own computer directly (RemoteClient).
 	const connections = [options.socketOrigin, options.accountOrigin].filter(Boolean).map(origin => ` ${new URL(origin!).origin}`).join("")
 		+ (options.socketOrigin ? " ws://127.0.0.1:*" : "");
-	return `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'${connections}; frame-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
+	// It frames dashboards (client dashboards.tsx), which are served on the browser's own computer.
+	return `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'${connections}; frame-src 'self' http://127.0.0.1:*; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
 }
 export async function serveClient(directory: string, pathname: string, response: ServerResponse): Promise<void> {
 	try {

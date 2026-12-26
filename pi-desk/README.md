@@ -150,6 +150,17 @@ native Pi conversation and its approvals. The header shows the last run's cost.
 Home uses Pi's normal tools for watches, Gmail, browser work, web research and
 agent messaging, and runs Jordan's scheduled jobs. See [Home](HOME.md).
 
+## Dashboards
+
+The button beside Home lists the web pages that agents serve on Jordan's computers, such as benchmark results, with
+what each shows and whether it runs. The chosen one opens beside the list. **Stop** keeps one stopped; **Start** keeps it
+running, also after the computer restarts. When one keeps ending by itself, the page shows its last output. The
+header opens the conversation that set it up, opens the page in a tab, or takes it off the list.
+
+A dashboard is served on its own computer only (127.0.0.1), so it opens in a browser there; from elsewhere, such as a
+phone, it can still be started and stopped. Agents add them with the `dashboard` tool. See
+[Dashboards](../pi-dashboards/README.md).
+
 ## Development
 
 Requires Node 22.19 or later. Native account storage also needs the protected-cache
@@ -918,6 +929,7 @@ Remote access setup is in [RELAY.md](RELAY.md).
 - `src/host/server.ts`: the host's conversations, their workers, inputs and saved references, and its lifecycle.
 - `src/host/host-http.ts`: local HTTP server, process controls and pairing; `host-api.ts` and `session-routes.ts`: the app's API.
 - `src/host/host-events.ts`: change delivery to browsers and the reconnectable event stream.
+- `src/host/dashboards.ts`: keeps the pages that agents serve running, and lists them.
 - `src/host/host-updates.ts`: update checks, automatic host updates and conversation restarts.
 - `src/host/account-connection.ts`: workspace identity, relay and the agent network to other computers.
 - `src/host/agent-operations.ts` and `conversation-moves.ts`: agents' requests of this computer, and moving conversations.

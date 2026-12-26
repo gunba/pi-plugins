@@ -1,6 +1,6 @@
 {
   "name": "pi-plugins",
-  "version": "0.29.461",
+  "version": "0.29.462",
   "description": "Custom Pi extensions packaged as one auto-updatable Pi package.",
   "keywords": [
     "pi-package",
@@ -52,6 +52,7 @@
       "./pi-handbook/extensions/handbook.ts",
       "./pi-watch/index.ts",
       "./pi-show/extensions/show.ts",
+      "./pi-dashboards/index.ts",
       "./pi-agents/subagents/subagents.ts",
       "./pi-output-budget/extensions/index.ts",
       "./pi-system-one/index.ts",

@@ -86,6 +86,8 @@ export interface WatchSpec {
 	label?: string;
 	/** The process running a command watch's command: the agent folder's runner process, or a runner of its own. */
 	pid?: number;
+	/** The command's own process, which leads its process group outside Windows. Unknown for a runner of its own. */
+	child?: number;
 	/** Its job in the runner process, as a path without its extension: `${run}.stop` stops it. None for a runner of its own. */
 	run?: string;
 	/** The command's files: an "output" watch's log, a "change" watch's numbered latest change, and the exit status of either. */
@@ -334,7 +336,7 @@ export interface LaunchOptions {
  * Starts a command watch's command in `folder`: the agent folder's runner process runs it, and is started if it isn't
  * running. When that process doesn't take it in time, it runs under a runner of its own. A change watch started again
  * keeps its numbered changes. A bash call's command runs the same way, from its own folder and with the bash tool's
- * environment, until it ends or outlives the call's wait and becomes a watch. Sets the spec's files, `pid` and `run`.
+ * environment, until it ends or outlives the call's wait and becomes a watch. Sets the spec's files, `pid`, `child` and `run`.
  */
 export async function launchRunner(spec: WatchSpec, folder: string, shell: Shell, options: LaunchOptions): Promise<void> {
 	const file = options.file ?? spec.id;
@@ -355,8 +357,8 @@ export async function launchRunner(spec: WatchSpec, folder: string, shell: Shell
 	renameSync(`${run}.tmp`, `${run}.json`);
 	// The job is written before the runner process is looked for: one leaving after its last look leaves its successor to take it.
 	startRunner(options.runners);
-	let pid = await taken(run, wait);
-	if (pid === undefined) {
+	let answer = await taken(run, wait);
+	if (!answer) {
 		let back = true;
 		try { renameSync(`${run}.json`, `${run}.back`); } catch { back = false; }
 		if (back) {
@@ -369,14 +371,15 @@ export async function launchRunner(spec: WatchSpec, folder: string, shell: Shell
 			runner.unref();
 			if (!runner.pid) throw new Error("The command could not be started.");
 			spec.pid = runner.pid;
-			delete spec.run;
+			delete spec.child; delete spec.run;
 			return;
 		}
 		// Taken as the wait ran out: its answer follows.
-		pid = await taken(run, wait);
-		if (pid === undefined) throw new Error("The runner process took the command but didn't say it started it.");
+		answer = await taken(run, wait);
+		if (!answer) throw new Error("The runner process took the command but didn't say it started it.");
 	}
-	spec.pid = pid;
+	spec.pid = answer.pid;
+	spec.child = answer.child;
 	spec.run = run;
 }
 
@@ -397,14 +400,14 @@ function startRunner(folder: string): void {
 	child.unref();
 }
 
-/** The runner process's answer to a job: the process ID it runs it in, or undefined after `ms`. */
-async function taken(run: string, ms: number): Promise<number | undefined> {
+/** The runner process's answer to a job: its own process ID and the command's, or undefined after `ms`. */
+async function taken(run: string, ms: number): Promise<{ pid: number; child?: number } | undefined> {
 	const until = Date.now() + ms;
 	for (let pause = 2; ; pause = Math.min(pause * 2, 50)) {
 		try {
-			const { pid } = JSON.parse(readFileSync(`${run}.taken`, "utf8")) as { pid: number };
+			const answer = JSON.parse(readFileSync(`${run}.taken`, "utf8")) as { pid: number; child?: number };
 			rmSync(`${run}.taken`, { force: true });
-			return pid;
+			return answer;
 		} catch { /* not taken yet */ }
 		if (Date.now() >= until) return undefined;
 		await new Promise(resolve => setTimeout(resolve, pause));

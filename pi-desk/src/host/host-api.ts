@@ -25,6 +25,7 @@ import type { HostEvents } from "./host-events.ts";
 import type { HostUpdates } from "./host-updates.ts";
 import type { Logins } from "./logins.ts";
 import type { Pictures } from "./pictures.ts";
+import { isDashboardAction, type Dashboards } from "./dashboards.ts";
 import type { GitHubProxy } from "./github-proxy.ts";
 import type { RemoteDesktopHost } from "./remote-desktop.ts";
 import type { RemoteDesktopBridge } from "./remote-desktop-lan.ts";
@@ -48,6 +49,7 @@ interface ApiHost {
 	search?(): ConversationSearch | undefined;
 	watches?(): WatchService | undefined;
 	pictures?(): Pictures | undefined;
+	dashboards?(): Dashboards | undefined;
 	githubProxy?(): GitHubProxy | undefined;
 	remoteDesktop?(): RemoteDesktopHost | undefined;
 	remoteDesktopBridge?(): RemoteDesktopBridge | undefined;
@@ -188,6 +190,13 @@ export class HostApi {
 			if (!watches) return reply({ error: "Desk isn't running watches on this computer." }, 503);
 			watches.stop(watch[1]!);
 			return reply({ stopping: true });
+		}
+		if (url.pathname === "/api/dashboards" && request.method === "POST") {
+			const dashboards = this.host.dashboards?.(), action = string(data.action, 10);
+			if (!dashboards) return reply({ error: "Desk isn't running dashboards on this computer." }, 503);
+			if (!isDashboardAction(action)) return reply({ error: "A dashboard can be started, stopped or removed." }, 400);
+			await dashboards.act(string(data.key, 200), action);
+			return reply({ done: true });
 		}
 		if (url.pathname === "/api/runtime/update-now" && request.method === "POST") {
 			if (this.host.logins()?.signingIn) throw Error("Finish or cancel the sign-in before updating.");

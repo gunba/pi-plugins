@@ -1,0 +1,34 @@
+.dashboards { display:flex; flex:1; min-height:0; }
+.dashboard-list { flex:none; width:clamp(230px, 14vw, 330px); display:flex; flex-direction:column; border-right:1px solid var(--border); }
+.dashboard-list > .topbar, .dashboard-view > .topbar { padding:0 16px; }
+.dashboard-rows { flex:1; overflow-y:auto; padding:8px; scrollbar-width:thin; }
+.dashboard-rows h2 { margin:12px 8px 4px; color:var(--muted); font-size:12px; font-weight:600; }
+.dashboard-rows ul { display:grid; gap:2px; margin:0; padding:0; list-style:none; }
+.dashboard-rows p { margin:12px 8px; font-size:13px; line-height:1.5; }
+.dashboard-row { display:flex; align-items:flex-start; border-radius:8px; }
+.dashboard-row:hover { background:var(--hover); }
+.dashboard-row.selected { background:color-mix(in srgb, var(--accent) 19%, var(--bg)); }
+.dashboard-name { flex:1; min-width:0; display:flex; align-items:flex-start; gap:10px; padding:9px 4px 9px 10px; border:0; background:none; text-align:left; }
+.dashboard-name:hover { background:none; }
+.dashboard-name > .status-dot { flex:none; margin-top:6px; }
+.dashboard-name strong { display:block; font-size:14px; font-weight:550; line-height:1.35; overflow-wrap:anywhere; }
+.dashboard-name small { display:block; margin-top:2px; color:var(--muted); font-size:12px; line-height:1.4; }
+.dashboard-row > .icon-button { flex:none; display:grid; place-items:center; width:32px; height:32px; min-width:0; min-height:0; margin:4px 4px 0 0; padding:0; border-radius:7px; color:var(--muted); }
+.dashboard-row > .icon-button:hover:not(:disabled) { background:var(--surface); color:var(--text); }
+.dashboard-row > .icon-button .ui-icon { width:16px; height:16px; }
+/* A hollow square would look like a checkbox. */
+.dashboards :is(.dashboard-power, .dashboard-power:hover) .ui-icon { fill:currentColor; }
+.dashboard-view { flex:1; min-width:0; display:flex; flex-direction:column; }
+.dashboard-view > iframe { flex:1; width:100%; border:0; }
+.dashboard-heading { flex:1; min-width:0; display:flex; align-items:baseline; gap:12px; }
+.dashboard-heading strong { flex:none; font-size:14px; font-weight:550; }
+.dashboard-heading span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); font-size:12px; }
+.dashboard-view .header-chip { text-decoration:none; }
+.dashboard-error { margin:10px 16px; }
+.dashboard-off { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; padding:24px; overflow:auto; }
+.dashboard-off p { margin:0; }
+.dashboard-off pre { max-width:min(900px, 100%); max-height:50vh; margin:0; padding:12px 14px; overflow:auto; border:1px solid var(--border); border-radius:8px; background:var(--surface); }
+@media (max-width: 760px) {
+  .dashboard-list { width:100%; border-right:0; }
+  .dashboard-row > .icon-button { width:44px; height:44px; }
+}

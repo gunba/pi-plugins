@@ -58,6 +58,9 @@ const paths: Record<string, ReactNode> = {
 	// Lucide "book-open" (ISC licence).
 	book: <><path d="M12 7v14" /><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z" /></>,
 	pause: <path d="M8 5v14m8-14v14" />,
+	stop: <rect x="6" y="6" width="12" height="12" rx="1.5" />,
+	// Lucide "layout-dashboard" (ISC licence).
+	dashboards: <><rect x="3" y="3" width="7" height="9" rx="1" /><rect x="14" y="3" width="7" height="5" rx="1" /><rect x="14" y="12" width="7" height="9" rx="1" /><rect x="3" y="16" width="7" height="5" rx="1" /></>,
 	play: <path d="m8 4 12 8-12 8Z" />,
 	steer: <><path d="M5 20V9a4 4 0 0 1 4-4h10m-4-4 4 4-4 4" /><path d="M5 14h9a4 4 0 0 1 4 4v2" /></>,
 	queue: <><path d="M4 6h16M4 12h10M4 18h10m3-6 5 3-5 3" /></>,
