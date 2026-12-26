@@ -65,3 +65,20 @@ test("waiting for a watch must not disarm automatic continuation or discard nati
 		group.count = 0;
 	}
 });
+
+test("a stopped helper with a message left in its queue doesn't hold its conversation", async () => {
+	const { atRest } = await import("../src/host/sleep.ts");
+	const { restartBlockers } = await import("../src/host/automatic-updates.ts");
+	const { waitsForUser } = await import("../src/shared/attention.ts");
+	const conversation = helper => ({ state: "ready", cwd: process.cwd(),
+		snapshot: { activity: "idle", queue: { steering: { count: 0 }, followUp: { count: 0 } } },
+		ui: { interactions: [], views: [{ id: "agent:one", kind: "conversation", title: "Helper", data: helper }] } });
+	const stopped = conversation({ active: false, queued: 1, status: "aborted" });
+	assert.deepEqual(restartBlockers(stopped, false), []);
+	assert.equal(atRest(stopped, 0), true);
+	assert.equal(waitsForUser(stopped), true);
+	const waiting = conversation({ active: true, queued: 1, status: "waiting" });
+	assert.deepEqual(restartBlockers(waiting, false), ["has agents working"]);
+	assert.equal(atRest(waiting, 0), false);
+	assert.equal(waitsForUser(waiting), false);
+});

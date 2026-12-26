@@ -33,13 +33,12 @@ export function planStatus(view: ViewSnapshot) {
 		armed: /\barmed\b/.test(fields?.find(item => item.label === "Continuation")?.value ?? "") };
 }
 
-/** Agents a conversation started that are still working or have tasks queued; it wakes when they report. */
+/**
+ * Agents a conversation started that are working or wait for a free slot; it wakes when they report. One that was stopped
+ * keeps its queue, but starts on it only once it is sent another message, so it isn't among them.
+ */
 export function workingAgents(views: readonly ViewSnapshot[]): ViewSnapshot[] {
-	return views.filter(view => {
-		if (view.kind !== "conversation") return false;
-		const data = view.data as UiConversation;
-		return !!data.active || (data.queued ?? Number(data.fields?.find(field => field.label === "Queued tasks")?.value ?? 0)) > 0;
-	});
+	return views.filter(view => view.kind === "conversation" && !!(view.data as UiConversation).active);
 }
 
 /** Work that would be interrupted by either automatic sleep or an update restart. */
