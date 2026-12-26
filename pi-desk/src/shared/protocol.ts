@@ -188,11 +188,14 @@ export interface SessionView {
 	questions?: KeptQuestion[];
 	/** When its turn ended with nothing left to wake it, so it waits for the user (shared/attention.ts); cleared when it works again. */
 	finished?: number;
-	/** When someone last looked at it, on any device. */
+	/** When someone last had it open in front of them, on any device: told once a day, and when it finished something new
+	 * (client finished.ts). */
 	seen?: number;
-	/** How many messages the user has written in it, which orders the list, and how much of its file they were counted in
-	 * (host session-files.ts countWritten). */
-	written?: { messages: number; bytes: number };
+	/** When it came back to the sidebar after leaving it: resumed, or reopened by an agent's message. */
+	listed?: number;
+	/** How many messages the user has written in it, which orders the list, when the last was (0 for none), and how much of
+	 * its file they were counted in (host session-files.ts countWritten). */
+	written?: { messages: number; bytes: number; last?: number };
 	/** The model and reasoning it last ran with, kept while it isn't running; Pi resumes it with them. */
 	lastModel?: { provider: string; id: string; name: string; thinking?: string };
 	/** Native state; presentation data is carried once in ui below. */

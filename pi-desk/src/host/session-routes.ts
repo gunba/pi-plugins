@@ -5,7 +5,7 @@ import type { InputSubmission } from "../shared/inputs.ts";
 import type { WorkerCommand } from "../shared/protocol.ts";
 import type { ApiRequest, ApiResponse } from "../shared/relay-protocol.ts";
 import { commandFrom, string, workerCommandFrom } from "./commands.ts";
-import { chooseConversation, reply, sameFile, type HostCore } from "./host-core.ts";
+import { chooseConversation, reply, sameFile, type HostCore, type ManagedSession } from "./host-core.ts";
 import type { SavedSessionIndex } from "./saved-sessions.ts";
 import { interruptedControls } from "./session-files.ts";
 import { REMOVED } from "./watches.ts";
@@ -18,6 +18,20 @@ import { answerAttachments } from "./attachments.ts";
 const closedHistory = new ClosedHistory();
 /** How long a conversation's process may leave a read of its messages unanswered before they are read from its file. */
 const READ_WAIT_MS = 5000;
+
+/** Closes a conversation that has no process: kept in the sidebar, or removed from it, which ends its watches. */
+export function closeStopped(core: HostCore, managed: ManagedSession, keep: boolean): void {
+	const { view } = managed;
+	core.inputs.interrupt(view.key, "The conversation closed");
+	// Removing a conversation from the sidebar cancels Desk's reopening it for a watch. Deleting its wake files tells
+	// what writes them, which goes on while it sleeps, to stop (pi-ui UiView.wakeFiles).
+	if (!keep) for (const file of view.asleep?.files ?? []) rmSync(file.path, { force: true });
+	if (!keep) core.endWatches(view.agentId ?? view.snapshot?.id, REMOVED);
+	managed.view = { ...managed.view, state: "closed", interrupted: false, error: undefined, kept: keep || undefined,
+		...(keep ? {} : { wakes: undefined, watching: undefined, watchEvery: undefined, asleep: undefined, waiting: undefined, questions: undefined, signIn: undefined }),
+		controls: interruptedControls(view.controls), snapshot: undefined, ui: undefined, inputs: core.inputs.pending(view.key) };
+	core.emit({ type: "session", session: managed.view });
+}
 
 /**
  * The API for conversations: starting and resuming them, messages and uploads, restart, close and pin, their native
@@ -121,16 +135,8 @@ export async function sessionRoute(core: HostCore, saved: () => SavedSessionInde
 		if (control[2] === "close") {
 			if (string(data.activation, 100) !== managed.view.activation) throw new StaleGeneration();
 			if (!managed.worker) {
-				core.inputs.interrupt(managed.view.key, "The conversation closed");
-				// Removing a conversation from the sidebar cancels Desk's reopening it for a watch. Deleting its wake files tells
-				// what writes them, which goes on while it sleeps, to stop (pi-ui UiView.wakeFiles).
-				if (data.keep !== true) for (const file of managed.view.asleep?.files ?? []) rmSync(file.path, { force: true });
-				if (data.keep !== true) core.endWatches(managed.view.agentId ?? managed.view.snapshot?.id, REMOVED);
-				managed.view = { ...managed.view, state: "closed", interrupted: false, error: undefined, kept: data.keep === true || undefined,
-					...(data.keep === true ? {} : { wakes: undefined, watching: undefined, watchEvery: undefined, asleep: undefined, waiting: undefined, questions: undefined, signIn: undefined }),
-					controls: interruptedControls(managed.view.controls), snapshot: undefined, ui: undefined, inputs: core.inputs.pending(managed.view.key) };
+				closeStopped(core, managed, data.keep === true);
 				core.persist(true);
-				core.emit({ type: "session", session: managed.view });
 				return reply({ accepted: true });
 			}
 			managed.keepOnClose = data.keep === true;

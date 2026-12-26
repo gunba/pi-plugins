@@ -280,8 +280,8 @@ export class WatchEngine {
 		if (!lines.length) return;
 		active.recent.push(...lines);
 		active.recent.splice(0, Math.max(0, active.recent.length - RECENT_LINES));
-		// A background bash command wakes the agent only when it ends or at its warnings.
-		if (active.spec.bash) return;
+		// A background bash command wakes the agent only when it ends or at its warnings, and a quiet watch when it ends.
+		if (active.spec.bash || active.spec.quiet) return;
 		active.pending.push(...lines);
 		active.pending.splice(0, Math.max(0, active.pending.length - 1_000));
 		active.settle ??= setTimeout(() => { active.settle = undefined; this.guard(() => this.report(active)); }, SETTLE_MS);

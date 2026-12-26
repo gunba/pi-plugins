@@ -66,6 +66,12 @@ export interface WatchSpec {
 	/** When a "time" watch wakes the agent, in ms since the epoch. */
 	at?: number;
 	wakeWhen?: string;
+	/**
+	 * An "output" watch started without a wake_when: only its end wakes the agent. Woken by every line of a release or a
+	 * build, agents answered 111 of 141 times in four days that they were still waiting. Without this, any output wakes it:
+	 * asked for ("any new output"), or started before Desk 0.5.530.
+	 */
+	quiet?: boolean;
 	/** A "change" watch goes on after a result wakes the agent, reporting each later one, until stopped or it expires. */
 	keep?: boolean;
 	cwd: string;

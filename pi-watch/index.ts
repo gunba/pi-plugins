@@ -291,11 +291,11 @@ export class Watches implements WatchBackend {
 		const presentation = getPresentation(this.pi);
 		if (presentation) this.presentation = presentation;
 		if (!presentation || presentation.suspended) return;
-		// A background bash command wakes a sleeping conversation only at its end and its warnings.
+		// A background bash command wakes a sleeping conversation only at its end and its warnings, and a quiet watch at its end.
 		const warning = (bash: NonNullable<WatchSpec["bash"]>) => bash.started + Math.ceil((Date.now() + 1 - bash.started) / (bash.warn! * 1000)) * bash.warn! * 1000;
 		const times = specs.flatMap(spec => spec.mode === "time" ? [spec.at!] : spec.bash?.warn ? [warning(spec.bash)] : []);
 		// A program watch's change file is written by this process, so it can't wake a sleeping conversation.
-		const files = specs.flatMap(spec => spec.program !== undefined ? [] : spec.bash ? [spec.exit!] : spec.mode === "output" ? [spec.log!, spec.exit!]
+		const files = specs.flatMap(spec => spec.program !== undefined ? [] : spec.bash || spec.quiet ? [spec.exit!] : spec.mode === "output" ? [spec.log!, spec.exit!]
 			: spec.mode === "change" ? [spec.change!, spec.exit!] : []);
 		const reading = (id: string) => this.engine.readings(id).at(-1)?.value;
 		presentation.publish("pi-watch", specs.length || this.closing ? {
@@ -361,8 +361,8 @@ export default function watch(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "watch",
 		label: "Watch",
-		description: "Wait without spending turns, instead of sleeping or polling: end your turn and be woken by a background command's output, "
-			+ "a change in a re-run command or program, or a time. Watches run outside the conversation, which can close: Desk reopens it for their news, "
+		description: "Wait without spending turns, instead of sleeping or polling: end your turn and be woken when a background command ends "
+			+ "or shows what you wait for (wake_when), a re-run command or program changes, or a time comes. Watches run outside the conversation, which can close: Desk reopens it for their news, "
 			+ "and runs them on another of Jordan's computers when asked (computer). For recurring checks, prefer command or program with every "
 			+ "(and keep, to go on reporting): it runs without you and wakes you only when its result changes, rather than a time watch that wakes you to check. "
 			+ "No arguments lists watches.",

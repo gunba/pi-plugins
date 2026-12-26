@@ -5,7 +5,7 @@ with what happened. It replaces sleep loops, repeated checks and waiting on a lo
 
 | Call | Watches | Wakes the agent |
 |---|---|---|
-| `watch({command})` | the command, run in the background | with its new output, and when it ends |
+| `watch({command})` | the command, run in the background | when it ends; with `wake_when`, also when its output shows that, and with `wake_when: "any new output"` for all of it |
 | `watch({command, every})` | the command, re-run every `every` seconds | when its output changes; the watch then ends, or with `keep` goes on and wakes it for each later change |
 | `watch({program, every})` | a program, as for codemode, re-run every `every` seconds | when its result changes; the watch then ends, or with `keep` goes on |
 | `watch({until})` | the clock: a delay such as `90s`, `5m` or `2h`, `HH:MM`, or an ISO date and time | at that time |

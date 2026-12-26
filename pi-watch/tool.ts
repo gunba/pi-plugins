@@ -56,12 +56,12 @@ export function announceWatches(pi: ExtensionAPI, sessionId: string, items: stri
 }
 
 export const Parameters = Type.Object({
-	command: Type.Optional(Type.String({ description: "Shell command; with every, re-run." })),
+	command: Type.Optional(Type.String({ description: "Shell command, run once: its end wakes you, not its output. With every, re-run." })),
 	program: Type.Optional(Type.String({ description: "A program, as for codemode, re-run every every seconds instead of a command; it can call any operation." })),
 	every: Type.Optional(Type.Integer({ minimum: 1, description: "Seconds between runs. Wakes you on a change, then ends, unless keep." })),
 	keep: Type.Optional(Type.Boolean({ description: "With every: keep watching after a result wakes you, waking you for each later one, until stopped or hours end." })),
 	until: Type.Optional(Type.String({ description: "Wake after a delay (90s, 5m, 2h), at HH:MM (local) or at an ISO time." })),
-	wake_when: Type.Optional(Type.String({ description: "Wake only when this is true of the output, in plain words. Leave it out when any change (with every) or any new output should wake you." })),
+	wake_when: Type.Optional(Type.String({ description: "Wake only when this is true of the output, in plain words; a command run once also wakes you when it ends. Leave it out to be woken by any change (with every), or by the end alone. For a command that prints things to act on before it ends, or never ends: \"any new output\"." })),
 	hours: Type.Optional(Type.Number({ exclusiveMinimum: 0, description: "With command or program: by when you expect it, in hours. If it hasn't woken you by then, it ends and wakes you with its latest reading, so a check that can no longer come true doesn't wait for ever." })),
 	computer: Type.Optional(Type.String({ description: "Run the command or program on another of Jordan's computers, by name or ID as agent_list shows." })),
 	cwd: Type.Optional(Type.String({ description: "With computer: the folder to run it in there (default: its home folder)." })),
@@ -111,7 +111,7 @@ export function plannedWatch(params: Omit<Params, "close" | "stop">, ctx: Extens
 	if (params.keep !== undefined && params.every === undefined) throw new Error("keep goes with every: it keeps a re-run command or program reporting after it first wakes you.");
 	if (params.cwd !== undefined && params.computer === undefined) throw new Error("cwd names the folder on another computer; give computer too. Here, watches run in this conversation's folder.");
 	// "changed" and the like ask for what leaving wake_when out does; judged as a condition, they woke agents unreliably.
-	const command = params.command?.trim(), wakeWhen = params.wake_when?.trim() && !anyChange(params.wake_when) ? params.wake_when.trim() : undefined;
+	const command = params.command?.trim(), condition = params.wake_when?.trim(), wakeWhen = condition && !anyChange(condition) ? condition : undefined;
 	if (params.command !== undefined && !command) throw new Error("command is empty.");
 	if (params.until !== undefined ? counts.times >= MAX_TIMES : counts.commands >= MAX_COMMANDS)
 		throw new Error(`At most ${params.until !== undefined ? `${MAX_TIMES} time` : `${MAX_COMMANDS} command`} watches can run at once. ${list()}`);
@@ -120,7 +120,7 @@ export function plannedWatch(params: Omit<Params, "close" | "stop">, ctx: Extens
 		id: "", mode: at !== undefined ? "time" : params.every !== undefined ? "change" : "output",
 		...(command ? { command } : {}), ...(params.program !== undefined ? { program: params.program } : {}),
 		...(params.every !== undefined ? { every: params.every } : {}), ...(at !== undefined ? { at } : {}),
-		...(wakeWhen ? { wakeWhen } : {}), ...(params.keep ? { keep: true } : {}),
+		...(wakeWhen ? { wakeWhen } : {}), ...(at === undefined && params.every === undefined && !condition ? { quiet: true } : {}), ...(params.keep ? { keep: true } : {}),
 		cwd: ctx.cwd, created: now, ...(at !== undefined ? { expires: at } : params.hours !== undefined ? { expires: now + params.hours * 3_600_000 } : {}),
 		computer: hostname(), ...(label ? { label } : {}),
 	};
@@ -159,7 +159,7 @@ export function startedText(spec: WatchSpec, where?: string, reading = "", error
 	const text = spec.mode === "time" ? `Watching as ${spec.id}: you'll be woken at ${when(spec.at!)}.`
 		: spec.program !== undefined ? `Watching as ${spec.id}${on}, running the program every ${interval(spec.every!)}: you'll be woken when ${spec.wakeWhen ? "a run's result shows that" : "its result changes"}${then}.${ending}`
 		: spec.mode === "change" ? `Watching as ${spec.id}${on}, every ${interval(spec.every!)}: you'll be woken when ${spec.wakeWhen ? "a run's output shows that" : "its output changes"}${then}.${ending}`
-		: `Watching as ${spec.id}${on}: you'll be woken ${spec.wakeWhen ? "when its output shows that" : "with its new output"}, and when it ends.${ending}${spec.log ? ` Output: ${spec.log}` : ""}`;
+		: `Watching as ${spec.id}${on}: you'll be woken ${spec.quiet ? "when it ends, not by its output (wake_when is for that)" : `${spec.wakeWhen ? "when its output shows that" : "with its new output"}, and when it ends`}.${ending}${spec.log ? ` Output: ${spec.log}` : ""}`;
 	const hidden = errors ? `\nThe command throws away these errors. If they mean that it can't work, it will go on reading as if it were still waiting:\n${errors}` : "";
 	return `${text}${reading || hidden ? `${reading && `\n${reading}`}${hidden}\n` : " "}End your turn now unless you have other work.`;
 }

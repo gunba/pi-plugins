@@ -15,6 +15,7 @@ import { AccessStore } from "./access.ts";
 import { SessionWorker } from "./worker-client.ts";
 import { readWorkerRecord, stopUnresponsiveWorker, workerDirectory, workerOccupied } from "./worker-registry.ts";
 import { sessionDisplay } from "./session-display.ts";
+import { closeStopped } from "./session-routes.ts";
 import type { HostState, SessionView, WorkerInit, WorkerMessage } from "../shared/protocol.ts";
 import { sessionTitle } from "../shared/session-title.ts";
 import { PackageUpdates } from "./package-updates.ts";
@@ -36,7 +37,7 @@ import type { UpdateCheckpoint } from "../shared/checkpoint.ts";
 import { Attachments } from "./attachments.ts";
 import { assertRuntimeHost, selectedRuntime } from "../../manage/installation.ts";
 import { isOpenSession } from "../shared/workspace.ts";
-import { SLEEP_AFTER_MS, WAITING_SLEEP_AFTER_MS, asleep, atRest, hasNews, keptQuestions, waiting } from "./sleep.ts";
+import { SLEEP_AFTER_MS, WAITING_SLEEP_AFTER_MS, asleep, atRest, hasNews, keptQuestions, unused, waiting } from "./sleep.ts";
 import { validateAnswer } from "./presentation.ts";
 import { Folders } from "./folders.ts";
 import { Parties } from "./parties.ts";
@@ -632,7 +633,7 @@ export class DeskHost {
 		managed.view = { ...view, signIn: provider ? { provider, name: name!, error: reply!.error!, at: reply!.at ?? Date.now(), stamp: stamp ?? "unknown" } : undefined };
 		this.events.emit({ type: "session", session: managed.view }); this.persistEvent(true);
 	}
-	/** Brings up to date how many messages the user has written in a conversation. Read from its file, as above. */
+	/** Brings up to date how many messages the user has written in a conversation, and when the last was. Read from its file, as above. */
 	private async countWritten(managed: ManagedSession): Promise<void> {
 		const { view } = managed, file = view.snapshot?.file ?? view.file;
 		if (!file || view.home) return;
@@ -705,24 +706,37 @@ export class DeskHost {
 	 * Closes, kept, a conversation that may sleep once it has been at rest a while. After SLEEP_AFTER_MS: one Desk reopened
 	 * for a watch while it slept, or one whose agent asked to close (UiView.close). After WAITING_SLEEP_AFTER_MS: one
 	 * waiting on watches or times Desk runs for it, which reopen it with their news, so it holds no process meanwhile.
+	 *
+	 * One the user has left alone for two weeks (unused) leaves the sidebar instead: at once when it has no process,
+	 * otherwise after WAITING_SLEEP_AFTER_MS at rest. Its history stays in Resume.
 	 */
 	private sleepIdle(): void {
 		if (this.closing || this.checkpoints?.held || this.restoringUpdate) return;
 		const now = Date.now();
+		let removed = false;
 		for (const managed of this.sessions.values()) {
 			const { view, worker } = managed;
+			if (!isOpenSession(view)) continue;
+			const pending = this.inputs?.pending(view.key).length ?? 0, leaves = unused(view, now) && !this.watches?.has(view.agentId);
+			// Between two processes (replaceWorker) its state is "starting".
+			if (!worker && leaves && !pending && (view.state === "closed" || view.state === "failed")) {
+				closeStopped(this.core, managed, false);
+				removed = true;
+				continue;
+			}
 			const asked = managed.sleepWhenIdle || view.ui?.views.some(item => item.close);
 			// Home stays open for the conversation on its page.
 			const waits = !view.home && !!(view.watching || view.wakes) && !!this.watches?.has(view.agentId);
-			if (!worker || !(asked || waits) || !atRest(view, this.inputs?.pending(view.key).length ?? 0)) { managed.idleSince = undefined; continue; }
+			if (!worker || !(asked || waits || leaves) || !atRest(view, pending)) { managed.idleSince = undefined; continue; }
 			managed.idleSince ??= now;
 			if (now - managed.idleSince < (asked ? SLEEP_AFTER_MS : WAITING_SLEEP_AFTER_MS)) continue;
-			managed.idleSince = undefined; managed.keepOnClose = true;
-			void worker.submitControl({ kind: "close", keep: true, idleGeneration: worker.generation }, worker.generation, randomUUID()).catch(error => {
+			managed.idleSince = undefined; managed.keepOnClose = !leaves;
+			void worker.submitControl({ kind: "close", ...(leaves ? {} : { keep: true }), idleGeneration: worker.generation }, worker.generation, randomUUID()).catch(error => {
 				managed.keepOnClose = undefined;
-				console.error(`Could not close ${view.title ?? view.key} to sleep:`, error instanceof Error ? error.message : String(error));
+				console.error(`Could not close ${view.title ?? view.key} ${leaves ? "after two weeks unused" : "to sleep"}:`, error instanceof Error ? error.message : String(error));
 			});
 		}
+		if (removed) this.persistEvent(true);
 	}
 
 	/** What the watch service needs of the host: who is running, reopening conversations, and the other computers. */
@@ -1150,7 +1164,7 @@ export class DeskHost {
 		// Adopting the same process carries over a restart waiting for its close to complete.
 		const managed: ManagedSession = { reconnectAt: adopt ? existing?.reconnectAt : undefined,
 			...(adopt && existing?.replaceAfter ? { replacing: true, replaceAfter: existing.replaceAfter } : {}), view: { ...existing?.view, key, cwd: options.cwd, file: sessionFile,
-			created: existing?.view.created ?? Date.now(), state: "starting", error: undefined, unresponsive: undefined, unanswered: undefined, interrupted: false, kept: undefined, asleep: undefined, waiting: undefined,
+			created: existing?.view.created ?? Date.now(), ...(existing && !isOpenSession(existing.view) ? { listed: Date.now() } : {}), state: "starting", error: undefined, unresponsive: undefined, unanswered: undefined, interrupted: false, kept: undefined, asleep: undefined, waiting: undefined,
 			reconnecting: adopt ? existing?.view.reconnecting : undefined,
 			controls: adopt ? existing?.view.controls : interruptedControls(existing?.view.controls),
 			snapshot: undefined, ui: undefined, historyReady: false, activation: adopt ? existing?.view.activation : randomUUID(), inputs: this.inputs!.pending(key) } };

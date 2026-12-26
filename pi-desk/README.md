@@ -201,7 +201,12 @@ lists open sessions, including interrupted sessions awaiting an explicit Resume,
 not every previously opened conversation. Pinned ones come first, then those the user
 has written the most messages in (`SessionView.written`), so the main conversations keep
 their places. Each computer counts them in the conversations' files, reading only what
-was added since the last count. Native Pi
+was added since the last count. A conversation the user hasn't written in or opened for
+two weeks, and that has finished nothing for them since, leaves the sidebar by itself, as
+if closed and removed (`unused` in `host/sleep.ts`); it stays in **Resume conversation**.
+What agents do in it doesn't count, though a message that reopens it lists it for two more
+weeks. Pinned conversations, those with an open question and those waiting for a watch or
+a time stay. Native Pi
 messages still queued for delivery are discarded; unresolved host admissions
 remain available for review. A host restart restores
 session references and marks interrupted sessions; it does not replay browser

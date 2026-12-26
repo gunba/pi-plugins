@@ -1,8 +1,8 @@
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { uptime } from "node:os";
 import type { SessionView } from "../shared/protocol.ts";
 import type { UiDetails, UiQuestion } from "../../../pi-ui/index.ts";
-import { deskKeeps, workBlockers } from "../shared/attention.ts";
+import { deskKeeps, openQuestions, workBlockers } from "../shared/attention.ts";
 
 /**
  * Conversations that sleep: closed and kept in the sidebar with no process running, reopened when one of their watches
@@ -72,4 +72,20 @@ export function atRest(view: SessionView, pendingInputs: number): boolean {
 		&& !view.controls?.some(control => control.state === "running")
 		&& !view.ui?.interactions?.some(item => !item.settings && !deskKeeps(item))
 		&& !!view.ui?.views && !workBlockers(view.snapshot.queue, view.ui.views).length;
+}
+
+/** How long a conversation the user leaves alone stays in the sidebar. */
+const UNUSED_AFTER_MS = 14 * 24 * 60 * 60_000;
+/**
+ * Whether a conversation leaves the sidebar by itself: for two weeks the user hasn't written in it or had it open, and it
+ * has finished nothing for them. What agents do in it doesn't count, but when one of their messages brings it back to the
+ * sidebar, the two weeks start again. One that is pinned, asks something, or waits for a watch or a time stays: leaving
+ * would end that.
+ */
+export function unused(view: SessionView, now = Date.now()): boolean {
+	// Its kept questions include answered ones whose answer the agent doesn't have yet.
+	if (view.home || view.pinned || view.wakes || view.watching || view.asleep || openQuestions(view).length || view.questions?.length) return false;
+	// Its messages are still to be counted (server.ts countAllWritten), so when the last was isn't known.
+	if (view.file && view.written?.last === undefined && existsSync(view.file)) return false;
+	return now - Math.max(view.created, view.listed ?? 0, view.written?.last ?? 0, view.seen ?? 0, view.finished ?? 0) > UNUSED_AFTER_MS;
 }

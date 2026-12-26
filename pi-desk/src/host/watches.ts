@@ -84,7 +84,7 @@ const fit = (value: string, max: number) => value.length > max ? `${value.slice(
 /** What another computer is sent of a watch: what to run and when, never where its files are. */
 const wire = (spec: WatchSpec): Partial<WatchSpec> => ({ mode: spec.mode, ...(spec.command !== undefined ? { command: spec.command } : {}),
 	...(spec.program !== undefined ? { program: spec.program } : {}), ...(spec.every ? { every: spec.every } : {}), ...(spec.wakeWhen ? { wakeWhen: spec.wakeWhen } : {}),
-	...(spec.keep ? { keep: true } : {}), cwd: spec.cwd, ...(spec.expires ? { expires: spec.expires } : {}), ...(spec.label ? { label: spec.label } : {}) });
+	...(spec.quiet ? { quiet: true } : {}), ...(spec.keep ? { keep: true } : {}), cwd: spec.cwd, ...(spec.expires ? { expires: spec.expires } : {}), ...(spec.label ? { label: spec.label } : {}) });
 /** A watch as Jordan reads it in the app: its label or what it runs, then how it runs and when it wakes its agent. */
 function summary(spec: WatchSpec): { title: string; detail: string } {
 	const short = (value: string, max: number) => value.length > max ? `${value.slice(0, max - 1)}…` : value;
@@ -598,7 +598,7 @@ export class WatchService {
 		if (running >= MAX_COMMANDS) throw new Error(`the agent already has ${MAX_COMMANDS} command watches on ${here}`);
 		if (wakeWhen && !(await this.classifier())) throw new Error(`wake_when needs a classifier model on ${here}, such as TypeSafe's Jev: sign in there (/login typesafe), or leave wake_when out`);
 		return { id: name, mode: input.mode, ...(command !== undefined ? { command } : { program: program! }), ...(every !== undefined ? { every } : {}),
-			...(wakeWhen ? { wakeWhen } : {}), ...(input.keep === true ? { keep: true } : {}), cwd, created: Date.now(), ...(expires !== undefined ? { expires } : {}),
+			...(wakeWhen ? { wakeWhen } : {}), ...(input.mode === "output" && input.quiet === true ? { quiet: true } : {}), ...(input.keep === true ? { keep: true } : {}), cwd, created: Date.now(), ...(expires !== undefined ? { expires } : {}),
 			computer: here, remote: true, ...(label ? { label } : {}) };
 	}
 

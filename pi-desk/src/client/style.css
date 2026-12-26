@@ -376,7 +376,8 @@ details[open] > summary:before {
 .group-buttons .group-naming input { flex:1; min-width:0; }
 .group-empty { padding:10px 12px; line-height:1.5; }
 .group-news { position:absolute; right:-3px; top:-3px; width:11px; height:11px; border:2px solid var(--sidebar); border-radius:50%; background:var(--accent); }
-.group-chosen { display:flex; align-items:center; justify-content:flex-end; gap:4px; flex:1; min-width:0; font-size:14px; font-weight:600; }
+/* On a line of its own when it doesn't fit whole beside the icons. */
+.group-chosen { display:flex; align-items:center; justify-content:space-between; gap:4px; flex:1 1 auto; min-width:0; max-width:100%; font-size:14px; font-weight:600; }
 .group-chosen > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .group-redraw { margin-right:auto; }
 .group-naming { display:flex; align-items:center; gap:8px; }

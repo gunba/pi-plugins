@@ -6,18 +6,21 @@ import type { SessionView } from "../shared/protocol.ts";
 
 /** Use this recent, with the conversation open and on screen, counts as looking at it. */
 const LOOKING = 2 * 60_000;
+/** A conversation in use is told again after this long. */
+const DAY = 24 * 60 * 60_000;
 
 /**
- * Tells a conversation's computer when the user looks at it after it finished: it is open and on screen, and Desk was
- * used in the last two minutes or is used again. A window left open while the user is away does not clear the mark.
+ * Tells a conversation's computer when the user looks at it: it is open and on screen, and Desk was used in the last two
+ * minutes or is used again. A window left open while the user is away doesn't count. Told after it finished, which clears
+ * its mark, and otherwise once a day, so that a conversation they only read stays in the sidebar (host sleep.ts unused).
  */
 export function useSeen(session: SessionView | undefined): void {
 	const told = useRef("");
-	const key = session?.key, finished = session && unseen(session) ? session.finished : undefined;
+	const key = session?.key, seen = session?.seen ?? 0;
+	const mark = session && unseen(session) ? `${key}:${session.finished}` : session && Date.now() - seen > DAY ? `${key}:after ${seen}` : undefined;
 	useEffect(() => {
-		if (!key || !finished) return;
+		if (!key || !mark) return;
 		const look = () => {
-			const mark = `${key}:${finished}`;
 			if (told.current === mark || document.visibilityState !== "visible" || Date.now() - lastUse() > LOOKING) return;
 			told.current = mark;
 			void api(`/sessions/${key}/seen`, {}).catch(() => { told.current = ""; });
@@ -26,7 +29,7 @@ export function useSeen(session: SessionView | undefined): void {
 		const stop = onUse(look);
 		document.addEventListener("visibilitychange", look);
 		return () => { stop(); document.removeEventListener("visibilitychange", look); };
-	}, [key, finished]);
+	}, [key, mark]);
 }
 
 /** How many conversations finished since anyone looked, on the installed app's icon where the platform shows badges. */
