@@ -66,6 +66,35 @@ test("waiting for a watch must not disarm automatic continuation or discard nati
 	}
 });
 
+test("a conversation whose process refuses an update's restart doesn't hold up the others", async t => {
+	const { HostUpdates } = await import("../src/host/host-updates.ts");
+	const { NOT_IDLE } = await import("../src/shared/controls.ts");
+	t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+	t.mock.method(console, "error", () => {});
+	const directory = mkdtempSync(join(tmpdir(), "pi-desk-updates-"));
+	t.after(() => rmSync(directory, { recursive: true, force: true }));
+	const conversation = key => [key, { worker: { pid: process.pid }, view: { key, state: "ready", cwd: directory, workerRuntime: { version: "0.0.1" },
+		snapshot: { activity: "idle", queue: { steering: { count: 0 }, followUp: { count: 0 } } }, ui: { interactions: [], views: [] } } }];
+	const asked = [], sessions = new Map([conversation("refuses"), conversation("idle")]);
+	const core = { options: { agentDir: directory }, directory, sessions, inputs: { pending: () => [] }, emit() {}, async waitForSession() {},
+		async replaceWorker({ view }) {
+			asked.push(view.key);
+			if (view.key === "refuses") throw new Error(NOT_IDLE);
+			sessions.delete(view.key);
+		} };
+	const updates = new HostUpdates(core, { runtime: () => undefined, runtimeHome: () => undefined, signingIn: () => false, screenInUse: () => false });
+	const quiet = 10 * 60_000;
+	await updates.maintain();
+	assert.deepEqual(asked, [], "nothing has been quiet for long enough");
+	t.mock.timers.tick(quiet); await updates.maintain();
+	assert.deepEqual(asked, ["refuses", "idle"]);
+	await updates.maintain();
+	t.mock.timers.tick(quiet - 1); await updates.maintain();
+	assert.deepEqual(asked, ["refuses", "idle"], "one that refused is left alone for another quiet period");
+	t.mock.timers.tick(1); await updates.maintain();
+	assert.deepEqual(asked, ["refuses", "idle", "refuses"]);
+});
+
 test("a stopped helper with a message left in its queue doesn't hold its conversation", async () => {
 	const { atRest } = await import("../src/host/sleep.ts");
 	const { restartBlockers } = await import("../src/host/automatic-updates.ts");

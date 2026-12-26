@@ -205,8 +205,8 @@ export class HostUpdates {
 					const cache = managed.view.snapshot?.cache;
 					if (!force && cache && cache.usedAt + cache.ttlMs > now) continue;
 					if (!managed.worker?.pid || await workerHasRunningCommands(managed.worker.pid, mcpServerCommands(this.core.options.agentDir, managed.view.cwd))) continue;
-					await this.restartForUpdate(managed);
-					if (!force) return;
+					// One restart a pass. One that was refused closed nothing, so the next conversation has its turn.
+					if (await this.restartForUpdate(managed) && !force) return;
 				}
 			}
 		} catch (error) {
@@ -222,8 +222,10 @@ export class HostUpdates {
 	}
 
 	/** Restart one idle conversation onto this host's version, keeping its agent reachable meanwhile. */
-	private async restartForUpdate(managed: ManagedSession): Promise<void> {
+	/** False when the conversation's process refused, because it still had work; otherwise it restarted, or failed to. */
+	private async restartForUpdate(managed: ManagedSession): Promise<boolean> {
 		const key = managed.view.key;
+		let refused = false;
 		this.restartAttempts.set(key, RELEASE.version);
 		managed.view = { ...managed.view, updating: true };
 		this.core.emit({ type: "session", session: managed.view });
@@ -232,14 +234,17 @@ export class HostUpdates {
 			await this.core.waitForSession(key);
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
-			// Work started just before the close, which closed nothing: try again once the conversation is quiet.
-			if (message.includes(NOT_IDLE)) this.restartAttempts.delete(key);
+			// Work started just before the close, or the process runs an older version, which counts more as work. Nothing was
+			// closed: try again after another quiet period.
+			refused = message.includes(NOT_IDLE);
+			if (refused) { this.restartAttempts.delete(key); this.active(key); }
 			console.error(`Desk could not restart ${managed.view.title ?? key} onto ${RELEASE.version}: ${message}`);
 		} finally {
 			const current = this.core.sessions.get(key);
 			if (current?.view.updating) { current.view = { ...current.view, updating: undefined }; this.core.emit({ type: "session", session: current.view }); }
 			this.refresh();
 		}
+		return !refused;
 	}
 
 	/**
