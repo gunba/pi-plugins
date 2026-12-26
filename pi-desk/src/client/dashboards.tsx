@@ -51,7 +51,7 @@ export function Dashboards({ host, connected, openConversation, openNavigation }
 	};
 	const row = (item: Dashboard) => {
 		const text = <><span className={`status-dot ${item.state === "running" ? "online" : item.state === "stopped" ? "offline" : item.state}`} title={item.state} />
-			<span><strong>{item.name}</strong>{item.state === "failed" ? <small className="error-text">Not running: {item.error?.split("\n")[0]}</small> : item.about && <small>{item.about}</small>}</span></>;
+			<span><strong>{item.name}</strong>{item.state === "failed" ? <small className="error-text">{["Not running", item.error?.split("\n")[0]].filter(Boolean).join(": ")}</small> : item.about && <small>{item.about}</small>}</span></>;
 		return <li key={item.id} className={`dashboard-row${!phone && item === shown ? " selected" : ""}`}>
 			{phone ? <div className="dashboard-name">{text}</div>
 				: <button type="button" className="dashboard-name" aria-current={item === shown ? "true" : undefined}

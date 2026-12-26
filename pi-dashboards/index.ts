@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { address, dashboards, ending, findDashboard, logFile, removeDashboard, running, saveDashboard, serving, startDashboard, stopDashboard, type Dashboard } from "./store.ts";
+import { address, dashboards, ending, findDashboard, frameRefusal, logFile, removeDashboard, running, saveDashboard, serving, startDashboard, stopDashboard, type Dashboard } from "./store.ts";
 
 const Parameters = Type.Object({
 	action: Type.Enum(["add", "start", "stop", "remove", "list"] as const, { type: "string" }),
@@ -40,7 +40,8 @@ export default function dashboardTool(pi: ExtensionAPI): void {
 			if (params.action === "remove") { await removeDashboard(agentDir, key); return result({ name: params.name, state: "removed" }); }
 			if (params.action === "stop") await stopDashboard(agentDir, key);
 			else { await startDashboard(agentDir, key); await serving(agentDir, key); }
-			return result(shown(findDashboard(agentDir, key)));
+			const dashboard = findDashboard(agentDir, key), refusal = params.action === "stop" ? undefined : await frameRefusal(dashboard);
+			return result({ ...shown(dashboard), ...(refusal ? { warning: `Browsers won't show it inside Desk, because its server sends "${refusal}". Leave that out, then start it again.` } : {}) });
 		},
 		renderCall: (params, theme) => new Text(theme.fg("toolTitle", "Dashboard ") + [params.action, params.name].filter(Boolean).join(" · "), 0, 0),
 	});

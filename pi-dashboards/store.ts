@@ -204,6 +204,20 @@ export async function serving(agentDir: string, key: string): Promise<void> {
 	if (ended) throw Error(ending(agentDir, key));
 	if (!up) throw Error(`It runs, but nothing answers on 127.0.0.1:${port} after ${SERVING_MS / 1000} seconds. Its output: ${logFile(agentDir, key)}`);
 }
+/** The header with which a page's server keeps Desk from showing it in its frame, if it sends one. */
+export async function frameRefusal(page: Pick<Dashboard, "port" | "path">): Promise<string | undefined> {
+	let headers: Headers;
+	try {
+		const response = await fetch(address(page), { signal: AbortSignal.timeout(5_000) });
+		({ headers } = response);
+		await response.body?.cancel();
+	} catch { return undefined; }
+	const ancestors = /frame-ancestors[^;]*/i.exec(headers.get("content-security-policy") ?? "")?.[0].trim();
+	// With frame-ancestors, browsers ignore X-Frame-Options. One that names another site is taken to name Desk's.
+	if (ancestors) return /^frame-ancestors(\s+'(none|self)')*$/i.test(ancestors) ? `Content-Security-Policy: ${ancestors}` : undefined;
+	const options = headers.get("x-frame-options");
+	return options ? `X-Frame-Options: ${options}` : undefined;
+}
 
 /** Ends the start of a dashboard that was made at `at`, if it is still the last one. */
 async function end(agentDir: string, key: string, at: number | undefined): Promise<void> {

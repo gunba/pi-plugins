@@ -12,7 +12,8 @@ and stops them. Without it, each agent wrote a service of its own, and nothing l
 | `dashboard({action: "remove", name})` | stops it and takes it off the list; its files stay |
 | `dashboard({action: "list"})` | each one's address, state, command and log, and why one that should run doesn't |
 
-`add` and `start` answer once the page does, or say why it doesn't, with the last of its output.
+`add` and `start` answer once the page does, or say why it doesn't, with the last of its output. They warn when the server's
+headers (`X-Frame-Options`, `frame-ancestors`) keep Desk from showing the page.
 
 The command serves the page on `port` of 127.0.0.1 and keeps running. It runs at normal priority, unlike agents' other
 commands, so put `nice` before one that computes for long. It has none of Pi's own environment variables, and is asked to
@@ -28,7 +29,12 @@ restart or update.
 
 Desk keeps those that are on running (`pi-desk/src/host/dashboards.ts`): it starts them after the computer restarts, and
 again when one ends by itself. One that ends within a minute five times in a row is left, with the reason in the list,
-until someone starts it. A log over 5 MB is emptied.
+until someone starts it. A log over 5 MB is emptied. Another program, such as a desktop icon, starts one by writing
+`"on": true` to its file.
+
+A dashboard shares Desk's part of the processor and memory with the agents' commands. One that must never wait for them,
+such as a console that acts in a game, takes a part of its own: put `systemd-run --user --scope --quiet --collect` before
+its command (Linux).
 
 Each computer has its own list. Desk's page shows the lists of all of them, and can start and stop any, but a page on
-127.0.0.1 opens only in a browser on its own computer.
+127.0.0.1 opens only in a browser on its own computer. Chrome asks once there whether Desk's site may reach that computer.
