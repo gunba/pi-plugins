@@ -4,7 +4,6 @@ import { cacheBlocker, keptEntry, summarizeConversation, summarizeFromCache, sum
 import { fileCalls, restore } from "./restore.ts";
 import { BRIEF_ENTRY, BRIEF_EVENT, writeBrief, type BriefProbe } from "./brief.ts";
 import { summariesAhead, type SummariesAhead } from "./ahead.ts";
-import { contextLeft } from "./context-left.ts";
 import { getPresentation } from "../../pi-ui/index.ts";
 import { compactionKey, recordCompactionFailure } from "../../pi-context-window/compaction.ts";
 import { modelCapacity } from "../../pi-context-window/config.ts";
@@ -141,8 +140,6 @@ export default function compactionContext(pi: ExtensionAPI): void {
     probe.result = writeBrief(ctx, sent.get(probe.session), brief => pi.appendEntry(BRIEF_ENTRY, brief), { reply: probe.reply, refresh: probe.refresh, signal: probe.signal });
   });
   const ahead = summariesAhead(pi, sent);
-  // Last of the plugins that add to a result, so the count covers what the others added.
-  contextLeft(pi);
   let turnRequest = false, lastCompaction = "none since this conversation started";
   pi.on("context_with_system", () => { turnRequest = true; });
   pi.on("message_end", (event, ctx) => {

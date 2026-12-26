@@ -1,6 +1,6 @@
 # Compaction context
 
-Writes compaction summaries the way Claude Code does, and briefs from the prompt cache, and tells the model how much context is left.
+Writes compaction summaries the way Claude Code does, and briefs from the prompt cache.
 
 - **Compaction.** When a conversation that is not on Codex compacts, the model that ran it writes a detailed summary
   of the whole conversation, asked as one more turn of it, and the summary replaces it. The request follows Claude
@@ -42,11 +42,6 @@ Writes compaction summaries the way Claude Code does, and briefs from the prompt
   request. A brief on an earlier turn, or once the cache has expired, is written from a copy of the conversation up to
   that turn's reply, sent in full. While the user is away, one is written after a turn that edited files or made many
   tool calls, from the cached request only.
-- **Context left.** Each tool result ends with the tokens left before the automatic summary (`context-left.ts`), worked
-  out from the provider's own count for the reply that made the call. A section of the system prompt says what the number
-  means and that work goes on after the summary. The last 40,000 tokens before a summary aren't counted: a model that
-  sees a few thousand left puts its work off until the summary, or ends its turn with nothing to bring it back. The line
-  is saved with the result and never changed. Desk doesn't show it.
 
 `/compaction-context` shows how the last summary was written: ahead of time, from the cached request, or from the whole
 conversation and why.
