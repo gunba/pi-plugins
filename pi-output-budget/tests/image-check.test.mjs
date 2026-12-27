@@ -19,8 +19,19 @@ test("damaged images are found by their structure", () => {
 	const bad = Buffer.from(good); bad[60] ^= 0xff;
 	assert.match(imageDamage(bad), /PNG chunk IDAT at byte \d+ is corrupt/);
 	assert.match(imageDamage(good.subarray(0, good.length - 12)), /ends before its IEND/);
-	assert.equal(imageDamage(Buffer.from([0xff, 0xd8, 1, 2, 0xff, 0xd9])), undefined);
-	assert.match(imageDamage(Buffer.from([0xff, 0xd8, 1, 2, 3])), /JPEG/);
+});
+
+test("a JPEG is whole when its picture is, whatever a phone put behind it", () => {
+	const segment = (marker, body) => Buffer.concat([Buffer.from([0xff, marker, 0, body.length + 2]), body]);
+	const start = Buffer.from([0xff, 0xd8]), end = Buffer.from([0xff, 0xd9]);
+	// A thumbnail in the header has an end marker of its own. In the picture's data, neither 0xff00 nor a restart marker ends it.
+	const thumbnail = Buffer.concat([start, segment(0xda, Buffer.alloc(10)), Buffer.from([1, 2, 3]), end]);
+	const picture = Buffer.concat([start, segment(0xe1, thumbnail), segment(0xda, Buffer.alloc(10)), Buffer.from([7, 0xff, 0, 8, 0xff, 0xd0, 9]), end]);
+	const video = Buffer.alloc(200, "ftypmp42");
+	for (const behind of [Buffer.alloc(0), Buffer.alloc(16), Buffer.concat([picture, video])])
+		assert.equal(imageDamage(Buffer.concat([picture, behind])), undefined);
+	for (let length = 2; length < picture.length; length++)
+		assert.equal(imageDamage(picture.subarray(0, length)), "JPEG ends before its end marker", `cut after ${length} bytes`);
 });
 
 test("requests leave out damaged images and those in a turn the provider rejected, without touching others", () => {

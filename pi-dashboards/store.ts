@@ -219,9 +219,17 @@ export async function frameRefusal(page: Pick<Dashboard, "port" | "path">): Prom
 	return options ? `X-Frame-Options: ${options}` : undefined;
 }
 
-/** Ends the start of a dashboard that was made at `at`, if it is still the last one. */
-async function end(agentDir: string, key: string, at: number | undefined): Promise<void> {
-	if (at === undefined || lastRun(agentDir, key)?.at !== at) return;
+/** Starts a dashboard, or starts it again when it runs, and keeps it on. Settles as launchDashboard does. */
+export async function startDashboard(agentDir: string, key: string): Promise<void> {
+	// Off until what ran before has ended: Desk starts one that is on as soon as it doesn't run.
+	await stopDashboard(agentDir, key);
+	await setOn(agentDir, key, true);
+	await launchDashboard(agentDir, key);
+}
+export async function stopDashboard(agentDir: string, key: string): Promise<void> {
+	await setOn(agentDir, key, false);
+	const at = lastRun(agentDir, key)?.at;
+	if (at === undefined) return;
 	await until(() => { const run = running(agentDir, key); return !run || run.pid !== undefined; }, STARTING_MS);
 	const pid = remains(agentDir, key);
 	if (pid !== undefined) {
@@ -229,19 +237,8 @@ async function end(agentDir: string, key: string, at: number | undefined): Promi
 		// The runner writes how it ended just after. Written once the next start is under way, it would read as that one's end.
 		await until(() => existsSync(processFile(agentDir, key, "exit")), 1_000);
 	}
-	rmSync(processFile(agentDir, key, "run"), { force: true });
-}
-/** Starts a dashboard, or starts it again when it runs, and keeps it on. Settles as launchDashboard does. */
-export async function startDashboard(agentDir: string, key: string): Promise<void> {
-	// Desk starts one as soon as it is on, so what ends here is only what ran before.
-	const before = lastRun(agentDir, key)?.at;
-	await setOn(agentDir, key, true);
-	await end(agentDir, key, before);
-	await launchDashboard(agentDir, key);
-}
-export async function stopDashboard(agentDir: string, key: string): Promise<void> {
-	await setOn(agentDir, key, false);
-	await end(agentDir, key, lastRun(agentDir, key)?.at);
+	// Someone else may have started it again meanwhile.
+	await locked(agentDir, () => { if (lastRun(agentDir, key)?.at === at) rmSync(processFile(agentDir, key, "run"), { force: true }); });
 }
 /** Stops a dashboard and takes it off the list. The files it serves stay. */
 export async function removeDashboard(agentDir: string, key: string): Promise<void> {

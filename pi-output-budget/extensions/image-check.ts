@@ -3,8 +3,26 @@ import { crc32 } from "node:zlib";
 import { AUDIO_LEFT_OUT, hearsAudio, isAudio } from "../../pi-codex-wire/extensions/audio.ts";
 
 /**
- * Why an image file cannot be read, or undefined when its structure is sound: PNG chunk CRCs and IEND, JPEG start
- * and end markers, the GIF trailer and the WebP RIFF size. Cheap enough to run on every image a request carries.
+ * Whether a JPEG's picture is all there: its markers lead to the one that ends it. More may follow in the same file, as
+ * the video of a phone's motion photo does.
+ */
+function wholeJpeg(bytes: Buffer): boolean {
+	for (let at = bytes.indexOf(0xff, 2); at >= 0 && at + 1 < bytes.length; at = bytes.indexOf(0xff, at)) {
+		const marker = bytes[at + 1]!;
+		if (marker === 0xd9) return true;
+		if (marker === 0xff) at++;
+		// These stand alone. A zero says that the byte before it belongs to the picture's data.
+		else if (marker <= 0x01 || marker >= 0xd0 && marker <= 0xd8) at += 2;
+		else if (at + 4 > bytes.length) return false;
+		else at += 2 + bytes.readUInt16BE(at + 2);
+	}
+	return false;
+}
+
+/**
+ * Why an image file cannot be read, or undefined when its structure is sound: PNG chunk CRCs and IEND, the marker that
+ * ends a JPEG's picture, and the WebP RIFF size. GIFs aren't checked: providers read those that lack their trailer or
+ * have bytes after it. Cheap enough to run on every image a request carries.
  */
 export function imageDamage(data: Uint8Array): string | undefined {
 	const bytes = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
@@ -20,12 +38,7 @@ export function imageDamage(data: Uint8Array): string | undefined {
 		}
 		return "PNG ends before its IEND chunk";
 	}
-	if (bytes[0] === 0xff && bytes[1] === 0xd8) {
-		// Trailing padding after the end marker is common; the marker must be near the end.
-		const tail = bytes.subarray(Math.max(0, bytes.length - 64));
-		return tail.includes(Buffer.from([0xff, 0xd9])) ? undefined : "JPEG ends before its end marker";
-	}
-	if (/^GIF8[79]a$/.test(bytes.toString("latin1", 0, 6))) return bytes.at(-1) === 0x3b ? undefined : "GIF ends before its trailer";
+	if (bytes[0] === 0xff && bytes[1] === 0xd8) return wholeJpeg(bytes) ? undefined : "JPEG ends before its end marker";
 	if (bytes.toString("latin1", 0, 4) === "RIFF" && bytes.toString("latin1", 8, 12) === "WEBP")
 		return bytes.length >= 8 && bytes.readUInt32LE(4) + 8 <= bytes.length ? undefined : "WebP is shorter than its declared size";
 }

@@ -221,8 +221,10 @@ export class HostUpdates {
 		}
 	}
 
-	/** Restart one idle conversation onto this host's version, keeping its agent reachable meanwhile. */
-	/** False when the conversation's process refused, because it still had work; otherwise it restarted, or failed to. */
+	/**
+	 * Restart one idle conversation onto this host's version, keeping its agent reachable meanwhile. False when its
+	 * process refused, because it still had work; otherwise it restarted, or failed to.
+	 */
 	private async restartForUpdate(managed: ManagedSession): Promise<boolean> {
 		const key = managed.view.key;
 		let refused = false;
