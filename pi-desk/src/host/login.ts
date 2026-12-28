@@ -80,6 +80,7 @@ export async function stopLogin(config: LoginConfig): Promise<{ stopped: boolean
 	}
 	throw new Error("Login-start is still stopping. Check status; no task or process was force-killed.");
 }
+/** Registers login-start. A host that runs carries on: login-start takes over at its next start, by an update, by hand or at sign-in. */
 export async function installLogin(directory: string, cwd: string, arguments_: string[], environment: string[]): Promise<void> {
 	mkdirSync(directory, { recursive: true, mode: 0o700 });
 	const edit = new SessionLease(join(directory, "login-edit"));
@@ -87,7 +88,8 @@ export async function installLogin(directory: string, cwd: string, arguments_: s
 	try {
 		lock = new SessionLease(join(directory, "launch"));
 		if (readLoginConfig(directory)) throw new Error("Login-start is already configured. Remove it before changing its paths, environment or startup options.");
-		if ((await probeHost(directory, lock)).state !== "stopped") throw new Error("Stop this host before installing login-start.");
+		const { state } = await probeHost(directory, lock);
+		if (state !== "stopped" && state !== "running") throw new Error(`Host is ${state}. Try again once it runs or has stopped.`);
 		const config = makeLoginConfig(directory, cwd, arguments_, environment);
 		saveLoginConfig(config);
 		try { await installManager(config); }

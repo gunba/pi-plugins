@@ -79,7 +79,7 @@ export default function desk(pi: ExtensionAPI) {
 					if (!choice) return;
 					if (parameters.length > 1 || !["status", "install", "remove"].includes(choice)) throw new Error("Use /desk login status, install or remove.");
 					if (choice !== "status" && !await ctx.ui.confirm("Change login-start?", choice === "install"
-						? "Restart this host and enable it at user login. Open sessions and background work will be interrupted; resume explicitly afterward."
+						? "Start Desk whenever you sign in to this computer. The running host and its sessions carry on."
 						: "Restart without login-start. Open sessions and background work will be interrupted; native history is retained.")) return;
 					if (choice === "status") notify(await runLauncher(location.home, ["login", "status"]));
 					else { await launchOperation(location.home, choice === "install" ? "login-install" : "login-remove"); notify("Login-start change accepted. Use /desk status after reconnecting."); }

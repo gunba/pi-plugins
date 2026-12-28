@@ -438,21 +438,19 @@ delivery receipts remain on the device. Settings shows app/host versions.
 
 ### Start at login
 
-Stop the host, then configure the optional integration using its usual startup
-options:
+Configure the optional integration with the host's usual startup options:
 
 ```sh
-pi-desk stop
 pi-desk login install --cwd /path/to/project
 pi-desk login status
-pi-desk start
 ```
 
 The host reads its saved account configuration; no registration secret or
 relay argument is needed. Use the same `--data-dir` on every command
 when selecting a non-default instance. Installing enables future login-start
-without starting the host immediately. `start` and `open` then use that service
-or task; `stop` waits for its host and launcher to finish.
+without starting the host immediately; a host that runs carries on until its next
+start. `start`, `open` and updates then use that service or task; `stop` waits for
+its host and launcher to finish.
 
 Linux uses a `systemd --user` service. Windows uses a current-user logon task
 with an interactive limited token, which runs the launcher under a console that
@@ -511,9 +509,10 @@ Windows logon task does not restart a host that exits. There is no forced
 process-tree termination. A restart restores references, not active workers or
 tool requests.
 
-Managed users can instead use `/desk login`; its detached controller performs
-the stop/change/start sequence after confirmation. It does not apply an unrelated
-staged update or resume conversations.
+Managed users can instead use `/desk login`. Installing leaves the running host
+alone; for a removal, its detached controller performs the stop/change/start
+sequence after confirmation. It does not apply an unrelated staged update or
+resume conversations.
 
 The user-service flow is exercised on Linux. Native Windows registration,
 window behavior and shutdown still require the platform check. The Windows

@@ -279,11 +279,17 @@ async function operate(options: OperationOptions): Promise<Operation> {
 		// Refuse an incompatible target before closing a healthy host or changing login-start.
 		if (options.action !== "stop") readRelease(home, selected ?? state.active!);
 		const login = readLoginConfig(installation.directory);
-		if (options.action === "login-install" && login) throw new Error("Login-start is already configured.");
+		if (options.action === "login-install") {
+			if (login) throw new Error("Login-start is already configured.");
+			publish("Setting up login-start");
+			await runLauncher(home, ["login", "install"]);
+			await runLauncher(home, ["start"]);
+			publish("Desk starts when you sign in. A host that was already running carries on until its next start.", "complete");
+			return value;
+		}
 		publish("Stopping the host; open sessions will be interrupted");
 		if (login) await stopLogin(login); else await stopHost(installation.directory);
 		if (options.action === "login-remove") await removeLogin(installation.directory);
-		if (options.action === "login-install") await runLauncher(home, ["login", "install"]);
 		if (options.action !== "stop") {
 			await migrateLogin(installation.directory, launcherPath(home));
 			if (selected) await activateRuntime(home, selected);

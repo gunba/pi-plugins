@@ -100,8 +100,9 @@ export class WorkerEndpoint {
 
 	private constructor(server: Server, address: WorkerEndpointAddress) { this.server = server; this.address = address; }
 
+	/** `attached` gives what a host that attaches is told first; `left` is called when its connection closes and no other has taken its place. */
 	static async listen(identity: WorkerEndpointIdentity, execute: (request: WorkerRequest) => Promise<WorkerMessage>,
-		attached: () => WorkerMessage[] = () => []): Promise<WorkerEndpoint> {
+		attached: () => WorkerMessage[] = () => [], left?: () => void): Promise<WorkerEndpoint> {
 		if (!identity.instance || !/^[a-f0-9]{64}$/.test(identity.secret)) throw new Error("Invalid worker endpoint identity.");
 		const server = createServer();
 		await new Promise<void>((resolve, reject) => {
@@ -119,7 +120,8 @@ export class WorkerEndpoint {
 			socket.on("error", () => {});
 			socket.on("close", () => {
 				endpoint.sockets.delete(socket);
-				if (endpoint.controller === socket) endpoint.controller = undefined;
+				if (endpoint.controller !== socket) return;
+				endpoint.controller = undefined; left?.();
 			});
 			frames(socket, () => authenticated ? MAX_FRAME : 2048, value => {
 				if (!authenticated) {
@@ -141,6 +143,8 @@ export class WorkerEndpoint {
 		return endpoint;
 	}
 
+	/** Whether a host is attached. */
+	get hosted(): boolean { return !!this.controller; }
 	publish(message: WorkerMessage): void { if (this.controller) write(this.controller, message); }
 	close(graceful = false): Promise<void> {
 		return this.closing ??= new Promise<void>((resolve, reject) => {

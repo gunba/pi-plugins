@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -22,6 +22,7 @@ import { InputLedger } from "../src/host/inputs.ts";
 import { LoginSupervisor, liveSupervisor, waitHandoffSelection } from "../src/host/login-supervisor.ts";
 import { runLogin } from "../src/host/login.ts";
 import { taskAction } from "../src/host/login-manager.ts";
+import { controllerAction } from "../manage/windows-controller.ts";
 
 const root = () => mkdtempSync(join(tmpdir(), "desk-supervisor-"));
 
@@ -257,6 +258,17 @@ test("a real managed wrapper survives public host replacement with the same busy
 	} finally { retained.close(); }
 });
 
+/**
+ * Starts a scheduled task's action as Task Scheduler does, with the argument string as written and no standard handles,
+ * which conhost would take for a terminal's. Returns when that program ends, whatever it leaves running.
+ */
+function runAction({ execute, arguments: line }) {
+	const literal = value => "'" + value.replaceAll("'", "''") + "'";
+	execFileSync(win32.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-EncodedCommand",
+		Buffer.from("(Start-Process -FilePath " + literal(execute) + " -ArgumentList " + literal(line) + " -PassThru).WaitForExit()", "utf16le").toString("base64")],
+		{ windowsHide: true, stdio: "ignore", timeout: 90000 });
+}
+
 // Work PC, 13 November: the login-start task ran its wrapper in a "hidden" PowerShell window, which Windows Terminal
 // showed; closing it ended Desk. The task now starts the wrapper through conhost --headless, which rebuilds the
 // wrapper's command line itself: a path it split or unquoted would leave Desk not starting at sign-in.
@@ -266,11 +278,33 @@ test("the Windows login-start task's action starts the wrapper with the saved pa
 	const directory = mkdtempSync(join(tmpdir(), "desk login's ")), entry = join(directory, "launch file.mjs");
 	t.after(() => rmSync(directory, { recursive: true, force: true }));
 	writeFileSync(entry, 'import { writeFileSync } from "node:fs";\nwriteFileSync(new URL("./argv.json", import.meta.url), JSON.stringify(process.argv.slice(2)));\n');
-	const { execute, arguments: line } = taskAction({ version: 1, owner: randomUUID(), platform: "win32", name: "pi-desk-0123456789abcdef",
-		node: process.execPath, entry, directory, cwd: directory, arguments: [], environment: {} });
-	// As Task Scheduler starts it: the argument string as written, and no standard handles, which conhost would take for a terminal's.
-	const literal = value => "'" + value.replaceAll("'", "''") + "'";
-	execFileSync(win32.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-EncodedCommand",
-		Buffer.from("Start-Process -FilePath " + literal(execute) + " -ArgumentList " + literal(line) + " -Wait", "utf16le").toString("base64")], { windowsHide: true, stdio: "ignore" });
+	runAction(taskAction({ version: 1, owner: randomUUID(), platform: "win32", name: "pi-desk-0123456789abcdef",
+		node: process.execPath, entry, directory, cwd: directory, arguments: [], environment: {} }));
 	assert.deepEqual(JSON.parse(readFileSync(join(directory, "argv.json"), "utf8")), ["login-run", "--data-dir", directory]);
+});
+
+// Work PC, December 2026: every update's PowerShell window and task stayed for as long as the host that it had started.
+test("the task of an update on Windows ends with the update, and the host that it started runs on", {
+	skip: process.platform !== "win32" && "conhost and its console without a window exist only on Windows", timeout: 120000,
+}, t => {
+	const home = mkdtempSync(join(tmpdir(), "desk update's ")), entry = join(home, "controller.mjs"), launch = randomUUID();
+	let host;
+	t.after(() => {
+		if (host) process.kill(host);
+		rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+	});
+	mkdirSync(join(home, "controllers"));
+	writeFileSync(entry, `import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+const host = spawn(process.execPath, ["-e", "setTimeout(() => {}, 100000)"], { detached: true, windowsHide: true, stdio: "ignore" });
+host.unref();
+writeFileSync(new URL("./started.json", import.meta.url), JSON.stringify({ host: host.pid, args: process.argv.slice(2) }));
+console.log("Done."); process.exitCode = 3;
+`);
+	runAction(controllerAction({ home, cwd: home, node: process.execPath, entry, args: [home, "update-now"], launch }));
+	const started = JSON.parse(readFileSync(join(home, "started.json"), "utf8")); host = started.host;
+	process.kill(host, 0);
+	assert.deepEqual(started.args, [home, "update-now", "--launch", launch]);
+	assert.match(readFileSync(join(home, "operation.log"), "utf8"), new RegExp("Done\\.[^]*Controller " + launch + " exited 3"));
+	assert.deepEqual(readdirSync(join(home, "controllers")), []);
 });

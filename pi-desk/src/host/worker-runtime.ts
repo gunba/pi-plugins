@@ -12,7 +12,13 @@ import { readWorkerBootstrap, removeWorkerRecord, workerLease, writeWorkerFile }
 type Engine = Pick<DeskEngine, "start" | "command" | "snapshot" | "close">;
 export interface WorkerRuntime { endpoint: WorkerEndpoint; closed: Promise<void>; stop(): Promise<void> }
 
-/** Native loading begins after the host authenticates and requests initialization. */
+/** How long an ephemeral worker waits for the host that started it to attach. */
+const ATTACH_MS = 60_000;
+
+/**
+ * Native loading begins after the host authenticates and requests initialization. A conversation's worker outlives its
+ * host, for the next one to adopt. An ephemeral one ends with its host's connection, because nobody would adopt or end it.
+ */
 export async function serveWorker(directory: string, factory: (send: (message: WorkerMessage) => void) => Promise<Engine>): Promise<WorkerRuntime> {
 	const bootstrap = readWorkerBootstrap(directory);
 	if (!bootstrap) throw new Error("Worker bootstrap is unavailable.");
@@ -94,6 +100,7 @@ export async function serveWorker(directory: string, factory: (send: (message: W
 		finally { lease.close(); }
 		if (errors.length) throw new AggregateError(errors, "Worker shutdown encountered errors.");
 	})().then(resolveClosed, error => { reportFailure(error); rejectClosed(error); throw error; });
+	const abandoned = bootstrap.options.ephemeral ? () => { void stop().catch(() => {}); } : undefined;
 	try {
 		endpoint = await WorkerEndpoint.listen(bootstrap, async request => {
 			const result = await requests.run(request);
@@ -106,7 +113,8 @@ export async function serveWorker(directory: string, factory: (send: (message: W
 			if (historyReady) messages.push({ type: "history_ready", generation: historyReady });
 			messages.push(...state.controls.map(control => ({ type: "control" as const, control })));
 			return messages;
-		});
+		}, abandoned);
+		if (abandoned) setTimeout(() => { if (!endpoint!.hosted) abandoned(); }, ATTACH_MS).unref();
 		writeWorkerFile(directory, "worker.json", { ...endpoint.address, version: 1, pid: process.pid,
 			runtimeDirectory: bootstrap.options.runtimeDirectory });
 		if (bootstrap.options.runtimeDirectory) process.env.PI_DESK_RUNTIME = bootstrap.options.runtimeDirectory;

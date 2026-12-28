@@ -17,16 +17,23 @@ export const windowsQuote = (value: string): string => `"${safe(value).replace(/
 const ps = (value: string): string => `'${safe(value).replaceAll("'", "''")}'`;
 const system32 = (...parts: string[]): string => win32.join(process.env.SystemRoot || "C:\\Windows", "System32", ...parts);
 const powershellPath = (): string => system32("WindowsPowerShell", "v1.0", "powershell.exe");
+export interface TaskAction { execute: string; arguments: string }
 /**
- * The program and argument string of the Windows login-start task: the wrapper (login-run) under a console that has
- * no window. A task's console is otherwise a window the user can close, which ends the wrapper and the host with it;
- * PowerShell's -WindowStyle Hidden does not hide it where Windows Terminal is the default terminal (Windows 11 22H2
- * and later). conhost exits with 0 whatever the wrapper returned, so a failed start is read from login-error.txt,
- * not from the task's result. Needs Windows 10 1809 or later, where conhost has --headless.
+ * The program and argument string of a Windows scheduled task that runs a console program without a window. A task's
+ * console is otherwise a window that the user can close, which ends the program; PowerShell's -WindowStyle Hidden does
+ * not hide it where Windows Terminal is the default terminal (Windows 11 22H2 and later). conhost exits with 0 whatever
+ * the program returned. Needs Windows 10 1809 or later, where conhost has --headless.
  */
-export function taskAction(c: LoginConfig): { execute: string; arguments: string } {
-	return { execute: system32("conhost.exe"), arguments: ["--headless", "--", ...[c.node, c.entry, "login-run", "--data-dir", c.directory].map(windowsQuote)].join(" ") };
-}
+export const withoutWindow = (command: string[]): TaskAction =>
+	({ execute: system32("conhost.exe"), arguments: ["--headless", "--", ...command.map(windowsQuote)].join(" ") });
+/**
+ * The priority of a task that starts the host, the lowest of the normal ones. Task Scheduler's default, 7, gives the
+ * host, the conversations and their tools below-normal CPU priority and low I/O priority. On the work laptop, an
+ * Antigravity server, which unpacks 6,277 files at each start, then took 70 to 110 s to start instead of 27.
+ */
+export const TASK_PRIORITY = 6;
+/** The Windows login-start task runs the wrapper (login-run), whose failed start is read from login-error.txt: the task's own result is conhost's. */
+export const taskAction = (c: LoginConfig): TaskAction => withoutWindow([c.node, c.entry, "login-run", "--data-dir", c.directory]);
 export function unitText(c: LoginConfig): string {
 	const command = [c.node, c.entry].map(unitQuote).join(" ");
 	return `# ${marker(c)}
@@ -71,7 +78,7 @@ $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $action = ${action()}
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $sid
 $principal = New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Limited
-$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -DisallowHardTerminate -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -DisallowHardTerminate -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Priority ${TASK_PRIORITY}
 Register-ScheduledTask -TaskName $name -TaskPath '\\' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description $owner | Out-Null
 `;
 		// Replaces the action alone; a running instance keeps the action it started with.

@@ -29,11 +29,16 @@ try {
 		const login = readLoginConfig(installation.directory);
 		if (login) process.env = loginEnvironment(login);
 	}
-	await runOperation({ home, source: state.source, agentDir: installation.agentDir, cwd: installation.cwd,
-		directory: installation.directory, action: action as DeskOperation,
-		prepared: action === "apply-now" ? target : undefined, expected: action === "update-now" ? target : undefined,
-		progress: value => acknowledge({ type: "accepted", id: value.id }),
-	});
+	// The host keeps a computer awake whose user chose that. While an update replaces the host, this process does: with its
+	// screen off, a laptop goes to sleep within a second of the last such request, and the update with it.
+	const awake = process.platform === "win32" ? new (await import("./remote-desktop.ts")).RemoteDesktopHost(installation.directory, () => {}) : undefined;
+	try {
+		await runOperation({ home, source: state.source, agentDir: installation.agentDir, cwd: installation.cwd,
+			directory: installation.directory, action: action as DeskOperation,
+			prepared: action === "apply-now" ? target : undefined, expected: action === "update-now" ? target : undefined,
+			progress: value => acknowledge({ type: "accepted", id: value.id }),
+		});
+	} finally { awake?.close(); }
 } catch (error) {
 	const message = error instanceof Error ? error.message : String(error);
 	try { acknowledge({ type: "failed", error: message }); } catch {}

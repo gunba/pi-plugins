@@ -302,3 +302,31 @@ test("a worker reports in before it loads the Pi SDK", async () => {
 	assert.equal(code, 0);
 	assert.deepEqual(JSON.parse(output), []);
 });
+
+// Work PC, December 2026: helpers that run watch programs stayed for days after Windows had cut their host's connection.
+test("a worker that only its host uses ends with that host's connection", { timeout: 30000 }, async t => {
+	const root = await mkdtemp(join(tmpdir(), "desk-worker-ephemeral-")), fixture = join(root, "worker.mjs");
+	t.after(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+	await writeFile(fixture, `
+import { serveWorker } from ${JSON.stringify(source("worker-runtime"))};
+const runtime = await serveWorker(process.argv[2], async () => { throw new Error("Native loading was not requested."); });
+runtime.closed.then(() => process.exit(0), () => process.exit(1));
+`);
+	const { channel, record } = await attachWorker(join(root, "actor"), { cwd: root, ephemeral: true }, () => {}, () => {}, { module: fixture });
+	process.kill(record.pid, 0);
+	await channel.detach();
+	await waitFixtureExit(record.pid);
+});
+
+test("a worker that only its host uses ends when that host never attaches", { timeout: 15000 }, async t => {
+	const root = await mkdtemp(join(tmpdir(), "desk-worker-unattached-"));
+	t.after(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+	writeWorkerFile(root, "bootstrap.json", { version: 1, instance: randomUUID(), secret: randomBytes(32).toString("hex"), options: { cwd: root, ephemeral: true } });
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const runtime = await serveWorker(root, async () => { throw new Error("Native loading was not requested."); });
+	t.mock.timers.tick(59_999);
+	assert.ok(readWorkerRecord(root), "it still waits for its host");
+	t.mock.timers.tick(1);
+	await runtime.closed;
+	assert.equal(readWorkerRecord(root), undefined);
+});

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { join, win32 } from "node:path";
 import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
-import { windowsQuote } from "../src/host/login-manager.ts";
+import { TASK_PRIORITY, windowsQuote, withoutWindow, type TaskAction } from "../src/host/login-manager.ts";
 
 const powershell = () => win32.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 const literal = (value: string) => {
@@ -16,20 +16,22 @@ export const controllerAck = (home: string, id: string): string => {
 	return join(home, "controllers", `${id}.json`);
 };
 interface ControllerTask { home: string; cwd: string; node: string; entry: string; args: string[]; launch: string }
+const taskName = (c: ControllerTask) => `pi-desk-controller-${c.launch}`;
+const taskOwner = (c: ControllerTask) => `Pi Desk controller ${c.home} ${c.launch}`;
 /**
- * The scheduler owns the controller, outside the host's process tree/job. Its priority is 6, the lowest of the normal
- * ones: Task Scheduler's default, 7, gives the controller and everything it starts (the host, conversations and their
- * tools) below-normal CPU priority and low I/O priority. On the work laptop, an Antigravity server, which unpacks
- * 6,277 files at each start, then took 70 to 110 s to start instead of 27.
+ * What the controller's task runs: the controller, whose output goes to operation.log, and then the task's own removal.
+ * It waits for the controller alone. The host that the controller starts carries on, and Start-Process -Wait would keep
+ * this PowerShell and the task until that host ends too.
  */
-export function controllerTaskScript(c: ControllerTask): string {
-	controllerAck(c.home, c.launch);
-	const name = `pi-desk-controller-${c.launch}`, owner = `Pi Desk controller ${c.home} ${c.launch}`;
+export function controllerAction(c: ControllerTask): TaskAction {
+	const name = taskName(c), owner = taskOwner(c);
 	const output = join(c.home, "controllers", `${c.launch}.stdout`), error = join(c.home, "controllers", `${c.launch}.stderr`);
 	const run = `$ErrorActionPreference = 'Stop'
 $code = 1
 try {
- $process = Start-Process -FilePath ${literal(c.node)} -ArgumentList ${literal([c.entry, ...c.args, "--launch", c.launch].map(windowsQuote).join(" "))} -WorkingDirectory ${literal(c.cwd)} -WindowStyle Hidden -PassThru -Wait -RedirectStandardOutput ${literal(output)} -RedirectStandardError ${literal(error)}
+ $process = Start-Process -FilePath ${literal(c.node)} -ArgumentList ${literal([c.entry, ...c.args, "--launch", c.launch].map(windowsQuote).join(" "))} -WorkingDirectory ${literal(c.cwd)} -NoNewWindow -PassThru -RedirectStandardOutput ${literal(output)} -RedirectStandardError ${literal(error)}
+ $null = $process.Handle # Without it, the exit code can't be read afterwards.
+ $process.WaitForExit()
  $code = $process.ExitCode
 } catch { [IO.File]::AppendAllText(${literal(join(c.home, "operation.log"))}, [string]$_ + [Environment]::NewLine) }
 finally {
@@ -43,14 +45,19 @@ finally {
  if ($task -and $task.Description -eq ${literal(owner)}) { Unregister-ScheduledTask -TaskName ${literal(name)} -TaskPath '\\' -Confirm:$false }
 }
 exit $code`;
-	const arguments_ = ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", Buffer.from(run, "utf16le").toString("base64")];
+	return withoutWindow([powershell(), "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(run, "utf16le").toString("base64")]);
+}
+/** The scheduler owns the controller, outside the host's process tree/job. */
+export function controllerTaskScript(c: ControllerTask): string {
+	controllerAck(c.home, c.launch);
+	const name = taskName(c), owner = taskOwner(c), action = controllerAction(c);
 	return `$ErrorActionPreference = 'Stop'
 $name = ${literal(name)}
 if (Get-ScheduledTask -TaskName $name -TaskPath '\\' -ErrorAction SilentlyContinue) { throw 'This controller task already exists.' }
 $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$action = New-ScheduledTaskAction -Execute ${literal(powershell())} -Argument ${literal(arguments_.map(windowsQuote).join(" "))} -WorkingDirectory ${literal(c.cwd)}
+$action = New-ScheduledTaskAction -Execute ${literal(action.execute)} -Argument ${literal(action.arguments)} -WorkingDirectory ${literal(c.cwd)}
 $principal = New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Limited
-$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -DisallowHardTerminate -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Priority 6
+$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -DisallowHardTerminate -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Priority ${TASK_PRIORITY}
 Register-ScheduledTask -TaskName $name -TaskPath '\\' -Action $action -Principal $principal -Settings $settings -Description ${literal(owner)} | Out-Null
 try { Start-ScheduledTask -TaskName $name -TaskPath '\\' }
 catch { Unregister-ScheduledTask -TaskName $name -TaskPath '\\' -Confirm:$false; throw }
