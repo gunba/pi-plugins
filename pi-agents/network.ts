@@ -116,13 +116,19 @@ export function partyOperation(value: unknown): PartyOperation {
 		if (!operation.task.trim()) throw Error("Say what to do after the move.");
 		return operation;
 	}
+	if (kind === "email") {
+		if (!operation.label.trim() || !operation.task.trim()) throw Error("An email needs a subject and a body.");
+		return operation;
+	}
 	if (!operation.cwd.trim() || !operation.task.trim() || !operation.label.trim()) throw Error("Specify a directory, task and name for the new agent.");
 	return operation;
 }
+/** The most operations a computer may announce; Desk before 0.5.541 refused more than OLD_OPERATIONS (party-network.ts announcementFor). */
+export const MAX_OPERATIONS = 64, OLD_OPERATIONS = 16;
 export function partyComputer(value: unknown): PartyComputer | undefined {
 	if (value === undefined) return undefined;
 	const input = record(value);
-	if (!Array.isArray(input.operations) || input.operations.length > 16) throw Error("Invalid party computer.");
+	if (!Array.isArray(input.operations) || input.operations.length > MAX_OPERATIONS) throw Error("Invalid party computer.");
 	return { name: text(input.name, 200), platform: text(input.platform, 40), version: text(input.version, 40),
 		operations: input.operations.map(item => text(item, 40)) };
 }

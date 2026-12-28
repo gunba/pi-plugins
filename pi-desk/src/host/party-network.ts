@@ -1,5 +1,5 @@
 import type { PartyStore } from "../../../pi-agents/store.ts";
-import { partyComputer, record, uuid, type PartyComputer, type PartyPacket, type PartyOperation, type OperationResult } from "../../../pi-agents/network.ts";
+import { OLD_OPERATIONS, partyComputer, record, uuid, type PartyComputer, type PartyPacket, type PartyOperation, type OperationResult } from "../../../pi-agents/network.ts";
 import type { PartyOperations } from "../../../pi-agents/operations.ts";
 import { SEARCH_PACKET_TYPES, type SearchPacket } from "../shared/conversation-search.ts";
 import type { ConversationSearch, SearchBinding } from "./conversation-search.ts";
@@ -8,6 +8,18 @@ import { TELEPORT_PACKETS, type Teleport, type TeleportPacket } from "./teleport
 import { WATCH_PACKETS, WATCHES, type WatchPacket, type WatchService } from "./watches.ts";
 
 import { HOME_WORK, type HomeWork } from "../shared/home.ts";
+
+/**
+ * What this computer announces to a computer that announced peer: all of it to Desk 0.5.541 and later, and the first
+ * OLD_OPERATIONS operations to an older one, or one not heard from yet, which refuse more and drop the link. The
+ * newest operations come last, so they are the ones it isn't told of.
+ */
+export function announcementFor(self: PartyComputer | undefined, peer: PartyComputer | undefined): PartyComputer | undefined {
+	if (!self || self.operations.length <= OLD_OPERATIONS) return self;
+	const version = /^(\d+)\.(\d+)\.(\d+)/.exec(peer?.version ?? "")?.slice(1).map(Number);
+	const current = !!version && (version[0]! > 0 || version[1]! > 5 || version[1] === 5 && version[2]! >= 541);
+	return current ? self : { ...self, operations: self.operations.slice(0, OLD_OPERATIONS) };
+}
 
 type Send = (payload: PartyPacket) => Promise<void>;
 
@@ -79,14 +91,16 @@ export class PartyNetwork {
 			const close = this.closers.get(id); this.disconnect(id, send); close?.();
 		});
 	}
+	/** What this computer announces to the computer id. */
+	private selfFor(id: string): PartyComputer | undefined { return announcementFor(this.self, this.announced.get(id)); }
 	private async publish(id: string, send: Send): Promise<void> {
 		if (this.closed || this.flushing.has(id) || this.peers.get(id) !== send) return;
 		this.flushing.add(id);
 		try {
 			// What this computer announces is part of it: a changed announcement (keeping copies, say) is sent again.
-			const agents = this.store.networkDirectory(), signature = JSON.stringify([agents, this.self]);
+			const agents = this.store.networkDirectory(), self = this.selfFor(id), signature = JSON.stringify([agents, self]);
 			if (this.directories.get(id) === signature) await send({ type: "presence" });
-			else { await send({ type: "directory", agents, ...(this.self ? { computer: this.self } : {}) }); this.directories.set(id, signature); }
+			else { await send({ type: "directory", agents, ...(self ? { computer: self } : {}) }); this.directories.set(id, signature); }
 			if (this.closed || this.peers.get(id) !== send) return;
 			if (this.localWork && this.announced.get(id)?.operations.includes(HOME_WORK)) {
 				const work = this.localWork(), signature = JSON.stringify(work);
@@ -164,8 +178,8 @@ export class PartyNetwork {
 			for (const request of packet.operations) void lifecycle.operations.receive(id, request, operation => lifecycle.execute(id, operation))
 				.then(async result => {
 					if (!result || this.closed || this.peers.get(id) !== send) return;
-					const agents = this.store.networkDirectory();
-					await send({ type: "directory", agents, ...(this.self ? { computer: this.self } : {}) }); this.directories.set(id, JSON.stringify([agents, this.self]));
+					const agents = this.store.networkDirectory(), self = this.selfFor(id);
+					await send({ type: "directory", agents, ...(self ? { computer: self } : {}) }); this.directories.set(id, JSON.stringify([agents, self]));
 					await send({ type: "operation-results", results: [result] });
 				})
 				.catch(() => { if (this.peers.get(id) === send) this.closers.get(id)?.(); });
