@@ -1,6 +1,6 @@
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
-import { CHANGE_ENTRY, foldBranch } from "./domain.ts";
+import { CHANGE_ENTRY, foldBranch, type State } from "./domain.ts";
 import { fullText } from "./render.ts";
 
 // Most lines start with their type, ID and parent; reading those three needs no JSON parse of a message's content.
@@ -12,6 +12,12 @@ const HEAD = /^\{"type":"[a-z_]+","id":"([^"]+)","parentId":(?:null|"([^"]+)")/;
  * Resolves to undefined when the conversation has no handbook.
  */
 export async function readHandbookFile(file: string): Promise<string | undefined> {
+	const state = await readHandbookState(file);
+	return state && fullText(state);
+}
+
+/** The handbook of the conversation saved in file, read as readHandbookFile reads it; undefined when it has none. */
+export async function readHandbookState(file: string): Promise<State | undefined> {
 	const parents = new Map<string, string | null>(), changes = new Map<string, Record<string, unknown>>();
 	let leaf: string | undefined, lines = 0;
 	const reader = createInterface({ input: createReadStream(file, { encoding: "utf8" }), crlfDelay: Infinity });
@@ -33,5 +39,5 @@ export async function readHandbookFile(file: string): Promise<string | undefined
 		const change = changes.get(at);
 		if (change) branch.push(change);
 	}
-	return branch.length ? fullText(foldBranch(branch.reverse() as never)) : undefined;
+	return branch.length ? foldBranch(branch.reverse() as never) : undefined;
 }

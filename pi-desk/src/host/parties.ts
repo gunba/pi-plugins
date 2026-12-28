@@ -1,9 +1,11 @@
-import { watch, writeFileSync, type FSWatcher } from "node:fs";
+import { statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { LEASE_MS, PartyStore, type Member } from "../../../pi-agents/store.ts";
 import type { PartyDirectory } from "../shared/parties.ts";
 import { partyDelivery } from "../../../pi-agents/availability.ts";
+import { nativeId } from "../../../pi-agents/network.ts";
+import { readHandbookState } from "../../../pi-handbook/src/file.ts";
 
 /** Agent registry metadata for the client, over the same store used by agent messaging. */
 export class Parties {
@@ -14,9 +16,14 @@ export class Parties {
 	private compaction: ReturnType<typeof setTimeout>[];
 	private directory: string;
 	private signature = "";
+	private changed: () => void;
+	/** The size and time of each conversation's history when its handbook was last read for a purpose, so it is read again only once it changes. */
+	private read = new Map<string, string>();
+	private filling = false;
 	snapshot: PartyDirectory = { agents: [], groups: [] };
 	constructor(agentDir: string, changed: () => void) {
 		this.directory = join(agentDir, "party");
+		this.changed = changed;
 		this.store = new PartyStore(this.directory);
 		this.watcher = watch(this.directory, (_event, name) => {
 			if (String(name) !== "changed") return;
@@ -46,9 +53,32 @@ export class Parties {
 			return { id: peer.session, label: peer.label, cwd: peer.cwd, description: peer.description, ...(peer.group_name ? { group: peer.group_name } : {}), kind: peer.kind, state,
 				...partyDelivery(peer, !!peer.delivery, state) };
 		}).sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
+		void this.describe(agents.filter(agent => !agent.description && agent.kind !== "child").map(agent => agent.id));
 		const next = { agents, groups: [] }, signature = JSON.stringify(next);
 		if (signature === this.signature) return false;
 		this.signature = signature; this.snapshot = next; return true;
+	}
+	/**
+	 * Gives the conversations here that have no description the purpose in their handbook. A conversation gives its own
+	 * when it runs (pi-agents describe), so one that hasn't run since showed none. The text is the one describe gives,
+	 * so that the conversation replaces it when its purpose changes.
+	 */
+	private async describe(agents: string[]): Promise<void> {
+		if (this.filling || !agents.length) return;
+		this.filling = true;
+		let found = false;
+		try {
+			for (const agent of agents) {
+				const file = this.store.sessionFile(nativeId(agent));
+				let stamp: string;
+				try { const stats = statSync(file ?? ""); stamp = `${stats.size}:${stats.mtimeMs}`; } catch { continue; }
+				if (this.read.get(agent) === stamp) continue;
+				this.read.set(agent, stamp);
+				const purpose = (await readHandbookState(file!).catch(() => undefined))?.purpose?.text.slice(0, 1600);
+				if (purpose && this.store.describeIfEmpty(agent, purpose)) found = true;
+			}
+		} finally { this.filling = false; }
+		if (found) this.changed();
 	}
 	networkChanged(): void { writeFileSync(join(this.directory, "network-changed"), randomUUID(), { mode: 0o600 }); }
 	close(): void { clearTimeout(this.timer); for (const timer of this.compaction) clearTimeout(timer); this.watcher.close(); this.store.close(); }

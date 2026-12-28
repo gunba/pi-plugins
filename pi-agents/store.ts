@@ -553,6 +553,10 @@ export class PartyStore {
 		this.owned(session, owner);
 		this.db.prepare("UPDATE members SET description=? WHERE session=? AND owner=?").run(description, session, owner);
 	}
+	/** Gives an agent that has no description this one; true when it had none. */
+	describeIfEmpty(session: string, description: string): boolean {
+		return Number(this.db.prepare("UPDATE members SET description=? WHERE session=? AND description=''").run(description, session).changes) > 0;
+	}
 	/** Records the group Desk has an agent on this computer in. */
 	setGroup(session: string, group: string): void {
 		this.db.prepare("UPDATE members SET group_name=? WHERE session=?").run(group, session);
