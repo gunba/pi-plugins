@@ -92,6 +92,7 @@ const INTROS: Record<string, string> = {
   update_plan: "As you work: mark steps done or change them; pause, resume, complete or block the plan.",
   agent_start: "Only when Jordan asks: start a helper that reports back, or (primary) a new Desk conversation.",
   agent_send: "Message any agent on Jordan's computers, or reply to one; its replies come back to you.",
+  email: "Email Jordan, and only him: a job's results he wants by email, or what he asks for. Markdown body.",
   agent_list: "Find agents and computers by name or folder, and check on your helpers.",
   agent_stop: "Interrupt a helper's turn, or close a primary you started (keep: stays listed, watches go on).",
   agent_resume: "Reopen a closed conversation without sending it anything, e.g. when Jordan asks to resume one.",

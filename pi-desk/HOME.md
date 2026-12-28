@@ -47,14 +47,29 @@ Home is a normal Desk worker, not a side model call. Watches, approvals, native
 queueing, model credentials, MCP, agent messaging, compaction and host-update
 reattachment use the normal worker lifecycle.
 
+## Email
+
+Every agent, Home included, emails Jordan with the `email` tool (pi-agents): a
+subject and a Markdown body. It goes only to him, from his Gmail account to itself.
+The request goes to this computer's Desk when Pi here has the Gmail connection
+(`mcp.json`'s `gmail` server), and otherwise to the first, by name, of the
+connected computers that announce `email`; the work laptop has no Gmail
+connection and sends through the server. That Desk (`src/host/email.ts`) turns the
+Markdown into HTML and plain text, adds a line saying which agent sent it from
+which computer, starts the Gmail connection and calls its `send_to_self`. A watch's
+program can send one for its conversation. Each email is recorded for a week in
+`emails.json` in Desk's data folder, and one agent sends at most 30 a day. Nothing
+is retried: after an uncertain result the agent checks Sent.
+
 ## Gmail sending
 
 The existing Gmail adapter already has `gmail.compose` and `gmail.modify` scopes.
 Google's [drafts.send endpoint](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.drafts/send)
-accepts either scope, so sending an existing draft needs no additional OAuth grant.
+and messages.send accept either scope, so sending needs no additional OAuth grant.
 
-`manage/gmail-send.mjs` adds only `send_draft`. In the Gmail MCP adapter, before
-connecting its stdio transport, import and register it:
+`manage/gmail-send.mjs` adds `send_to_self`, for the `email` tool, and
+`send_draft`, for a draft an agent made. In the Gmail MCP adapter, before
+connecting its stdio transport, import and register them:
 
 ```js
 import { registerGmailSendDraft } from "/path/to/pi-plugins/pi-desk/manage/gmail-send.mjs";

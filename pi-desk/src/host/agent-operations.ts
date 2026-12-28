@@ -5,6 +5,7 @@ import { createPartyFork } from "../../../pi-agents/fork.ts";
 import { currentModelRef } from "../../../pi-agents/retired-providers.ts";
 import type { PartyComputer, PartyOperation, OperationResult } from "../../../pi-agents/network.ts";
 import { groupName } from "../../../pi-agents/groups.ts";
+import { EMAIL, gmailServer } from "../../../pi-agents/email.ts";
 import type { PartyOperations } from "../../../pi-agents/operations.ts";
 import { MESSAGE_PARTS } from "../../../pi-agents/store.ts";
 import { readHandbookFile } from "../../../pi-handbook/src/file.ts";
@@ -15,6 +16,7 @@ import { chooseConversation, type HostCore, type ManagedSession, type ModelChoic
 import type { Parties } from "./parties.ts";
 import type { PartyNetwork } from "./party-network.ts";
 import { configuredSessionDirectory } from "./session-directories.ts";
+import { sendEmail } from "./email.ts";
 import type { Teleport } from "./teleport.ts";
 import { WATCHES, type WatchService } from "./watches.ts";
 
@@ -68,7 +70,7 @@ export class AgentOperations {
 		const teleport = this.host.teleport();
 		return { name: hostname(), platform: process.platform, version: RELEASE.version,
 			operations: [HOME_WORK, "create", "fork", "resume", "files", "settings", "close", "handbook", "group", MESSAGE_PARTS, ...teleport ? [...teleport.operations(), "move"] : [],
-				...this.host.search?.()?.operations() ?? [], ...this.host.watches?.() ? [WATCHES] : []] };
+				...this.host.search?.()?.operations() ?? [], ...this.host.watches?.() ? [WATCHES] : [], ...gmailServer(this.core.options.agentDir) ? [EMAIL] : []] };
 	}
 
 	/** Carry out the requests agents on this computer have made of it. */
@@ -95,6 +97,7 @@ export class AgentOperations {
 		if (request.kind === "group") return this.group(request.session!, groupName(request.label), request.keep === true);
 		if (request.kind === "move") return this.moveHere(computer, request, wait);
 		if (request.kind === "close") return this.closeCreated(computer, request);
+		if (request.kind === "email") return this.email(computer, request);
 		let fork: { cwd: string; file: string } | undefined;
 		if (request.kind === "fork") {
 			const member = store.member(request.sender)!;
@@ -138,6 +141,15 @@ export class AgentOperations {
 		if (managed.view.groupChosen && !asked) throw Error(`Jordan chose ${managed.view.group ? `the group ${managed.view.group}` : "no group"} for it himself.`);
 		this.core.setGroup(managed, group, asked);
 		return { session, state: "grouped", key: managed.view.key };
+	}
+
+	/** Emails Jordan for an agent on this computer or another: the subject is the label, and the Markdown body the task. */
+	private async email(computer: string, request: PartyOperation): Promise<NonNullable<OperationResult["result"]>> {
+		const store = this.host.parties().store, agent = requester(computer, request.sender);
+		const sent = await sendEmail({ agentDir: this.core.options.agentDir, directory: this.core.directory, agent,
+			name: store.member(agent)?.label || "An agent", computer: computer === "local" ? hostname() : store.computers().find(item => item.id === computer)?.name ?? computer,
+			subject: request.label, markdown: request.task });
+		return { session: request.sender, state: "sent", text: JSON.stringify(sent) };
 	}
 
 	/** A conversation's handbook, read from its history, when an agent on any computer asks. */

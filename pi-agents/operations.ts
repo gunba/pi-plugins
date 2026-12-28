@@ -16,7 +16,9 @@ type OperationInput = { kind: "create"; computer?: string; cwd: string; task: st
 	/** Move the asking agent itself to another computer; only for computers that announce "move". */
 	| { kind: "move"; computer: string; cwd?: string; task: string }
 	/** Close a conversation this agent started with agent_start; note is left in it. */
-	| { kind: "close"; computer?: string; session: string; note?: string; keep?: boolean };
+	| { kind: "close"; computer?: string; session: string; note?: string; keep?: boolean }
+	/** Email Jordan; only for computers that announce "email". */
+	| { kind: "email"; computer: string; subject: string; body: string };
 interface Outgoing { id: string; computer: string; request: string; status: string; response: string | null }
 interface Incoming { request: string; status: string; response: string | null }
 
@@ -78,6 +80,7 @@ export class PartyOperations {
 			...(input.kind === "resume" || input.kind === "handbook" ? { cwd: "", task: "", label: "", session: input.session }
 				: input.kind === "group" ? { cwd: "", task: "", label: input.group, session: input.session, keep: input.asked }
 				: input.kind === "close" ? { cwd: "", task: input.note ?? "", label: "", session: input.session }
+				: input.kind === "email" ? { cwd: "", task: input.body, label: input.subject }
 				: input.kind === "move" ? { cwd: input.cwd ?? "", task: input.task, label: "" } : { cwd: input.cwd, task: input.task, label: input.label }),
 			...(input.kind === "fork" ? { call: input.call } : {}),
 			...(input.kind === "close" && input.keep !== undefined ? { keep: input.keep } : {}),

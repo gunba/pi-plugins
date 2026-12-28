@@ -21,6 +21,7 @@ import { readHandbookFile } from "../pi-handbook/src/file.ts";
 import { createGroup, findGroup, groupHandbookFile, groupNames, readGroupHandbook } from "../pi-handbook/src/group.ts";
 import { provideHandbookPeers } from "../pi-handbook/src/peers.ts";
 import { groupName } from "./groups.ts";
+import { EMAIL, gmailServer } from "./email.ts";
 import { PROGRAM_AGENT, type ProgramAgent } from "../pi-tools/saved.ts";
 
 export const PARTY_MESSAGE = "pi-party/message";
@@ -552,6 +553,23 @@ export default function party(pi: ExtensionAPI): void {
 			if (!done.length) throw Error(failed.join(" "));
 			return result({ group: group || null, agents: done, ...(failed.length ? { failed } : {}),
 				...(group ? { handbook: groupHandbookFile(getAgentDir(), group), handbookText: readGroupHandbook(getAgentDir(), group) || "(empty)" } : {}) });
+		},
+	});
+	pi.registerTool({
+		name: "email", label: "Email Jordan",
+		description: "Email Jordan at his own Gmail address: the results of a scheduled or repeated job that he wants by email, or what he asks you to email him. "
+			+ "Write the body in Markdown (headings, lists, links, bold, code). Desk turns it into the email, says which agent sent it, and sends it from one of his computers "
+			+ "that has Gmail. It goes only to him. After an error that says delivery is unconfirmed, check Gmail's Sent rather than sending again.",
+		parameters: Type.Object({ subject: Type.String({ minLength: 1, maxLength: 120 }), body: Type.String({ minLength: 1, maxLength: 1_000_000, description: "Markdown." }) }),
+		async execute(_id, params, abort) {
+			const acting = actor(), store = database();
+			// Gmail on this computer, else the first by name of the others that can send: a laptop without it sends through the server.
+			const computer = gmailServer(getAgentDir()) && operations().hostOnline() ? "local" : store.computers()
+				.filter(item => item.state === "connected" && store.computerSupports(item.id, EMAIL)).sort((a, b) => (a.name ?? a.id).localeCompare(b.name ?? b.id))[0]?.id;
+			if (!computer) throw Error("None of Jordan's computers that can send email is online: that needs Desk running where Pi has the Gmail connection.");
+			const request = operations().queue(store, ...acting, { kind: "email", computer, subject: params.subject.replace(/\s+/g, " ").trim(), body: params.body });
+			try { return result(JSON.parse((await operations().wait(request.id, abort)).result?.text ?? "{}")); }
+			catch (error) { throw Error((error instanceof Error ? error.message : String(error)).replace(/ Receipt: \S+$/, "")); }
 		},
 	});
 	pi.registerMessageRenderer(PARTY_MESSAGE, renderPartyNotice);
