@@ -14,6 +14,7 @@ import { applyTextFont, textFont } from "./fonts.ts";
 import { forgetQuestionFiles, useAttachments } from "./attachments.tsx";
 import type { Brief, BriefState } from "./brief.tsx";
 import { WorkFocus, WorkModal, WorkPane, messageLinks, workItems, type WorkItem } from "./change-view.tsx";
+import { SendText } from "./html-page.tsx";
 import { CloseConversationButton } from "./close-conversation.tsx";
 import { useCommandCompletion } from "./command-completion.tsx";
 import { deskCommandHandlers } from "./command-handlers.ts";
@@ -274,7 +275,7 @@ export function App({ account }: { account?: BrowserAccount }) {
     setDraft(text); localStorage.setItem(draftKey(selected), text);
   });
   const messages = state.messages[selected] ?? emptyMessages;
-  const { send, sending, outgoing, outgoingReceipts, inFlight } = useMessageSending({ selected, selectedRef, session, messages, connected, epoch, attachments, draft, setDraft, deliveryMode,
+  const { send, sendText, sending, outgoing, outgoingReceipts, inFlight } = useMessageSending({ selected, selectedRef, session, messages, connected, epoch, attachments, draft, setDraft, deliveryMode,
     controlBusy, extensionErrors, commandHandlers, command, confirmation, confirmationContext,
     show: (title, text) => setCommandOutput({ title, text }), delivered: () => setLatestRequest(value => value + 1), report: setError });
   // Reply buttons on shown work and changes quote them into the composer.
@@ -817,8 +818,8 @@ export function App({ account }: { account?: BrowserAccount }) {
         </>}
       </main>
 
-      {showWorkPane && <WorkPane items={paneItems} links={loadedLinks} selected={workSelected} select={setWorkSelected} expand={setWorkModal} session={selected}
-        close={() => { setMobileWorkOpen(false); hideWork(true); }} />}
+      {showWorkPane && <SendText value={sendText}><WorkPane items={paneItems} links={loadedLinks} selected={workSelected} select={setWorkSelected} expand={setWorkModal} session={selected}
+        close={() => { setMobileWorkOpen(false); hideWork(true); }} /></SendText>}
       {settings ? <Suspense fallback={null}><Settings key={settingsRequest.serial} request={settingsRequest}
         host={host} account={account} online={transportConnected} sending={sending ? selected : undefined}
         close={() => setPanel(undefined)} move={setMoving}
@@ -873,7 +874,7 @@ export function App({ account }: { account?: BrowserAccount }) {
       </Modal>}
       {newConversation.dialog}
       {confirmation.dialog}
-      {workModal && <WorkModal item={paneItems.find(item => item.id === workModal.id) ?? workModal} session={selected} close={() => setWorkModal(undefined)} />}
+      {workModal && <SendText value={sendText}><WorkModal item={paneItems.find(item => item.id === workModal.id) ?? workModal} session={selected} close={() => setWorkModal(undefined)} /></SendText>}
       {question && !inlineQuestion && `${selected}/${question.id}` !== dismissedQuestion && (
         <InteractionForm
           key={`${selected}/${question.id}`}

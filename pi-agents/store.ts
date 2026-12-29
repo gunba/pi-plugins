@@ -246,7 +246,9 @@ export class PartyStore {
 		const closed = this.db.prepare(`SELECT m.* FROM members m JOIN session_files f ON f.session=m.session
 			WHERE m.kind='session' AND m.heartbeat<=? AND m.seen>? ORDER BY m.seen DESC, m.session LIMIT ?`)
 			.all(now - LEASE_MS, now - CLOSED_LISTED_MS, Math.min(CLOSED_LISTED, NETWORK_LIMIT - live.length)) as unknown as Member[];
-		return networkMembers([...live, ...closed], now, LEASE_MS);
+		// One that another process closed between the two reads is in both, and a computer refuses a directory that lists an agent twice.
+		const listed = new Set(live.map(member => member.session));
+		return networkMembers([...live, ...closed.filter(member => !listed.has(member.session))], now, LEASE_MS);
 	}
 	setNetworkScope(scope: string): void {
 		this.tx(() => {

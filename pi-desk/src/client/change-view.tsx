@@ -7,6 +7,7 @@ import type { CellChange, DocumentChanges, ParagraphOp } from "../../../pi-show/
 import type { ShownItem } from "../../../pi-show/extensions/types.ts";
 import { diffSequences } from "../../../pi-show/extensions/sequence-diff.ts";
 import { FileLink, fileBlob } from "./file-view.tsx";
+import { HtmlPage } from "./html-page.tsx";
 import { OfficePages } from "./office-pages.tsx";
 import { AssetLink } from "./assets.tsx";
 import { CopyButton } from "./transcript-parts.tsx";
@@ -317,38 +318,6 @@ function ViewedImage({ session, asset, name, zoom }: { session: string; asset: s
 	</div>;
 }
 
-/**
- * An HTML page the agent showed, live: Desk's sandbox page (public/sandbox.html) runs it with an opaque origin and no
- * network access, and reports its height so the frame fits it.
- */
-function HtmlPage({ session, file, large }: { session: string; file: FileReference; large?: boolean }) {
-	const origin = useReferenceQuery(), frame = useRef<HTMLIFrameElement>(null);
-	const [html, setHtml] = useState<string>(), [error, setError] = useState(""), [height, setHeight] = useState(160);
-	useEffect(() => {
-		const controller = new AbortController();
-		void (async () => {
-			try {
-				const info = await api<FileInfo>(`/sessions/${session}/files/${file.id}?${origin}`);
-				if (info.kind !== "text") throw new Error("Not a text file.");
-				setHtml(await (await fileBlob(session, info, origin, controller.signal, () => {})).text());
-			} catch (error) { if (!controller.signal.aborted) setError(String(error)); }
-		})();
-		return () => controller.abort();
-	}, [session, file.id, origin]);
-	useEffect(() => {
-		const sized = (event: MessageEvent) => {
-			const data = event.data as { type?: unknown; height?: unknown } | null;
-			if (event.source !== frame.current?.contentWindow || data?.type !== "height" || typeof data.height !== "number" || !Number.isFinite(data.height)) return;
-			setHeight(Math.min(Math.max(Math.ceil(data.height), 60), large ? 4000 : 640));
-		};
-		addEventListener("message", sized);
-		return () => removeEventListener("message", sized);
-	}, [large]);
-	if (html === undefined) return <p className="muted">{error || "Loading page…"}</p>;
-	return <iframe ref={frame} className="shown-html" src="/sandbox.html" sandbox="allow-scripts" title={file.name} style={{ height }}
-		onLoad={() => frame.current?.contentWindow?.postMessage({ type: "render", html }, "*")} />;
-}
-
 /** Several Office files in one result are drawn on request, so a long list doesn't draw them all at once. */
 const officeCount = (items: ShownItem[]) => items.filter(item => item.path && OFFICE_PAGES.test(item.path) && !item.missing).length;
 function ShownEntry({ item, file, session, title, large, office = 1 }: { item: ShownItem; file: FileReference | null; session: string; title: string; large?: boolean; office?: number }) {
@@ -367,7 +336,7 @@ function ShownEntry({ item, file, session, title, large, office = 1 }: { item: S
 				{source ? "Show formatted" : created ? "Show text" : "Show changes"}</button>}</div>}
 		{item.unlisted && <p className="shown-warning" role="note"><Icon name="warning" />Desk found {item.unlisted.count} changed cell{item.unlisted.count === 1 ? "" : "s"} the agent did not mention: {item.unlisted.examples.join(", ")}{item.unlisted.count > item.unlisted.examples.length ? ", …" : ""}</p>}
 		{item.kind === "image" && file && <InlineImage session={session} file={file} zoom={large} />}
-		{item.kind === "html" && file && <HtmlPage session={session} file={file} large={large} />}
+		{item.kind === "html" && file && <HtmlPage session={session} file={file} title={title} large={large} />}
 		{item.changes && <DocumentChangesView changes={item.changes} where={where} />}
 		{item.path && OFFICE_PAGES.test(item.path) && file && !item.missing && <OfficePages session={session} file={file} large={large} auto={office <= 1} />}
 		{markdown && !source ? <MarkdownFile session={session} file={file!} whole={large} />

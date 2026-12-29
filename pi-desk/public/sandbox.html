@@ -4,14 +4,55 @@
 <script>
 // Desk's frame for an HTML page an agent shows. Its server sets a Content-Security-Policy that allows inline scripts and
 // styles but no network, and sandboxes it to an opaque origin, so the page cannot reach Desk, its storage or the
-// internet. Desk sends the page once the frame has loaded; the frame reports its height so Desk can size it.
+// internet. Desk sends the page once the frame has loaded; the frame reports its height so Desk can size it, and gives
+// the page `desk`, which asks Desk to keep what Jordan did and to offer his answer (client/html-page.tsx).
 addEventListener("message", function render(event) {
   if (event.source !== parent || !event.data || event.data.type !== "render" || typeof event.data.html !== "string") return;
   removeEventListener("message", render);
+  var given = event.data, tell = function (message) { parent.postMessage(message, "*"); };
+  // Opening the document drops every listener, so the page's come after it.
   document.open();
-  document.write(event.data.html);
+  // Desk's colours for every page, and its look for one that asks with <html class="desk">. The page's own styles win.
+  var look = new CSSStyleSheet(), dress = function (colours) {
+    look.replaceSync("@layer desk {:root{" + (colours || "") + "}"
+      + ".desk{color-scheme:var(--scheme);background:var(--surface);color:var(--text);accent-color:var(--accent);font:14px/1.5 system-ui,sans-serif}"
+      + ".desk body{margin:14px}.desk a{color:var(--accent)}"
+      + ".desk :is(button,input,select,textarea){font:inherit;color:inherit}"
+      + ".desk :is(button,select,textarea,input:not([type=checkbox],[type=radio],[type=range],[type=color])){border:1px solid var(--border);border-radius:7px;background:var(--bg);padding:6px 10px}"
+      + ".desk button{cursor:pointer}.desk button:hover{background:var(--hover)}"
+      + ".desk table{border-collapse:collapse;width:100%}.desk :is(th,td){padding:7px 10px;text-align:left;border-bottom:1px solid var(--border)}}");
+  };
+  dress(given.colours);
+  document.adoptedStyleSheets = [look];
+  window.desk = {
+    state: given.state || {}, onstate: null,
+    save: function (changes) {
+      var state = Object.assign({}, window.desk.state, changes);
+      Object.keys(state).forEach(function (key) { if (state[key] === null) delete state[key]; });
+      window.desk.state = state;
+      tell({ type: "save", changes: JSON.parse(JSON.stringify(changes)) });
+    },
+    answer: function (text) { tell({ type: "answer", text: text == null ? "" : String(text) }); },
+  };
+  addEventListener("message", function (event) {
+    if (event.source !== parent || !event.data) return;
+    if (event.data.type === "colours") dress(event.data.colours);
+    if (event.data.type === "state") { window.desk.state = event.data.state; if (window.desk.onstate) window.desk.onstate(event.data.state); }
+  });
+  // The frame can go nowhere itself, so Desk opens the page's links.
+  addEventListener("click", function (event) {
+    var link = event.target instanceof Element && event.target.closest("a[href]");
+    if (!link || event.defaultPrevented || !/^https?:/i.test(link.getAttribute("href"))) return;
+    event.preventDefault();
+    tell({ type: "open", url: link.href });
+  });
+  document.write(given.html);
   document.close();
-  var report = function () { parent.postMessage({ type: "height", height: document.documentElement.scrollHeight }, "*"); };
+  // A page shorter than the frame has the frame's scrollHeight, so its own height lets the frame shrink to it.
+  var report = function () {
+    var root = document.documentElement;
+    tell({ type: "height", height: root.scrollHeight > innerHeight ? root.scrollHeight : root.getBoundingClientRect().height });
+  };
   new ResizeObserver(report).observe(document.documentElement);
   addEventListener("load", report);
   report();

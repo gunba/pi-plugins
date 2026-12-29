@@ -75,6 +75,14 @@ dialog:not([open]) { display:none; }
 .code-block { position:relative; min-width:0; margin:8px 0; }
 /* content-box: the height the page reports is its own; the border is outside it, so no inner scrollbar. */
 .shown-html { display:block; box-sizing:content-box; width:calc(100% - 2px); border:1px solid var(--border); border-radius:8px; background:#fff; }
+/* A page's answer stays in sight below it however long the page is. */
+.page-answer { position:sticky; bottom:0; display:flex; align-items:flex-end; gap:12px; margin-top:8px; padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface); }
+.page-answer-text { flex:1; min-width:0; max-height:min(24dvh,180px); margin:0; overflow:auto; font-size:13px; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; }
+.page-answer-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; max-width:50%; font-size:12px; }
+.page-answer-actions button { min-width:84px; }
+.page-unsaved { margin:6px 0 0; font-size:12px; }
+.work-part-body:has(.page-answer) { overflow:visible; }
+.work-modal .page-answer { margin-inline:12px; }
 .code-block pre { margin:0 !important; padding-right:44px !important; }
 .code-block > .copy-button { position:absolute; top:7px; right:7px; background:var(--code); box-shadow:0 0 0 6px var(--code), -10px 0 8px 2px var(--code); }
 @media (pointer:coarse) { .code-block > .copy-button.icon-button { width:36px; height:36px; } }
@@ -1415,6 +1423,7 @@ details[open] > summary:before {
 .question-scroll { min-height:0; overflow:auto; overscroll-behavior:contain; overflow-wrap:anywhere; }
 .question-scroll .question-owner { font-size:11px; margin:0 0 8px; }
 .question-scroll .choices { gap:4px; margin:8px 0; }
+.question-scroll .choose-all { display:block; margin:0 0 -4px auto; }
 /* One row per option: its description is cut to a line until the option is chosen. */
 .question-scroll .choice { padding:6px 10px; gap:9px; border-radius:7px; align-items:center; }
 .question-scroll .choice > span { min-width:0; display:flex; align-items:baseline; gap:8px; }
@@ -1422,6 +1431,9 @@ details[open] > summary:before {
 .question-scroll .choice small { flex:1 1 0; min-width:0; margin:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .question-scroll .choice.chosen > span { flex-wrap:wrap; }
 .question-scroll .choice.chosen small { flex-basis:100%; white-space:normal; }
+/* Ticking one of several shows no more of it, so the rest of the list stays where it is. */
+.question-scroll .choice:has([type=checkbox]) > span { flex:1; flex-wrap:wrap; column-gap:8px; row-gap:0; }
+.question-scroll .choice:has([type=checkbox]) small { flex:1 1 14em; white-space:normal; }
 .question-scroll .question-context { max-height:min(24dvh,160px); line-height:1.5; }
 /* Answers start as one line and grow with what is typed. */
 .question-scroll textarea { min-height:0; field-sizing:content; max-height:min(40dvh,280px); resize:none; }

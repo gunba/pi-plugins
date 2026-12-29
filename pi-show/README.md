@@ -98,9 +98,36 @@ source: {file: "progress.jsonl", format: "jsonl",
 
 `items` holds up to 12 entries: a `file`, or a `url` with an optional `label`, with an optional `focus` (a sheet range such as `Sheet1!A1:C9`, lines such as `40-80`, or text to start at) or described `changes`.
 
-- Images show inline, Office files as their pages and text files as excerpts or diffs. The Office suite on the file's computer renders the pages: Microsoft Office on Windows, LibreOffice (`soffice`) elsewhere. HTML and SVG open in a sandbox with no network and no access to Desk; use it for existing HTML or SVG deliverables, not for dashboards.
+- Images show inline, Office files as their pages and text files as excerpts or diffs. The Office suite on the file's computer renders the pages: Microsoft Office on Windows, LibreOffice (`soffice`) elsewhere. HTML and SVG open in a sandbox with no network and no access to Desk; an HTML file can also be a page Jordan uses (see below).
 - A file changed during the conversation is compared with its first version seen: spreadsheets cell by cell, documents paragraph by paragraph, slide decks slide by slide. Described spreadsheet changes are checked for cells they don't mention. No Office or Python is needed. First versions are kept for 30 days in `~/.pi/agent/show/<session>/`.
 - Links open in their own tab and can be pinned. `show` never fetches them.
+
+## Pages Jordan can use
+
+An HTML file in `items` can take input: a choice on each row, sliders, sorting and filtering. For picking from a list, `ask_user` with `allowMultiple` is enough.
+
+```html
+<!doctype html><html class="desk"><table id="rows"></table>
+<script>
+  const senders = ["FACEIT", "Meshy", "SBS On Demand"], choices = ["Keep", "Unsubscribe", "Ask me later"];
+  function draw() {
+    rows.innerHTML = senders.map(name => `<tr><td>${name}<td><select data-name="${name}">${
+      choices.map(choice => `<option${desk.state[name] === choice ? " selected" : ""}>${choice}`).join("")}</select>`).join("");
+    const chosen = senders.filter(name => desk.state[name] === "Unsubscribe");
+    desk.answer(chosen.length ? "Unsubscribe from: " + chosen.join(", ") : "");
+  }
+  rows.onchange = event => { desk.save({[event.target.dataset.name]: event.target.value}); draw(); };
+  desk.onstate = draw;
+  draw();
+</script>
+```
+
+- **`desk.state`** is what the page kept, `{}` at first, and is there before the page's scripts run. **`desk.save(changes)`** replaces the keys given, removes those given as `null`, and keeps the rest; at most 256 KB in all. Each conversation keeps its own, on its computer, in the file that `show` names, which the agent can read. It outlives new versions of the page at the same path.
+- **`desk.onstate`**, a function, is called with the state when it changed elsewhere: in another view, or on another device, which a page reads when Jordan comes back to it.
+- **`desk.answer(text)`** offers an answer, up to 20,000 characters. Desk shows the text below the page with its own **Send** button, so a page can't answer for Jordan and he sends what he has read. It arrives as his message, after a line naming the page. An empty text takes the offer back.
+- **`<html class="desk">`** gives the page Desk's font, controls and colours, light or dark. Every page can use the colours: `--bg`, `--surface`, `--border`, `--text`, `--muted`, `--accent`, `--accent-soft`, `--hover` and `--danger`.
+- Links to web pages open in a new tab.
+- The page works while its conversation is open; one that is closed or asleep has to be opened first.
 
 ## Reading documents
 

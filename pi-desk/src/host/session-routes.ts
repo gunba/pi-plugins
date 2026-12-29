@@ -160,7 +160,7 @@ export async function sessionRoute(core: HostCore, saved: () => SavedSessionInde
 		core.emit({ type: "session", session: managed.view });
 		return reply({});
 	}
-	const route = /^\/api\/sessions\/([a-f0-9-]+)\/(command|history|assets\/([a-f0-9]{64})|artifacts\/(sha256-[a-f0-9]{64})|files\/([a-f0-9]{64})(?:\/(text|chunk|open|reveal|pages))?)$/.exec(url.pathname);
+	const route = /^\/api\/sessions\/([a-f0-9-]+)\/(command|history|assets\/([a-f0-9]{64})|artifacts\/(sha256-[a-f0-9]{64})|files\/([a-f0-9]{64})(?:\/(text|chunk|open|reveal|pages|state))?)$/.exec(url.pathname);
 	if (route) {
 		const managed = core.sessions.get(route[1]!);
 		if (!managed) return reply({ error: "Unknown session." }, 404);
@@ -234,6 +234,9 @@ export async function sessionRoute(core: HostCore, saved: () => SavedSessionInde
 		if (route[5] && ["open", "reveal"].includes(route[6] ?? "") && request.method === "POST") {
 			return reply(await managed.worker.command(workerCommandFrom({ kind: "file", id: route[5], origin, operation: route[6], version: data.version }),
 				undefined, string(data.id, 100)));
+		}
+		if (route[5] && route[6] === "state" && request.method === "POST") {
+			return reply(await managed.worker.command(workerCommandFrom({ kind: "file", id: route[5], origin, operation: "save", changes: data.changes, sent: data.sent })));
 		}
 		if (route[5] && !["open", "reveal"].includes(route[6] ?? "") && request.method === "GET") {
 			return reply(await managed.worker.command(workerCommandFrom({ kind: "file", id: route[5], origin, operation: route[6] ?? "info",

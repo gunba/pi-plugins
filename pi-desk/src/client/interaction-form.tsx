@@ -52,6 +52,7 @@ export function InteractionForm({ interaction, questions = [], choose, owner = "
 	const [dragging, setDragging] = useState(false);
 	const blocked = disabled || submitting || !!attach && !attach.ready;
 	const files = attach?.files.length ?? 0;
+	const everything = form.kind === "question" && !freeform && form.options.every(option => choices.includes(option.title));
 	const ready = !blocked && !held.length && !(form.kind === "question" && (freeform ? !text.trim() && !files : !choices.length));
 	// Enter sends the answer, as in the composer; Shift+Enter starts a new line. An editor's text is long, so Enter
 	// stays a new line there.
@@ -103,6 +104,9 @@ export function InteractionForm({ interaction, questions = [], choose, owner = "
 			{form.kind === "confirm" ? <div className="request-description" tabIndex={0} aria-label="Request details">{form.message}</div>
 			: form.kind === "question" ? <>
 				{form.context && <div className="question-context"><Markdown remarkPlugins={markdownPlugins()}>{form.context}</Markdown></div>}
+				{form.allowMultiple && form.options.length > 2 && <button type="button" className="quiet-action choose-all" onClick={() => {
+					setFreeform(false); setChoices(everything ? [] : form.options.map(option => option.title));
+				}}>{everything ? "Clear all" : "Select all"}</button>}
 				<div className="choices">
 					{form.options.map((option, index) => <label className={`choice ${choices.includes(option.title) && !freeform ? "chosen" : ""}`} key={index} title={option.description}>
 						<input type={form.allowMultiple ? "checkbox" : "radio"} name="choice" checked={!freeform && choices.includes(option.title)} onChange={() => {

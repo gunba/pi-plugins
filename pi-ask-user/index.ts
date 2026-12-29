@@ -1622,7 +1622,7 @@ export default function(pi: ExtensionAPI) {
             ),
          ),
          allowMultiple: Type.Optional(
-            Type.Boolean(),
+            Type.Boolean({ description: "Tick boxes: the user can choose any number of the options, such as which items on a list to act on." }),
          ),
          allowFreeform: Type.Optional(
             Type.Boolean({ description: "Default true." }),

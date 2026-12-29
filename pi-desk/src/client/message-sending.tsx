@@ -77,6 +77,26 @@ export function useMessageSending({ selected, selectedRef, session, messages, co
       setDraft(current => current === text ? "" : current); delivered();
     }
   }
+  /** A message leaving now, as the conversation shows it until Pi's own copy arrives. */
+  const onItsWay = (draft: string, shown: string): Outgoing => ({ id: crypto.randomUUID(), session: selected, draft, after: newest(messages), queued: queuedCount(session),
+    ahead: outgoing.filter(entry => entry.session === selected && !arrived(entry, session, messages)).length,
+    message: { id: `outgoing:${crypto.randomUUID()}`, order: Number.MAX_SAFE_INTEGER, revision: 0, role: "user", timestamp: Date.now(), complete: false,
+      blocks: [{ type: "text", text: shown }] } });
+  /** Sends text as the user's message, leaving the message box and its draft alone. Rejects when it did not go. */
+  async function sendText(text: string): Promise<void> {
+    if (!connected || !session?.activation || !["starting", "ready"].includes(session.state)) throw new Error("Open this conversation to send it.");
+    const prompt: PromptCommand = { kind: "prompt", text };
+    const receipt = createSubmission({ activation: session.activation, state: session.state, generation: session.ui?.generation }, await submissionFingerprint(prompt), "steer");
+    const sent = { ...onItsWay("", text), receipt: receipt.id };
+    setOutgoing(list => [...list, sent]);
+    try {
+      const input = await submitWithReceipt(receipt, async () => (await api<{ input: InputStatus }>(`/sessions/${selected}/inputs`, {
+        id: receipt.id, activation: receipt.activation, generation: receipt.generation, command: { ...prompt, behavior: receipt.behavior },
+      })).input, readInput);
+      if (!admittedInput(input)) throw new Error(input.error ?? "This message was cancelled.");
+      if (selectedRef.current === selected) delivered();
+    } catch (error) { setOutgoing(list => list.filter(entry => entry.id !== sent.id)); throw error; }
+  }
   /** Sends the draft; `dictated` text is sent with it without passing through the composer. */
   async function send(delivery: Delivery = deliveryMode, dictated?: string) {
     const shown = draft, text = dictated === undefined ? draft : withDictation(draft, dictated);
@@ -125,10 +145,7 @@ export function useMessageSending({ selected, selectedRef, session, messages, co
       const { modelText } = submissionDraft(localStorage, selected, text, dictated !== undefined);
       // The message shows in the conversation and leaves the box at once; Pi's own copy replaces it when it arrives.
       // The saved draft keeps it until delivery is confirmed.
-      const sent: Outgoing = item = { id: crypto.randomUUID(), session: selected, draft: text, after: newest(messages), queued: queuedCount(session),
-        ahead: outgoing.filter(entry => entry.session === selected && !arrived(entry, session, messages)).length,
-        message: { id: `outgoing:${crypto.randomUUID()}`, order: Number.MAX_SAFE_INTEGER, revision: 0, role: "user", timestamp: Date.now(), complete: false,
-          blocks: [{ type: "text", text: text.trim() || `${fileIds.length} attachment${fileIds.length === 1 ? "" : "s"}` }] } };
+      const sent: Outgoing = item = onItsWay(text, text.trim() || `${fileIds.length} attachment${fileIds.length === 1 ? "" : "s"}`);
       setOutgoing(list => [...list, sent]);
       if (selectedRef.current === selected) { setDraft(current => current === shown ? "" : current); delivered(); }
       const receiptKey = submissionKey(selected);
@@ -193,7 +210,7 @@ export function useMessageSending({ selected, selectedRef, session, messages, co
     }
   }
   /** Messages on their way in the selected conversation, and the receipts of those its pending-message cards would show. */
-  return { send, sending, outgoing: waiting, outgoingReceipts: new Set(waiting.flatMap(item => item.receipt ? [item.receipt] : [])),
+  return { send, sendText, sending, outgoing: waiting, outgoingReceipts: new Set(waiting.flatMap(item => item.receipt ? [item.receipt] : [])),
     /** Whether the saved draft is a message on its way, which the box leaves out. */
     inFlight: (key: string, stored: string) => outgoing.some(item => item.session === key && item.draft === stored) };
 }

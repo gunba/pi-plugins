@@ -19,6 +19,14 @@ function fixture(t) {
 	return { a, b, directory, advance: ms => { time += ms; } };
 }
 
+// 28 Dec 2026: a conversation closed while its computer listed its agents, and the other computers dropped the link.
+test("a conversation that closes while the directory is read is listed once", t => {
+	const { a, b } = fixture(t), session = randomUUID();
+	a.register(session, "owner", "Closing", "", "session", "/closing.jsonl");
+	const read = a.localMembers.bind(a);
+	a.localMembers = () => { const live = read(); b.release(session, "owner"); return live; };
+	assert.deepEqual(a.networkDirectory().map(member => member.session), [session]);
+});
 test("late lifecycle results cannot overwrite a stopped controller's receipt", async t => {
 	const directory = mkdtempSync(join(tmpdir(), "pi-party-controller-test-"));
 	const store = new PartyStore(directory), operations = new PartyOperations(directory);

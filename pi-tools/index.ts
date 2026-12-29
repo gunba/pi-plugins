@@ -51,9 +51,9 @@ Core operations:
 read({path,offset?,limit?,page?}) -> the whole text (PDF and Office too), the lines asked (from 1), or an image; page: a PDF/Office page image; audio: you hear it.
 bash({command,wait?,warn?,progress?}) -> {output,exit_code,truncated,full_output_path?,wall_time_seconds,running?}. After wait s (max 60) it runs on, waking you when done; never add timeout. progress: a command printing progress; warn: s between wakes.
 edit({path,edits:[{oldText,newText}]}) -> text. Each oldText must occur once in the original file; edits must not overlap.
-write({path,content}) -> text. Creates folders; replaces the file: for new files and full rewrites.
+write({path,content}) -> text. Creates folders; replaces the file: for new files or rewrites.
 Common operations:
-ask_user({question,options?:[text],context?,done_when?,wait?,withdraw?}) -> {response,cancelled}: when only Jordan can decide, supply or approve something. done_when: a command that exits 0 when done; wait:false: carry on; the answer wakes you.
+ask_user({question,options?:[text],allowMultiple?,context?,done_when?,wait?,withdraw?}) -> {response,cancelled}: when only Jordan can decide or provide; allowMultiple: tick boxes. done_when: command exiting 0 when done; wait:false: the answer wakes you.
 web_search({goal,queries}) -> {pages,failures}: current facts. web_fetch({urls,goal?,full?}) -> {pages,failures}: read pages and PDFs by URL.
 watch({command?,program?,every?,until?,wake_when?,stop?}): end with a watch to be woken by a command, program, time or change; with every, checks run without you. Never loop to wait.
 Other operations (describeTool(name) gives one's contract):
@@ -86,7 +86,7 @@ const signature = (name: string, parameters: unknown) => {
 };
 /** What each operation is for, in at most 100 characters, worded so agents reach for it at the right moment. */
 const INTROS: Record<string, string> = {
-  show: "Show Jordan a finished result, work to review or a file you changed for him; not routine steps.",
+  show: "Show Jordan a finished result, work to review, a page he can use or a file you changed for him; not routine steps.",
   dashboard: "Any page you serve on this computer for Jordan: Desk runs it, and he opens, starts and stops it there.",
   create_plan: "Before multi-step work: state the objective and steps; a step's detail comes back when you reach it.",
   update_plan: "As you work: mark steps done or change them; pause, resume, complete or block the plan.",

@@ -1,6 +1,7 @@
 import type { WorkerCommand } from "../shared/protocol.ts";
 import type { UiValue } from "../../../pi-ui/index.ts";
 import { CHUNK_BYTES, FILE_COUNT, type UploadCommand } from "../shared/attachments.ts";
+import { PAGE_ANSWER_LIMIT } from "../shared/pages.ts";
 
 export function object(value: unknown): Record<string, unknown> {
 	if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected an object.");
@@ -28,6 +29,9 @@ export function commandFrom(value: unknown): WorkerCommand | UploadCommand {
 		case "file": {
 			const id = string(data.id, 64);
 			if (data.operation === "info") return { kind: "file", id, operation: "info", origin: origin() };
+			if (data.operation === "state") return { kind: "file", id, operation: "state", origin: origin() };
+			if (data.operation === "save") return { kind: "file", id, operation: "save", changes: object(data.changes),
+				...(data.sent === undefined ? {} : { sent: string(data.sent, PAGE_ANSWER_LIMIT) }), origin: origin() };
 			const version = string(data.version, 64);
 			// The Work pane asked for "pages" before it drew Office files itself (client/office-pages.tsx).
 			if (data.operation === "pages") throw new Error("Reload Desk to see this file: it is now drawn in the browser.");

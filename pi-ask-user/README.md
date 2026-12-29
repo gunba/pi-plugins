@@ -23,7 +23,7 @@ Registered tool name: `ask_user`.
 | `question` | `string` | required, except with `withdraw` | The question to ask the user |
 | `context` | `string?` | — | Relevant context summary shown before the question |
 | `options` | `(string | {title, description?})[]?` | `[]` | Multiple-choice options |
-| `allowMultiple` | `boolean?` | `false` | Enable multi-select mode |
+| `allowMultiple` | `boolean?` | `false` | Tick boxes: the user can choose any number of the options, with **Select all** in Desk for three or more |
 | `allowFreeform` | `boolean?` | `true` | Add a freeform response option |
 | `allowComment` | `boolean?` | `false` | Allow an optional comment after a structured choice |
 | `timeout` | `number?` | — | Auto-dismiss after N ms |

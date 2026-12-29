@@ -87,12 +87,18 @@ export class LocalFiles {
 			return this.observe(url.href, cwd, name);
 		} catch { return; }
 	}
+	/** The path a reference was minted for. */
+	path(id: string): string {
+		const grant = this.grants.get(id);
+		if (!grant) throw new ExpiredReference("This file link is no longer available in the message.");
+		return grant.path;
+	}
 	private async opened<T>(path: string, operation: (file: FileHandle) => Promise<T>): Promise<T> {
 		// NONBLOCK prevents a replaced FIFO from hanging open before fstat rejects it.
 		const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
 		try { return await operation(file); } finally { await file.close(); }
 	}
-	async command(command: FileCommand): Promise<unknown> {
+	async command(command: Exclude<FileCommand, { operation: "state" | "save" }>): Promise<unknown> {
 		const grant = this.grants.get(command.id);
 		if (!grant) throw new ExpiredReference("This file link is no longer available in the message.");
 		this.grants.delete(command.id); this.grants.set(command.id, grant);

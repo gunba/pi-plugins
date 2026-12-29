@@ -609,7 +609,8 @@ cancels the request. Questions identify their computer and conversation; input
 errors appear inside the form. Draft answers stay in memory and are scoped to
 their conversation and question. Switching between a comment and a freeform
 answer keeps the same text. Long questions scroll while their answer actions
-stay visible within the viewport.
+stay visible within the viewport. A question with several answers has tick boxes,
+and **Select all** when it lists three options or more.
 
 A question an agent asks without waiting (`ask_user` with `wait: false`) appears the
 same way, but the agent keeps working: the sidebar shows "Question" beside its
@@ -619,6 +620,12 @@ the agent leaves it open. Nor does it keep the conversation from sleeping: close
 sidebar, by the user or to sleep while it waits on watches, the conversation keeps the
 question on screen, in the sidebar and on Home, and answering it reopens the
 conversation and gives the agent the answer. Removing the conversation cancels it.
+
+For more than a list, an agent can show a page in Work with its own controls. The page
+remembers what was done on it, on every device, and shows the answer it would give below
+it; **Send** sends that text to the agent as the user's message. The page works while the
+conversation is open: open one that is closed or asleep first. Agents write these as
+HTML files ([pi-show](../pi-show/README.md#pages-jordan-can-use)).
 
 Type `/` to browse the worker’s installed Pi commands, loaded extension commands,
 templates and skills. Arrow keys select a match, Tab completes it and Escape

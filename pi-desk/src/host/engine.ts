@@ -35,6 +35,8 @@ import type { ReferenceOrigin } from "../shared/references.ts";
 import { installIntegrations } from "./integrations.ts";
 import { Attachments, answerAttachments } from "./attachments.ts";
 import { ArtifactStore } from "../../../pi-output-budget/extensions/artifacts.ts";
+import { pageStateFile } from "../../../pi-show/extensions/page-state.ts";
+import { readPageState, savePageState } from "./pages.ts";
 import type { UiTranscriptSource, UiTranscriptHandle } from "../../../pi-ui/index.ts";
 import { materializeSession } from "./session-storage.ts";
 import { attachOwnership, releaseOwnership, SessionLease, sessionPath } from "../../../pi-session-ownership/lease.ts";
@@ -704,7 +706,12 @@ export class DeskEngine {
 			case "asset": return this.reference(command.id, command.origin, () => this.transcript.getAsset(command.id));
 			case "artifact": return { ...await this.reference(command.id, command.origin,
 				() => this.transcript.artifactPage(command.id, command.offset, command.query)), generation };
-			case "file": return this.reference(command.id, command.origin, () => this.transcript.files.command(command));
+			case "file": return this.reference(command.id, command.origin, () => {
+				if (command.operation !== "state" && command.operation !== "save") return this.transcript.files.command(command);
+				if (!this.runtime) throw new Error("Session is unavailable.");
+				const page = this.transcript.files.path(command.id), file = pageStateFile(getAgentDir(), this.runtime.session.sessionManager.getSessionId(), page);
+				return command.operation === "state" ? readPageState(file) : savePageState(file, page, command.changes, command.sent);
+			});
 		}
 		if (!this.runtime) throw new Error("Session is unavailable.");
 		const session = this.runtime.session;

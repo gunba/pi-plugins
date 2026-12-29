@@ -190,6 +190,11 @@ native work running. Restore trusted deployments and review Google sessions,
 enrolments, browser service workers/site storage and PC credentials before
 reconnecting. Revoking one key alone does not prove an attacker has been removed.
 
-The interface escapes model/tool text and displays HTML/SVG files as text rather
-than executing them. Those controls mitigate browser injection; they do not
-make model instructions or Pi tools safe to run without judgment.
+The interface escapes model/tool text, and file previews display HTML/SVG as text
+rather than executing them. An HTML or SVG file that an agent shows in Work runs in
+a sandboxed frame with an opaque origin and no network. Such a page can ask Desk to
+keep up to 256 KB for it, to open a web link after a click, and to offer an answer,
+which goes to the agent only when the user presses the Send button that Desk draws
+outside the frame under the answer's text. Those controls mitigate browser
+injection; they do not make model instructions or Pi tools safe to run without
+judgment.

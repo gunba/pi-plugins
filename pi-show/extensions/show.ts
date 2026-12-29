@@ -12,6 +12,7 @@ import { SHOWN_ENTRY, type DocumentChange, type Shown, type ShownItem } from "./
 import { restoredParts, updatePart, type PartUpdate } from "./parts.ts";
 import { callDescription, VISIBLE_OPERATIONS } from "../../pi-ui/tool-descriptions.ts";
 import { shownUrl } from "./links.ts";
+import { pageStateFile } from "./page-state.ts";
 
 export type { DocumentChange, Shown, ShownItem };
 
@@ -240,11 +241,16 @@ export default function show(pi: ExtensionAPI) {
 			+ "Live progress costs no model calls: give source {file, pattern:'{done}/{total} {item}'} and have the job append lines such as '12/340 a.txt' to that file. "
 			+ "For JSON lines, give {file, format:'jsonl', fields:{done:'processed', total:'count'}}, naming the job's own fields (item, rate and eta too if it has them). "
 			+ "While the command runs, Desk reads each new line into the spec's state as done, total, item, rate and eta. source:null stops reading.\n"
-			+ "To show a file (HTML or SVG, image, spreadsheet, code) or a link, use items. Limits: 64 parts, 256 elements a part, 128 patch operations a call, 16 sources. More examples: pi-show/README.md.",
+			+ "To show a file (HTML or SVG, image, spreadsheet, code) or a link, use items.\n"
+			+ "An HTML file can be a page Jordan uses, for what ask_user's options can't do: a choice on each row, sliders, sorting. Its script has desk.state (what he did before; {} at first), "
+			+ "desk.save({key: value}) to keep it (null removes a key), desk.onstate = state => {} for changes made on another device, and desk.answer(text) to offer his answer: "
+			+ "Desk shows that text with a Send button that only he can press, and you get it as his message, so end your turn and wait. Call it again as he changes things, with '' while there is nothing to send. "
+			+ "<html class=\"desk\"> gives the page Desk's look and its colours (--bg, --surface, --border, --text, --muted, --accent, --danger). It has no network; https links open in a new tab. Keep it narrow enough for a phone.\n"
+			+ "Limits: 64 parts, 256 elements a part, 128 patch operations a call, 16 sources. More examples: pi-show/README.md.",
 		promptSnippet: "Show Jordan results and changes",
 		parameters: SHOW_PARAMETERS,
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			const base = store(ctx), notes: string[] = [];
+			const base = store(ctx), notes: string[] = [], kept = new Map<string, string>();
 			const parts = restoredParts(ctx.sessionManager.getBranch?.() ?? []);
 			const items = (params.items ?? []).slice(0, 12).map((item): ShownItem => {
 				const shown: ShownItem = {};
@@ -276,7 +282,10 @@ export default function show(pi: ExtensionAPI) {
 								notes.push(`${basename(path)}: Desk found ${missed.length} changed cell${missed.length === 1 ? "" : "s"} you did not list (${shown.unlisted.examples.join(", ")}${missed.length > 5 ? ", …" : ""}).`);
 							}
 						}
-					} else if (HTML.test(path) && current.data && textual(current.data)) shown.kind = "html";
+					} else if (HTML.test(path) && current.data && textual(current.data)) {
+						shown.kind = "html";
+						if (/\bdesk\.save\b/.test(current.data.toString("utf8"))) kept.set(path, pageStateFile(getAgentDir(), ctx.sessionManager.getSessionId(), path));
+					}
 					else if (current.data && textual(current.data)) {
 						shown.kind = "text";
 						const text = current.data.toString("utf8"), first = base.first(path);
@@ -298,7 +307,7 @@ export default function show(pi: ExtensionAPI) {
 			if (update.source) update.source = { ...update.source, file: resolve(ctx.cwd, expand(update.source.file)) };
 			const result = updatePart(parts, params.id ?? _toolCallId.replace(/[^\w.-]/g, "-").slice(0, 100), update, params.items !== undefined ? items : undefined);
 			pi.appendEntry(SHOWN_ENTRY, result);
-			return { content: [{ type: "text", text: [`Shown to Jordan in Desk: ${result.title}.`, ...notes].join("\n") }], details: { show: result }, structuredContent: { id: result.id!, title: result.title, removed: result.remove === true, items: result.items.map(item => ({ ...(item.path ? { file: item.path } : {}), ...(item.url ? { url: item.url } : {}), ...(item.missing ? { missing: true } : {}) })) } };
+			return { content: [{ type: "text", text: [`Shown to Jordan in Desk: ${result.title}.`, ...notes, ...[...kept].map(([path, file]) => `What Jordan does on ${basename(path)} is kept in ${file}.`)].join("\n") }], details: { show: result }, structuredContent: { id: result.id!, title: result.title, removed: result.remove === true, items: result.items.map(item => ({ ...(item.path ? { file: item.path } : {}), ...(item.url ? { url: item.url } : {}), ...(item.missing ? { missing: true } : {}), ...(item.path && kept.has(item.path) ? { kept: kept.get(item.path) } : {}) })) } };
 		},
 	});
 }

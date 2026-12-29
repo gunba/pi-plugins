@@ -15,4 +15,7 @@ export type FileCommand = { kind: "file"; id: string } & (
 	| { operation: "chunk"; version: string; offset: number }
 	| { operation: "open"; version: string }
 	| { operation: "reveal"; version: string }
+	/** What a page the agent shows has kept (shared/pages.ts), and changes to it; sent, the answer Jordan sent from it. */
+	| { operation: "state" }
+	| { operation: "save"; changes: Record<string, unknown>; sent?: string }
 );
