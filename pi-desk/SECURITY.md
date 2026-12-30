@@ -115,6 +115,17 @@ The broker can observe connection metadata, withhold traffic, disconnect peers
 and record ciphertext. It must not also serve the app or hold its publishing
 credentials, the authority's signing key, or access to its private directory.
 
+## Dashboards on other devices
+
+A dashboard answers on its computer's loopback port only. On another device, the app frames a page at the relay's
+origin, where nothing of Desk's is stored, and passes that page's requests over the encrypted channel to the computer,
+whose Desk asks the dashboard. An enrolled browser can so reach the ports of dashboards that are listed and running,
+and no others: the app names the dashboard, and the page gives only a method, path, headers and body.
+
+The page and its service worker come from the relay's server (`dashboard-frame.ts`). They hold no key and see only
+what the open dashboard sends and gets, but a compromised relay server could change them, and so read or act in
+dashboards that are opened away from home. Dashboards share that origin's storage with each other.
+
 ## Storage and local recovery
 
 Native signing keys use platform-protected persistence

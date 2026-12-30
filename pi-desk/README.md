@@ -157,8 +157,8 @@ what each shows and whether it runs. The chosen one opens beside the list. **Sto
 running, also after the computer restarts. When one keeps ending by itself, the page shows its last output. The
 header opens the conversation that set it up, opens the page in a tab, or takes it off the list.
 
-A dashboard is served on its own computer only (127.0.0.1), so it opens in a browser there; from elsewhere, such as a
-phone, it can still be started and stopped. Agents add them with the `dashboard` tool. See
+A dashboard is served on its own computer only (127.0.0.1). A browser there opens it directly; on a phone or another
+computer Desk passes its page's requests over the encrypted connection to that computer. Agents add them with the `dashboard` tool. See
 [Dashboards](../pi-dashboards/README.md).
 
 ## Development
@@ -881,6 +881,13 @@ Desk, in Pi or by another conversation, Desk carries on each turn it stopped wit
 a note to the agent, reopening a sleeping conversation for it. Helpers are not
 carried on: they reported the failure to the agent that started them.
 
+What is stored can't tell whether a sign-in still works: a provider can cancel one days before its stated expiry, as
+when the plan changes. So each computer's Desk asks OpenAI and Anthropic every ten minutes, and when **Model accounts** opens,
+with a request that uses no allowance. One they refuse is renewed at once, also for programs outside Desk that read
+Pi's `auth.json`. When it can't be renewed, **Model accounts** says since when it is refused, the sidebar has **Sign in to …
+again** under that computer, and a phone notice goes out. Other providers' sign-ins are found refused when a conversation's turn stops
+on one.
+
 Sign-in operations have durable receipts. An interrupted or unconfirmed sign-in
 is not restarted automatically. Cancelling an unconfirmed attempt fences its
 operation ID against late admission. Verification codes and pending prompt
@@ -935,7 +942,8 @@ Remote access setup is in [RELAY.md](RELAY.md).
 - `src/host/server.ts`: the host's conversations, their workers, inputs and saved references, and its lifecycle.
 - `src/host/host-http.ts`: local HTTP server, process controls and pairing; `host-api.ts` and `session-routes.ts`: the app's API.
 - `src/host/host-events.ts`: change delivery to browsers and the reconnectable event stream.
-- `src/host/dashboards.ts`: keeps the pages that agents serve running, and lists them.
+- `src/host/dashboards.ts`: keeps the pages that agents serve running, and lists them; `dashboard-frame.ts` and `dashboard-request.ts`: show one on another device.
+- `src/host/sign-in-checks.ts`: asks providers whether they accept the stored sign-ins, and renews one they refuse.
 - `src/host/host-updates.ts`: update checks, automatic host updates and conversation restarts.
 - `src/host/account-connection.ts`: workspace identity, relay and the agent network to other computers.
 - `src/host/agent-operations.ts` and `conversation-moves.ts`: agents' requests of this computer, and moving conversations.

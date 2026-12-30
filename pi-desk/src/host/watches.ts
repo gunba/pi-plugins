@@ -93,6 +93,13 @@ function summary(spec: WatchSpec): { title: string; detail: string } {
 		...spec.mode === "change" && spec.every ? [`every ${interval(spec.every)}`] : [], ...spec.wakeWhen ? [`wakes it when ${short(spec.wakeWhen, 200)}`] : [],
 		...spec.keep ? ["keeps reporting"] : []].join(" · ") };
 }
+/** What wakes the agent of a watch that isn't for a time, to follow "Wakes". */
+function conditionOf(spec: WatchSpec): string | undefined {
+	if (spec.mode === "time") return undefined;
+	const when = spec.wakeWhen?.trim().replace(/[.\s]+$/, "");
+	if (when) return fit(`when ${when}${spec.mode === "output" ? ", or it finishes" : ""}`, 400);
+	return spec.mode === "change" ? "when the result changes" : spec.bash || spec.quiet ? "when it finishes" : "when it prints something, or finishes";
+}
 /** A re-run watch's latest output and since when it shows that, so a quiet watch can be seen to work. */
 function readingOf(spec: WatchSpec): WatchRecord["reading"] {
 	if (!spec.change) return undefined;
@@ -477,9 +484,10 @@ export class WatchService {
 		const names = new Map(this.host.computers().map(computer => [computer.id, computer.name])), unread = this.store.unread();
 		return rows.map(row => {
 			const spec = { ...row.spec, id: row.name }, triggers = triggersOf(row), last = triggers?.last.at(-1)?.at;
-			return { id: row.id, name: row.name, agent: this.host.label(row.agent, row.home || undefined), ...(row.home ? { home: names.get(row.home) ?? row.home } : {}),
+			return { id: row.id, name: row.name, agent: this.host.label(row.agent, row.home || undefined), ...(row.home ? { home: names.get(row.home) ?? row.home } : { session: row.agent }),
 				...(row.runs ? { runs: names.get(row.runs) ?? row.spec.computer } : {}), ...summary(spec), state: row.state, created: row.created,
-				...(spec.mode === "time" ? { at: spec.at } : {}), ...(spec.bash ? { background: true as const } : {}),
+				...(spec.mode === "time" ? { at: spec.at } : { condition: conditionOf(spec), ...(spec.every ? { every: spec.every } : {}), ...(spec.expires ? { expires: spec.expires } : {}) }),
+				...(spec.bash ? { background: true as const } : {}),
 				...(triggers ? { triggered: { ...(triggers.times !== undefined ? { times: triggers.times } : {}), ...(last !== undefined ? { last } : {}) } } : {}),
 				...(unread.has(row.id) ? { unread: true as const } : {}) };
 		});

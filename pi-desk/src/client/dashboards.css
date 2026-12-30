@@ -19,7 +19,10 @@
 /* A hollow square would look like a checkbox. */
 .dashboards :is(.dashboard-power, .dashboard-power:hover) .ui-icon { fill:currentColor; }
 .dashboard-view { flex:1; min-width:0; display:flex; flex-direction:column; }
-.dashboard-view > iframe { flex:1; width:100%; border:0; }
+.dashboard-view iframe { flex:1; width:100%; border:0; }
+.dashboard-remote { flex:1; min-height:0; display:flex; flex-direction:column; position:relative; }
+.dashboard-remote > .dashboard-off { position:absolute; inset:0; }
+.dashboard-remote > iframe.pending { visibility:hidden; }
 .dashboard-heading { flex:1; min-width:0; display:flex; align-items:baseline; gap:12px; }
 .dashboard-heading strong { flex:none; font-size:14px; font-weight:550; }
 .dashboard-heading span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); font-size:12px; }
@@ -31,4 +34,9 @@
 @media (max-width: 760px) {
   .dashboard-list { width:100%; border-right:0; }
   .dashboard-row > .icon-button { width:44px; height:44px; }
+  .dashboard-row > .dashboard-name { min-height:44px; }
+  dialog.dashboard-view { position:fixed; inset:var(--surface-top, 0) 0 auto; width:100%; max-width:none; height:var(--surface-height, 100dvh); max-height:none; margin:0; padding:0; border:0; background:var(--bg); }
+  dialog.dashboard-view:not([open]) { display:none; }
+  .dashboard-view > .topbar { padding:0 8px; }
+  .dashboard-heading strong { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; outline:0; }
 }

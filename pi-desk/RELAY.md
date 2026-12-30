@@ -99,7 +99,8 @@ relay.example.com {
 ```
 
 Preserve Host, Origin and `X-Pi-Desk-App-Origin`, and support WebSocket upgrades.
-The broker serves `/health` and routing, not application files or redirects.
+The broker serves `/health`, routing and the page that frames a dashboard on another device
+(`/.desk/`, `src/host/dashboard-frame.ts`), not application files or redirects.
 Its health response includes release/API information. An outage disconnects
 browsers without stopping PC workers. Host-to-host party channels have a separate
 signed purpose and authority membership lease; they do not expose browser control

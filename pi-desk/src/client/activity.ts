@@ -1,4 +1,5 @@
 import { HOUR_MINUTE, localDate, localDateTime, localTime } from "./local-format.ts";
+import type { RefusedSignIn } from "../shared/logins.ts";
 import type { SessionView } from "../shared/protocol.ts";
 import { asksInBackground, openQuestions } from "../shared/attention.ts";
 import { agentInventory } from "./agent-inventory.ts";
@@ -41,6 +42,9 @@ export function wakeLabel(at: number, now = Date.now()): string {
 	if (new Date(at).toDateString() === new Date(now).toDateString()) return `Wakes ${time}`;
 	return `Wakes ${localDate(at, at - now < 6 * 86_400_000 ? { weekday: "short" } : { day: "numeric", month: "short" })} ${time}`;
 }
+/** Since when a provider refuses a stored sign-in: "Refused since 11:14", with the day when that isn't today. */
+export const refusedSince = (refusal: RefusedSignIn) => `Refused since ${new Date(refusal.at).toDateString() === new Date().toDateString() ? localTime(refusal.at, HOUR_MINUTE)
+	: localDateTime(refusal.at, { weekday: "short", day: "numeric", month: "short", ...HOUR_MINUTE })}`;
 /** States in which a pending wake says more than the activity itself. */
 export const showsWake = (state: string) => ["idle", "ready", "sleeping", "closed", "interrupted"].includes(state);
 

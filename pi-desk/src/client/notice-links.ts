@@ -15,7 +15,7 @@ const WAIT_MS = 60_000;
  * Desk while the conversation sleeps. The home-screen shortcuts (manifest) open the
  * Home the same way, with ?open=.
  */
-export function useNoticeLinks(sessions: readonly SessionView[] | undefined, open: (key: string) => void): void {
+export function useNoticeLinks(sessions: readonly SessionView[] | undefined, open: (key: string) => void, accounts: (computer: string, provider: string) => void): void {
 	const [notice, setNotice] = useState<Notice>();
 	useEffect(() => {
 		const take = (value: unknown) => {
@@ -33,6 +33,9 @@ export function useNoticeLinks(sessions: readonly SessionView[] | undefined, ope
 	useEffect(() => {
 		if (!notice?.session) return;
 		if (Date.now() - notice.at > WAIT_MS) { setNotice(undefined); return; }
+		// A refused sign-in's notice (host phone-notices.ts) names its computer and provider.
+		const [kind, computer, provider] = notice.session.split(":");
+		if (kind === "accounts" && computer && provider) { if (sessions) { accounts(computer, provider); setNotice(undefined); } return; }
 		if (notice.session === "home") { open("home"); setNotice(undefined); return; }
 		const target = sessions?.find(session => session.key === notice.session);
 		if (!target) return;

@@ -14,4 +14,6 @@ export interface SignIn {
 	device?: { code: string; expires?: number };
 	prompt?: { id: string; kind: "select" | "text" | "manual_code" | "secret"; message: string; placeholder?: string; options?: { id: string; label: string; description?: string }[] };
 }
+/** A stored sign-in that its provider refuses, though it may state a later expiry: since when, and what the provider said. */
+export interface RefusedSignIn { provider: string; name: string; at: number; error: string }
 export interface LoginsSnapshot { providers: LoginProvider[]; signIns: SignIn[] }

@@ -33,6 +33,8 @@ import { liveSupervisor } from "./login-supervisor.ts";
 import { Presence } from "./presence.ts";
 import { lastReply, PhoneNotices } from "./phone-notices.ts";
 import { credentialStamp, failedSignIn, signedInNote } from "./sign-ins.ts";
+import { SignInChecks } from "./sign-in-checks.ts";
+import type { RefusedSignIn } from "../shared/logins.ts";
 import type { UpdateCheckpoint } from "../shared/checkpoint.ts";
 import { Attachments } from "./attachments.ts";
 import { assertRuntimeHost, selectedRuntime } from "../../manage/installation.ts";
@@ -103,6 +105,7 @@ export class DeskHost {
 	private pictures?: Pictures;
 	private dictation?: Dictation;
 	private dashboards?: Dashboards;
+	private signInChecks?: SignInChecks;
 	private githubProxy?: GitHubProxy;
 	private remoteDesktop?: RemoteDesktopHost;
 	private remoteDesktopBridge?: RemoteDesktopBridge;
@@ -188,6 +191,7 @@ export class DeskHost {
 			},
 			remoteDesktop: sink => this.remoteDesktop ? this.remoteDesktop.attachViewer(sink, "relay") : (sink.close(), () => {}) });
 		this.notices = new PhoneNotices({ directory: () => this.directory, computer: () => this.account.identity?.device.id,
+			refused: () => this.signInChecks?.complete ? [...this.signInChecks.refused.values()] : undefined,
 			send: async notice => { await this.account.identity?.notify(notice); } });
 		this.events.watch(event => this.notices.observe(event));
 		let workSignature = "";
@@ -197,7 +201,7 @@ export class DeskHost {
 			if (signature !== workSignature) { workSignature = signature; this.account.network?.flush(); }
 		});
 		this.efficiency = new EfficiencyReports({ agentDir: this.options.agentDir, sessionDir: this.options.sessionDir, directory: () => this.directory, closing: () => this.closing });
-		this.api = new HostApi(this.core, { access: () => this.access, runtimeHome: () => this.runtimeHome, logins: () => this.logins, home: () => this.home,
+		this.api = new HostApi(this.core, { access: () => this.access, runtimeHome: () => this.runtimeHome, logins: () => this.logins, signInChecks: () => this.signInChecks, home: () => this.home,
 			dictation: () => this.dictation, folders: () => this.folders!, saved: () => this.saved!, teleport: () => this.teleport, search: () => this.search,
 			account: this.account, agents: this.agents, moves: this.moves, updates: this.updates, efficiency: this.efficiency, events: this.events,
 			presence: () => this.presence, watches: () => this.watches, pictures: () => this.pictures, dashboards: () => this.dashboards, githubProxy: () => this.githubProxy,
@@ -299,6 +303,9 @@ export class DeskHost {
 				this.dashboards = new Dashboards(this.options.agentDir, () => { if (!this.closing) this.events.emit({ type: "state", state: this.state() }); });
 				this.dashboards.start();
 			} catch (error) { console.error("Desk can't run dashboards:", error instanceof Error ? error.message : String(error)); }
+			this.signInChecks = new SignInChecks({ agentDir: this.options.agentDir, name: provider => this.providerName(provider), changed: () => this.signInsChanged() });
+			// Only an installed Desk asks the providers (not tests or development).
+			if (process.env.PI_DESK_RUNTIME) this.signInChecks.start();
 			try { this.pictures = new Pictures(this.core); this.pictures.start(); }
 			catch (error) { console.error("Desk can't draw banners:", error instanceof Error ? error.message : String(error)); }
 			this.home = new Home(this.core,
@@ -423,9 +430,21 @@ export class DeskHost {
 			...(this.settingsSync?.last ? { settingsSync: this.settingsSync.last } : {}),
 			...(this.teleport ? { teleport: { ...this.teleport.settings, copies: this.moves.keptCopies() } } : {}),
 			...(this.watches ? { watches: this.watches.list() } : {}), groups: this.groups, ...(this.dashboards ? { dashboards: this.dashboards.list } : {}),
+			refusedSignIns: this.refusedSignIns(),
 			...(this.githubProxy ? { githubProxy: this.githubProxy.view } : {}),
 			...(this.remoteDesktop ? { remoteDesktop: this.remoteDesktop.view } : {}) };
 	}
+
+	/** Sign-ins that their providers refuse: found by asking, or by a conversation's turn that stopped on one. */
+	private refusedSignIns(): RefusedSignIn[] {
+		const found = new Map(this.signInChecks?.refused);
+		for (const { view } of this.sessions.values()) if (view.signIn && !found.has(view.signIn.provider)) {
+			const { provider, name, at, error } = view.signIn;
+			found.set(provider, { provider, name, at, error: error.slice(0, 300) });
+		}
+		return [...found.values()];
+	}
+	private signInsChanged(): void { if (!this.closing) this.events.emit({ type: "state", state: this.state() }); }
 
 	/** The user's groups. Each is a file that this Desk, an agent or the mirror from another computer writes, so the folder is watched. */
 	private groups: string[] = [];
@@ -637,7 +656,9 @@ export class DeskHost {
 		// One asleep again by now still counts; one removed or moved away doesn't.
 		if (provider && (!isOpenSession(view) || view.moved)) return;
 		managed.view = { ...view, signIn: provider ? { provider, name: name!, error: reply!.error!, at: reply!.at ?? Date.now(), stamp: stamp ?? "unknown" } : undefined };
-		this.events.emit({ type: "session", session: managed.view }); this.persistEvent(true);
+		this.events.emit({ type: "session", session: managed.view }); this.persistEvent(true); this.signInsChanged();
+		// One the provider refused before its expiry may only need renewing, and then the turn carries on by itself.
+		if (provider && process.env.PI_DESK_RUNTIME) void this.signInChecks?.check(true);
 	}
 	/** Brings up to date how many messages the user has written in a conversation, and when the last was. Read from its file, as above. */
 	private async countWritten(managed: ManagedSession): Promise<void> {
@@ -676,7 +697,7 @@ export class DeskHost {
 			if (managed.worker && (view.state !== "ready" || view.controls?.some(control => control.kind === "close" && control.state === "running")) && !running) continue;
 			managed.signInCheck = (managed.signInCheck ?? 0) + 1;
 			managed.view = { ...view, signIn: undefined };
-			this.events.emit({ type: "session", session: managed.view }); this.persistEvent(true);
+			this.events.emit({ type: "session", session: managed.view }); this.persistEvent(true); this.signInsChanged();
 			// Someone has carried it on already, or it isn't Desk's to carry on.
 			if (running || view.createdBy || view.moved || !view.file) continue;
 			const text = signedInNote(failure), failed = (error: unknown) =>
@@ -1236,6 +1257,7 @@ export class DeskHost {
 		for (const cancel of this.startupWaits) cancel();
 		const errors: unknown[] = [];
 		try { await this.logins?.close(); } catch (error) { errors.push(error); }
+		try { await this.signInChecks?.close(); } catch (error) { errors.push(error); }
 		try { this.persist(true); } catch (error) { errors.push(error); }
 		clearInterval(this.heartbeat); clearInterval(this.stalls); this.packageUpdates?.close(); this.presence?.close();
 		this.updates.close();

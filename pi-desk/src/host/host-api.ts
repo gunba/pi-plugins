@@ -33,6 +33,7 @@ import type { Presence } from "./presence.ts";
 import type { RemoteAccess } from "./relay-connector.ts";
 import { CatalogChanged, type SavedSessionIndex } from "./saved-sessions.ts";
 import { sessionRoute } from "./session-routes.ts";
+import type { SignInChecks } from "./sign-in-checks.ts";
 import type { Teleport } from "./teleport.ts";
 import type { WatchService } from "./watches.ts";
 import { ReceiptConflict, StaleGeneration, WorkerConnectionError } from "./worker-errors.ts";
@@ -41,6 +42,7 @@ interface ApiHost {
 	access(): AccessStore;
 	runtimeHome(): string | undefined;
 	logins(): Logins | undefined;
+	signInChecks?(): SignInChecks | undefined;
 	home(): Home | undefined;
 	dictation(): Dictation | undefined;
 	folders(): Folders;
@@ -124,7 +126,11 @@ export class HostApi {
 
 	/** Pi's logins and the workspace's other computers: moving conversations and keeping copies. */
 	private async workspace(url: URL, request: ApiRequest, data: Record<string, unknown>): Promise<ApiResponse | undefined> {
-		if (url.pathname === "/api/logins" && request.method === "GET") return reply(await this.host.logins()!.snapshot());
+		if (url.pathname === "/api/logins" && request.method === "GET") {
+			// What it finds reaches the app with the computer's state.
+			if (process.env.PI_DESK_RUNTIME) void this.host.signInChecks?.()?.check();
+			return reply(await this.host.logins()!.snapshot());
+		}
 		if (url.pathname === "/api/models" && request.method === "GET") return reply({ models: await this.host.logins()!.availableModels() });
 		if (url.pathname === "/api/logins/sign-out" && request.method === "POST") return reply(await this.host.logins()!.signOut(string(data.provider, 200)));
 		if (url.pathname === "/api/teleport/recover" && request.method === "POST")
@@ -190,6 +196,13 @@ export class HostApi {
 			if (!watches) return reply({ error: "Desk isn't running watches on this computer." }, 503);
 			watches.stop(watch[1]!);
 			return reply({ stopping: true });
+		}
+		if (url.pathname === "/api/dashboards/request" && request.method === "POST") {
+			const dashboards = this.host.dashboards?.();
+			if (!dashboards) return reply({ error: "Desk isn't running dashboards on this computer." }, 503);
+			if (!data.headers || typeof data.headers !== "object" || Array.isArray(data.headers)) return reply({ error: "Invalid dashboard request." }, 400);
+			return reply(await dashboards.request(string(data.key, 200), { method: string(data.method, 10), path: string(data.path, 8_000), headers: data.headers as Record<string, string>,
+				...(data.body === undefined ? {} : { body: string(data.body, 1_000_000) }) }));
 		}
 		if (url.pathname === "/api/dashboards" && request.method === "POST") {
 			const dashboards = this.host.dashboards?.(), action = string(data.action, 10);

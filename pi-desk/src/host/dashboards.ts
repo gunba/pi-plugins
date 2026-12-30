@@ -1,6 +1,7 @@
 import { mkdirSync, watch, type FSWatcher } from "node:fs";
 import { address, answers, dashboardFolders, dashboards, ending, launchDashboard, removeDashboard, running, startDashboard, stopDashboard, trimLog } from "../../../pi-dashboards/store.ts";
-import type { DashboardView } from "../shared/dashboards.ts";
+import type { DashboardAnswer, DashboardRequest, DashboardView } from "../shared/dashboards.ts";
+import { requestDashboard } from "./dashboard-request.ts";
 
 /** One that ends by itself is started again at once, then after this long, and twice as long each time, up to this many starts in a row. */
 const WAIT_MS = 2_000, STARTS = 5;
@@ -95,6 +96,13 @@ export class Dashboards {
 		this.starts.delete(key);
 		try { await ACTIONS[action](this.agentDir, key); }
 		finally { this.look(); }
+	}
+
+	/** Answers a dashboard's page open on another device; only for one listed here that runs. */
+	async request(key: string, request: DashboardRequest): Promise<DashboardAnswer> {
+		const item = this.list.find(item => item.key === key);
+		if (item?.state !== "running") throw new Error("This dashboard isn't running.");
+		return requestDashboard(Number(new URL(item.url).port), request);
 	}
 
 	close(): void {

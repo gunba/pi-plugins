@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import type { LoginsSnapshot, ProviderAuthType, SignIn } from "../shared/logins.ts";
+import type { LoginsSnapshot, ProviderAuthType, RefusedSignIn, SignIn } from "../shared/logins.ts";
+import { refusedSince } from "./activity.ts";
 import { api } from "./connection.ts";
 import { Icon, ProviderIcon } from "./icons.tsx";
 import { Row } from "./settings-row.tsx";
@@ -8,7 +9,7 @@ const pending = (operation: SignIn) => ["starting", "waiting"].includes(operatio
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 /** Pi's own logins on one computer: one per provider, shared by every conversation there and by terminal Pi. */
-export function LoginsPanel({ computer, connected, provider: hint }: { computer?: string; connected: boolean; provider?: string }) {
+export function LoginsPanel({ computer, connected, provider: hint, refused = [] }: { computer?: string; connected: boolean; provider?: string; refused?: RefusedSignIn[] }) {
 	const [snapshot, setSnapshot] = useState<LoginsSnapshot>();
 	const [choice, setChoice] = useState(hint ?? ""), [method, setMethod] = useState<ProviderAuthType>("oauth");
 	const [error, setError] = useState(""), [working, setWorking] = useState(false), [started, setStarted] = useState<string>();
@@ -44,20 +45,21 @@ export function LoginsPanel({ computer, connected, provider: hint }: { computer?
 	const locked = !connected || working || !!current || !!started;
 	return <section className="settings-group">
 		{!snapshot ? <Row label="Logins"><span className="muted">{!connected ? "Disconnected" : error || "Loading…"}</span></Row> : <>
-			{signedIn.map(provider => <details className="login-provider" key={provider.id} open={hint === provider.id}>
+			{signedIn.map(provider => { const refusal = refused.find(item => item.provider === provider.id); return <details className="login-provider" key={provider.id} open={hint === provider.id || !!refusal}>
 				<summary>
 					<ProviderIcon id={provider.id} title={provider.name} />
 					<span><strong>{provider.name}</strong>
-						<small>{provider.signedIn!.identity?.replace(/ · Account [0-9a-f-]{36}$/, "") ?? (provider.signedIn!.type === "api_key" ? "API key" : "Signed in")}</small></span>
+						<small>{provider.signedIn!.identity?.replace(/ · Account [0-9a-f-]{36}$/, "") ?? (provider.signedIn!.type === "api_key" ? "API key" : "Signed in")}</small>
+						{refusal && <small className="error-text" role="alert">{refusedSince(refusal)}: “{refusal.error}”</small>}</span>
 					<Icon name="chevron" />
 				</summary>
 				<div className="settings-actions">
-					{provider.types.includes(provider.signedIn!.type) && <button disabled={locked} onClick={() => void signIn(provider.id, provider.signedIn!.type)}>
+					{provider.types.includes(provider.signedIn!.type) && <button className={refusal ? "primary" : undefined} disabled={locked} onClick={() => void signIn(provider.id, provider.signedIn!.type)}>
 						{provider.signedIn!.type === "api_key" ? "Replace API key" : "Sign in again"}</button>}
 					<button className="danger-action" disabled={locked} onClick={() => void run(() => api("/logins/sign-out", { provider: provider.id }, computer))}>
 						{provider.signedIn!.type === "api_key" ? "Remove API key" : "Sign out"}</button>
 				</div>
-			</details>)}
+			</details>; })}
 			{!!others.length && <Row label={"Add provider"}>
 				<form className="settings-inline-form" onSubmit={event => { event.preventDefault(); if (chosen && type) void signIn(chosen.id, type); }}>
 					<select aria-label="Provider" value={chosen?.id ?? ""} disabled={locked} onChange={event => { setChoice(event.target.value); setMethod("oauth"); }}>

@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 import { MAX_WIRE, validId, newSecret, PROTOCOL_VERSION } from "../shared/secure-channel.ts";
 import { remoteOrigins } from "../shared/relay-protocol.ts";
+import { dashboardFrame } from "./dashboard-frame.ts";
 import { securityHeaders } from "./static.ts";
 import { parseArgs } from "node:util";
 import { MINIMUM_NODE, RELEASE, supportsNode } from "../shared/release.ts";
@@ -59,6 +60,10 @@ export class RelayServer {
 		if (!url) { response.writeHead(400); response.end(); return; }
 		const path = url.pathname;
 		if (request.method !== "GET") { response.writeHead(403); response.end(); return; }
+		const frame = dashboardFrame(path, this.appOrigin);
+		if (frame) {
+			response.removeHeader("Content-Security-Policy"); response.writeHead(200, frame.headers); response.end(frame.body); return;
+		}
 		if (path === "/health") {
 			response.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
 			response.end(JSON.stringify({ status: "ok", appOrigin: this.appOrigin, ...RELEASE }));

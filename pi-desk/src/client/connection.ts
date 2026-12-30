@@ -40,7 +40,7 @@ function workspace(): WorkspaceState {
 			id, name: remote.device.name, cwd: remote.state?.cwd ?? "", connected: remote.client.connected, connection: remote.client.state, loaded: !!remote.state,
 			latency: remote.client.latency, direct: remote.client.direct,
 			platform: remote.state?.platform, epoch: remote.epoch, error: remote.client.error, relay: remote.state?.relay,
-			release: remote.state?.release, operator: remote.state?.operator, groups: remote.state?.groups, dashboards: remote.state?.dashboards, updates: remote.state?.updates, storageError: remote.state?.storageError, parties: remote.state?.parties, dictation: remote.state?.dictation, cacheCompaction: remote.state?.cacheCompaction, settingsSync: remote.state?.settingsSync, teleport: remote.state?.teleport, watches: remote.state?.watches, githubProxy: remote.state?.githubProxy, remoteDesktop: remote.state?.remoteDesktop, diagnostics: remote.client.diagnostics,
+			release: remote.state?.release, operator: remote.state?.operator, groups: remote.state?.groups, dashboards: remote.state?.dashboards, updates: remote.state?.updates, storageError: remote.state?.storageError, parties: remote.state?.parties, dictation: remote.state?.dictation, cacheCompaction: remote.state?.cacheCompaction, settingsSync: remote.state?.settingsSync, teleport: remote.state?.teleport, watches: remote.state?.watches, refusedSignIns: remote.state?.refusedSignIns, githubProxy: remote.state?.githubProxy, remoteDesktop: remote.state?.remoteDesktop, diagnostics: remote.client.diagnostics,
 			presence: { online: remote.device.online, seen: remote.device.seen, checked: remote.checked },
 		})).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
 	};
@@ -184,6 +184,8 @@ export function computerHere(): { id: string; name: string } | null | undefined 
 	for (const [id, remote] of remotes) if (remote.client.direct) return { id, name: remote.device.name };
 	return null;
 }
+/** Where a dashboard of another computer is framed: the relay's site, apart from Desk's own (host dashboard-frame.ts). None without an account. */
+export const dashboardSite = (): string | undefined => account?.config.relayOrigin;
 export function fileComputerName(session: string): string | undefined {
 	const computer = /^([a-f0-9-]{36}):/.exec(session)?.[1];
 	return computer ? remotes.get(computer)?.device.name : undefined;

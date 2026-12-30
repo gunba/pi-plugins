@@ -21,7 +21,8 @@ export default function dashboardTool(pi: ExtensionAPI): void {
 		description: "Any web page or app you serve on this computer for Jordan goes in Desk's Dashboards, where he opens, starts and stops it. "
 			+ "Desk runs its command, and starts it again after a crash or a restart of the computer: don't make a service or background command for it. "
 			+ "add makes one, or changes the one of that name, and starts it. start also restarts one that runs, for when you changed its code. "
-			+ "list gives each one's address, state and log. It opens in a frame inside Desk: links to other sites need target=_blank, and alert, confirm and prompt don't work there.",
+			+ "list gives each one's address, state and log. It opens in a frame inside Desk: links to other sites need target=_blank, and alert, confirm and prompt don't work there. "
+			+ "He also opens it on his phone, where Desk passes its requests on: make it fit a narrow screen, and have it ask for news with fetch, as EventSource and WebSocket don't work there.",
 		parameters: Parameters,
 		executionMode: "sequential",
 		async execute(_id, params, _signal, _update, ctx) {

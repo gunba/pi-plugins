@@ -6,6 +6,8 @@ export interface WatchSummary {
 	name: string;
 	/** The agent it wakes, as this computer names it. */
 	agent: string;
+	/** The agent's native id (SessionView.agentId), when it is on this computer. */
+	session?: string;
 	/** The agent's computer, when it is another. */
 	home?: string;
 	/** The computer running it, when it is another: an agent here asked for it there. */
@@ -19,6 +21,12 @@ export interface WatchSummary {
 	created: number;
 	/** A time watch's time, which the app shows in its own time zone. */
 	at?: number;
+	/** What else wakes its agent, to follow "Wakes": "when it finishes"; absent for a time watch. */
+	condition?: string;
+	/** How often it checks, in seconds, when it runs again and again. */
+	every?: number;
+	/** When it ends and wakes its agent whatever it has found by then. */
+	expires?: number;
 	/** A `bash` command that outlived its call's wait, followed to its end. */
 	background?: true;
 	/**

@@ -36,5 +36,18 @@ A dashboard shares Desk's part of the processor and memory with the agents' comm
 such as a console that acts in a game, takes a part of its own: put `systemd-run --user --scope --quiet --collect` before
 its command (Linux).
 
-Each computer has its own list. Desk's page shows the lists of all of them, and can start and stop any, but a page on
-127.0.0.1 opens only in a browser on its own computer. Chrome asks once there whether Desk's site may reach that computer.
+Each computer has its own list. Desk's page shows the lists of all of them, and can open, start and stop any. In a browser
+on its own computer a dashboard is framed at its address on 127.0.0.1; Chrome asks once there whether Desk's site may reach
+that computer.
+
+## On a phone, or another computer
+
+There Desk passes the page's requests on (`pi-desk/src/host/dashboard-frame.ts` says how), and the dashboard's server gets
+them as if its page at home had made them: the same addresses, `Host` and `Origin`. What differs:
+
+- `EventSource` and `WebSocket` don't work: poll with `fetch`.
+- An answer can be 20 MB at most, and a request's body about 750 KB.
+- Cookies the server sets are not kept.
+- All dashboards share one `localStorage` on that device, so give keys a name of their own.
+- Links to the dashboard's own pages can't open in a new tab.
+- Every load fetches every file again, over the phone's connection.

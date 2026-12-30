@@ -6,6 +6,7 @@ import type { PushNotice } from "../account/push.ts";
 import type { HostEvent, SessionView } from "../shared/protocol.ts";
 import type { UiAnswer } from "../../../pi-ui/index.ts";
 import { openQuestions, questionKey } from "../shared/attention.ts";
+import type { RefusedSignIn } from "../shared/logins.ts";
 import { failedSignIn, type SignInFailure } from "./sign-ins.ts";
 import { publishFileSync } from "./file-publication.ts";
 
@@ -15,6 +16,8 @@ interface NoticeHost {
 	/** This computer's id in the account workspace, which the app prefixes to its conversation keys. */
 	computer(): string | undefined;
 	send(notice: PushNotice): Promise<unknown>;
+	/** Sign-ins that Desk found refused by asking their providers (sign-in-checks.ts); undefined until it has asked. */
+	refused?(): RefusedSignIn[] | undefined;
 }
 
 const TAIL = 256 * 1024;
@@ -153,7 +156,16 @@ export class PhoneNotices {
 			this.send({ title: `Sign in again to ${failure.name} on ${hostname()}`, body: excerpt(`${name(view)} stopped: ${failure.error}`),
 				tag: `signin:${this.host.computer()}:${failure.provider}`, session: view.home ? "home" : this.key(view), urgency: "high" });
 		}
-		if (this.whole) for (const id of sent.keys()) if (id.startsWith("signin:") && !failing.has(id)) { sent.delete(id); changed = true; }
+		const refused = this.host.refused ? this.host.refused() : [];
+		for (const { provider, name, error } of refused ?? []) {
+			const id = `signin:${provider}`;
+			failing.add(id);
+			if (sent.has(id)) continue;
+			sent.set(id, Date.now()); changed = true;
+			this.send({ title: `Sign in again to ${name} on ${hostname()}`, body: excerpt(`${name} no longer accepts this computer's sign-in: ${error}`),
+				tag: `signin:${this.host.computer()}:${provider}`, session: `accounts:${this.host.computer()}:${provider}`, urgency: "high" });
+		}
+		if (this.whole && refused) for (const id of sent.keys()) if (id.startsWith("signin:") && !failing.has(id)) { sent.delete(id); changed = true; }
 		if (changed) this.save(directory, sent);
 	}
 	private question(view: SessionView, interaction: string, question: string, form: Form): void {

@@ -1,7 +1,7 @@
 import { localDateTime } from "./local-format.ts";
 import { useEffect, useState } from "react";
 import { api } from "./connection.ts";
-import { needsUser, rowStatus, sidebarGroup } from "./activity.ts";
+import { needsUser, refusedSince, rowStatus, sidebarGroup } from "./activity.ts";
 import { useAppUpdate } from "./app-update.ts";
 import { CloseConversationButton } from "./close-conversation.tsx";
 import { openRemoteDesktop } from "./computers.tsx";
@@ -75,7 +75,7 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
   selected: string; sending: boolean;
   /** Shows a conversation or Home. */
   select: (key: string) => void;
-  newConversation: (computer?: string, folder?: string, model?: ModelChoice, group?: string) => void; resume: () => void; openSettings: (section: string, key?: string) => void;
+  newConversation: (computer?: string, folder?: string, model?: ModelChoice, group?: string) => void; resume: () => void; openSettings: (section: string, key?: string, provider?: string, computer?: string) => void;
   move: (request: MoveRequest) => void; report: (error: string) => void;
   /** Conversations on their way to a computer, by that computer's id. */
   moves: { id: string; title: string; computer: string; recovery: boolean }[];
@@ -101,7 +101,7 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
   // Conversations waiting for a watch or timer, and closed ones, each fold under a heading per computer unless shown.
   const [waitingShown, toggleWaiting] = useComputerSet("pi-desk-resting-shown");
   const [closedRowsShown, toggleClosedRows] = useComputerSet("pi-desk-closed-shown");
-  const computers = host.computers ?? [{ id: undefined, name: host.name, platform: host.platform, connected, updates: host.updates, storageError: host.storageError,
+  const computers = host.computers ?? [{ id: undefined, name: host.name, platform: host.platform, connected, updates: host.updates, storageError: host.storageError, refusedSignIns: host.refusedSignIns,
     connection: connected ? "connected" as const : "reconnecting" as const, parties: host.parties, release: host.release, remoteDesktop: host.remoteDesktop }];
   // The filter: one group's conversations, or all of them. A group that is gone is no filter.
   const [filter, setFilter] = useState(() => localStorage.getItem("pi-desk-group") ?? "");
@@ -215,6 +215,8 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
       {computer.storageError && <details className="computer-storage-error"><summary><Icon name="warning" />Session save delayed</summary>
         <p>{computer.storageError}</p><button disabled={!computer.connected} onClick={() => void api("/storage/retry", {}, computer.id).catch(error => console.error("Catalog retry failed:", error))}>Retry saving</button>
       </details>}
+      {computer.refusedSignIns?.map(item => <button key={item.provider} className="sidebar-update sign-in-refused" title={`${refusedSince(item)}: ${item.error}`}
+        onClick={() => openSettings("accounts", undefined, item.provider, computer.id)}><Icon name="warning" /><span>Sign in to {item.name} again</span></button>)}
       {(computer.updates?.available || computer.updates?.pending || computer.updates?.phase === "preparing") &&
         <button className="sidebar-update" onClick={() => openSettings("computers")}>
           {computer.updates.phase === "applying" ? "Applying update…" : computer.updates.phase === "preparing" ? "Preparing update…"

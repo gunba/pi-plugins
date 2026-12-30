@@ -23,7 +23,7 @@ import { Row } from "./settings-row.tsx";
 import { Inspector, useMedia } from "./surfaces.tsx";
 import { conversationTitle, folderName, type WorkspaceSession, type WorkspaceState } from "./workspace.ts";
 
-export interface SettingsRequest { section: string; session?: string; provider?: string }
+export interface SettingsRequest { section: string; session?: string; provider?: string; computer?: string }
 const tabs = [
 	{ id: "conversation", title: "General" }, { id: "context", title: "Context" }, { id: "activity", title: "Activity" },
 ];
@@ -66,7 +66,7 @@ export function Settings({ request, host, account, online, sending, close, invok
 	const [index, setIndex] = useState(request.section === "index");
 	const [target, setTarget] = useState(request.session);
 	const [fromDirectory, setFromDirectory] = useState(false);
-	const [machine, setMachine] = useState(() => host.sessions.find(item => item.key === request.session)?.computer ?? host.computers?.find(item => item.connected)?.id ?? host.computers?.[0]?.id);
+	const [machine, setMachine] = useState(() => request.computer ?? host.sessions.find(item => item.key === request.session)?.computer ?? host.computers?.find(item => item.connected)?.id ?? host.computers?.[0]?.id);
 	const [worker, setWorker] = useState<string>();
 	const [error, setError] = useState("");
 	const heading = useRef<HTMLHeadingElement>(null);
@@ -175,7 +175,7 @@ export function Settings({ request, host, account, online, sending, close, invok
 						</>}
 						{id === "access" && (account ? <BrowserAccess account={account} /> : <Devices />)}
 						{id === "accounts" && <>
-							<LoginsPanel computer={machine} connected={connected} provider={request.provider} />
+							<LoginsPanel computer={machine} connected={connected} provider={request.provider} refused={(computer ?? host).refusedSignIns} />
 							<p className="settings-note">All conversations on {name} and Pi in the terminal share these accounts.</p>
 						</>}
 						{id === "services" && <ServiceAccounts computer={machine} name={name} connected={connected}

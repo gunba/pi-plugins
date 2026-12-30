@@ -35,7 +35,7 @@ export async function publishApp(options: { account: AccountConfiguration; appOr
 		"}",
 		// The page that runs HTML an agent shows has its own policy; a second header would replace or join the app's.
 		`@app not path ${SANDBOX_PAGE}`,
-		`header @app Content-Security-Policy ${quote(contentSecurityPolicy({ socketOrigin: socket.origin, accountOrigin: account.origin }))}`,
+		`header @app Content-Security-Policy ${quote(contentSecurityPolicy({ socketOrigin: socket.origin, accountOrigin: account.origin, frameOrigin: origin }))}`,
 		`@sandbox path ${SANDBOX_PAGE}`, `header @sandbox Content-Security-Policy ${quote(SANDBOX_POLICY)}`,
 		"@config path /desk-account.json", "header @config Cache-Control no-store",
 		"@assets path /assets/*", `header @assets Cache-Control ${quote("public, max-age=31536000, immutable")}`,

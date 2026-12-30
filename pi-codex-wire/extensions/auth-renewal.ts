@@ -9,27 +9,41 @@ function account(token: string): unknown {
 	catch { return undefined; }
 }
 
-function stored(authPath: string): { access: string; expires: number } | undefined {
-	const credential = readStoredCredential("openai-codex", authPath);
+function stored(provider: string, authPath: string): { access: string; expires: number } | undefined {
+	const credential = readStoredCredential(provider, authPath);
 	return credential?.type === "oauth" ? credential : undefined;
 }
 
+async function renewStored(provider: string, rejected: string, agentDir: string): Promise<{ access?: string; error?: unknown }> {
+	const authPath = join(agentDir, "auth.json"), current = stored(provider, authPath);
+	if (current?.access !== rejected) return { access: current?.access };
+	let error: unknown;
+	try {
+		const runtime = await ModelRuntime.create({ authPath, modelsPath: join(agentDir, "models.json"),
+			refreshOnCreate: false, allowModelNetwork: false });
+		// Pi renews a stored token that expires within the validity asked for, and checks again under the store's
+		// lock, so this renews only while the stored token is still the rejected one: by its stored expiry, which is
+		// on this computer's clock.
+		await runtime.getAuth(provider, { minOAuthValidityMs: current.expires - Date.now() + 1 });
+		await runtime.settleCredentialWrites();
+	} catch (failure) { error = failure; }
+	return { access: stored(provider, authPath)?.access, ...(error === undefined ? {} : { error }) };
+}
+
+/**
+ * Renews a provider's stored sign-in through Pi, whatever expiry it states, while its access token is still the
+ * rejected one. Answers the access token stored afterwards, which is the rejected one when the renewal failed, and why
+ * it failed.
+ */
+export function renewStoredSignIn(provider: string, rejected: string, agentDir = getAgentDir()): Promise<{ access?: string; error?: unknown }> {
+	const renewal = renewStored(provider, rejected, agentDir);
+	renewals.add(renewal);
+	void renewal.finally(() => renewals.delete(renewal));
+	return renewal;
+}
+
 async function renew(rejected: string): Promise<string | undefined> {
-	const agentDir = getAgentDir(), authPath = join(agentDir, "auth.json");
-	let current = stored(authPath);
-	if (current?.access === rejected) {
-		try {
-			const runtime = await ModelRuntime.create({ authPath, modelsPath: join(agentDir, "models.json"),
-				refreshOnCreate: false, allowModelNetwork: false });
-			// Pi renews a stored token that expires within the validity asked for, and checks again under the store's
-			// lock, so this renews only while the stored token is still the rejected one: by its stored expiry, which is
-			// on this computer's clock.
-			await runtime.getAuth("openai-codex", { minOAuthValidityMs: current.expires - Date.now() + 1 });
-			await runtime.settleCredentialWrites();
-		} catch { /* What was stored is read below. */ }
-		current = stored(authPath);
-	}
-	const token = current?.access, id = account(rejected);
+	const { access: token } = await renewStoredSignIn("openai-codex", rejected), id = account(rejected);
 	return token && token !== rejected && id && account(token) === id ? token : undefined;
 }
 
@@ -45,8 +59,6 @@ async function renew(rejected: string): Promise<string | undefined> {
 export function renewRejectedToken(rejected: string, signal?: AbortSignal): Promise<string | undefined> {
 	if (signal?.aborted) return Promise.reject(signal.reason);
 	const renewal = renew(rejected);
-	renewals.add(renewal);
-	void renewal.finally(() => renewals.delete(renewal));
 	if (!signal) return renewal;
 	return new Promise((resolve, reject) => {
 		const abort = () => reject(signal.reason);

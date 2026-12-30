@@ -256,6 +256,8 @@ export interface HostState { release: ReleaseInfo; operator?: import("./operator
 	dictation?: boolean;
 	/** The watches this computer runs, and those its agents asked other computers to run (host watches.ts). */
 	watches?: import("./watches.ts").WatchSummary[];
+	/** This computer's stored sign-ins to model providers that the providers refuse (host sign-in-checks.ts). */
+	refusedSignIns?: import("./logins.ts").RefusedSignIn[];
 	/** The user's groups of conversations, by name (pi-handbook/src/group.ts); each computer has them all, once mirrored. */
 	groups?: string[];
 	/** The pages that agents serve on this computer (host dashboards.ts). */

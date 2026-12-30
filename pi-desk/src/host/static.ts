@@ -21,12 +21,14 @@ export const SANDBOX_PAGE = "/sandbox.html";
  */
 export const SANDBOX_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; "
 	+ "frame-ancestors 'self'; base-uri 'none'; form-action 'none'; sandbox allow-scripts";
-export function contentSecurityPolicy(options: { socketOrigin?: string; accountOrigin?: string } = {}): string {
+export function contentSecurityPolicy(options: { socketOrigin?: string; accountOrigin?: string; frameOrigin?: string } = {}): string {
 	// The website also connects to a host on the browser's own computer directly (RemoteClient).
 	const connections = [options.socketOrigin, options.accountOrigin].filter(Boolean).map(origin => ` ${new URL(origin!).origin}`).join("")
 		+ (options.socketOrigin ? " ws://127.0.0.1:*" : "");
-	// It frames dashboards (client dashboards.tsx), which are served on the browser's own computer.
-	return `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'${connections}; frame-src 'self' http://127.0.0.1:*; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
+	// It frames dashboards (client dashboards.tsx): those of the browser's own computer directly, others at the relay's
+	// origin (dashboard-frame.ts).
+	const frames = options.frameOrigin ? ` ${new URL(options.frameOrigin).origin}` : "";
+	return `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'${connections}; frame-src 'self' http://127.0.0.1:*${frames}; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
 }
 export async function serveClient(directory: string, pathname: string, response: ServerResponse): Promise<void> {
 	try {

@@ -6,7 +6,7 @@ import { asksInBackground, openQuestions, questionKey } from "../shared/attentio
 import { splitDictationNote } from "../shared/dictation-note.ts";
 import type { ChatMessage, HistoryPage, WorkerCommand } from "../shared/protocol.ts";
 import type { BrowserAccount } from "./account.ts";
-import { activityLabel, sessionActivity, wakeLabel } from "./activity.ts";
+import { activityLabel, sessionActivity } from "./activity.ts";
 import { HOUR_MINUTE, localTime } from "./local-format.ts";
 import { agentInventory } from "./agent-inventory.ts";
 import { AgentPane } from "./agent-pane.tsx";
@@ -50,6 +50,7 @@ import { askForNotificationsOnFirstClick, useQuestionAlerts } from "./question-a
 import { trackUse } from "./presence.ts";
 import { useFinishedBadge, useSeen } from "./finished.ts";
 import { useNoticeLinks, useSharedTask } from "./notice-links.ts";
+import { WakeNotice, waitsToWake } from "./wake-notice.tsx";
 import { ResumeConversation } from "./resume.tsx";
 import type { SettingsRequest } from "./settings.tsx";
 import { Sidebar } from "./sidebar.tsx";
@@ -253,10 +254,11 @@ export function App({ account }: { account?: BrowserAccount }) {
   useSeen(session);
   useFinishedBadge(state.host?.sessions);
   useQuestionAlerts(state.host?.sessions, selected, conversationTitle);
-  useNoticeLinks(state.host?.sessions, key => { setSelected(key); setSidebar(false); setPanel(undefined); });
+  useNoticeLinks(state.host?.sessions, key => { setSelected(key); setSidebar(false); setPanel(undefined); },
+    (computer, provider) => openSettings("accounts", undefined, provider, computer));
   useSharedTask(state.host, workspaceServer, key => { setSelected(key); setSidebar(false); setPanel(undefined); });
-  const openSettings = (section: string, key = session?.key, provider?: string) => {
-    setSettingsRequest(previous => ({ section, session: key, provider, serial: previous.serial + 1 }));
+  const openSettings = (section: string, key = session?.key, provider?: string, computer?: string) => {
+    setSettingsRequest(previous => ({ section, session: key, provider, computer, serial: previous.serial + 1 }));
     setPanel("settings"); setSidebar(false);
   };
   // A worker may publish and open its settings in the same batch. Once open, navigation must outlive that view.
@@ -713,12 +715,10 @@ export function App({ account }: { account?: BrowserAccount }) {
           <div className="connection-banner">
             {/* Asleep: closed and kept with something to wake it; Desk reopens it then. */}
             <span>{session.state === "closed" && session.kept && (session.wakes || session.watching)
-              ? `Asleep: Desk reopens it ${[session.wakes && wakeLabel(session.wakes).replace(/^Wakes /, "at "), session.watching && "when a watch has news",
-                questions.length && "when you answer its question"].filter(Boolean).join(" or ")}. Open it to read or carry on.`
+              ? `Asleep: Desk reopens it when it wakes${questions.length ? " or you answer its question" : ""}. Open it to read or carry on.`
               : session.unresponsive ? "Its earlier process is still running but doesn't answer, so Desk won't open a second one beside it."
               : "Pi is not running. Resume to continue."}
-              {session.state === "closed" && session.kept && session.waiting && <ul className="sleep-waiting">{session.waiting.map((item, index) =>
-                <li key={index}><strong>{item.title}</strong>{item.detail && <span>{item.detail}</span>}</li>)}</ul>}</span>
+              {session.state === "closed" && session.kept && waitsToWake(session) && <WakeNotice session={session} watches={(currentComputer ?? host).watches} />}</span>
             <div className="banner-actions">
               {session.state === "closed" && session.kept && <ResumeModel sessions={host.sessions} session={session} disabled={!connected}
                 change={choice => void api(`/sessions/${session.key}/restart`, { takeover: true, setup: choice, sleep: true }).catch(error => setError(errorText(error)))} />}
@@ -790,6 +790,8 @@ export function App({ account }: { account?: BrowserAccount }) {
                 <span>{questions.length > 1 ? `${questions.length} questions →` : "Answer →"}</span>
               </button>
             )}
+            {waitsToWake(session) && !blockingQuestion && <WakeNotice key={`${selected}:wakes`} session={session} watches={(currentComputer ?? host).watches}
+              open={views.some(view => view.id === "pi-watch") ? () => { setFocusedView("pi-watch"); setPanel("view"); } : undefined} />}
             {session.snapshot && <NativeQueue key={selected} session={session.key} queue={session.snapshot.queue}
               edit={connected && session.state === "ready" && session.workerRuntime?.queueEdit
                 ? async (queue, id, change) => {
