@@ -7,6 +7,7 @@ import type { HostEvent, SessionView } from "../shared/protocol.ts";
 import type { UiAnswer } from "../../../pi-ui/index.ts";
 import { openQuestions, questionKey } from "../shared/attention.ts";
 import type { RefusedSignIn } from "../shared/logins.ts";
+import { limitWait } from "../../../pi-codex-wire/extensions/limit-wait.ts";
 import { failedSignIn, type SignInFailure } from "./sign-ins.ts";
 import { publishFileSync } from "./file-publication.ts";
 
@@ -23,6 +24,8 @@ interface NoticeHost {
 const TAIL = 256 * 1024;
 /** How long a question stays marked as sent. Questions are named by their ID, which is never reused. */
 const KEEP_SENT = 7 * 86_400_000;
+/** The mark of a failed sign-in, or of a conversation stopped on an error, stays until it works again, however long that takes. */
+const kept = (id: string, at: number) => /^(?:signin|stopped):/.test(id) || at > Date.now() - KEEP_SENT;
 type Form = NonNullable<SessionView["ui"]>["interactions"][number]["form"];
 const name = (view: SessionView) => view.name || view.title || view.snapshot?.name || view.snapshot?.title || basename(view.cwd) || "A conversation";
 const excerpt = (text: string, max = 300) => { const flat = text.replace(/\s+/g, " ").trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };
@@ -57,7 +60,9 @@ export async function lastReply(file: string | undefined): Promise<{ text?: stri
  * should just always send the notifications"): a conversation's question, its finishing or stopping on an error with
  * nothing left to wake it (shared/attention.ts), and a sign-in that stopped working here. That one goes even for Home
  * and for conversations with watches set, whose next wakes would fail the same way: on 20 Dec 2026 Home missed a day
- * of wakes unnoticed. On Android a yes/no or two-choice question can be answered from the notification.
+ * of wakes unnoticed. So does any other error that ends a turn of theirs, once until a turn goes through again: on
+ * 30 Dec 2026 OpenAI refused three of Home's turns as against its usage policy, and a reminder was missed. A usage limit
+ * is left out, since the conversation carries on by itself when it resets (limit-wait.ts). On Android a yes/no or two-choice question can be answered from the notification.
  */
 export class PhoneNotices {
 	private host: NoticeHost;
@@ -79,6 +84,8 @@ export class PhoneNotices {
 	private whole = false;
 	/** Each conversation's finished mark already considered, by key; marks from before this host started are not news. */
 	private finished = new Map<string, number>();
+	/** Conversations whose turn has ended for good, retries included, until their next snapshot. */
+	private ended = new Set<string>();
 	private readonly started = Date.now();
 
 	constructor(host: NoticeHost) { this.host = host; }
@@ -86,6 +93,7 @@ export class PhoneNotices {
 	/** Every host event: conversations' changes, and host state. */
 	observe(event: HostEvent): void {
 		if (event.type === "session") this.session(event.session);
+		else if (event.type === "worker") { if (event.message.type === "event" && (event.message.event as { type?: string }).type === "agent_settled") this.ended.add(event.key); return; }
 		else if (event.type === "state") {
 			for (const key of this.signIns.keys()) if (!event.state.sessions.some(view => view.key === key)) this.signIns.delete(key);
 			for (const view of event.state.sessions) this.session(view);
@@ -105,6 +113,7 @@ export class PhoneNotices {
 		}
 		for (const id of this.questions.keys()) if (id.startsWith(prefix) && !live.has(id)) this.questions.delete(id);
 		if (view.signIn) this.signIns.set(view.key, { view, failure: view.signIn }); else this.signIns.delete(view.key);
+		if (view.snapshot && view.snapshot.activity !== "running" && this.ended.delete(view.key)) void this.stopped(view);
 		// A turn that ends with a watch, a wake or agents still working is not finished: the conversation goes on by itself.
 		// Home sends its own updates to the phone (home_notify), so its mark sends nothing more.
 		if (view.home || !view.finished || view.finished < this.started || this.finished.get(view.key) === view.finished) return;
@@ -118,6 +127,16 @@ export class PhoneNotices {
 				tag: `turn:${this.key(view)}`, session: this.key(view) });
 		});
 	}
+	/** Says that a turn stopped on an error, where its conversation's finished mark doesn't: Home's, and one that something will still wake. */
+	private async stopped(view: SessionView): Promise<void> {
+		const reply = await lastReply(view.file ?? view.snapshot?.file).catch(() => undefined), directory = this.host.directory(), sent = this.host.computer() ? this.marks() : undefined;
+		if (!reply || !directory || !sent) return;
+		const id = `stopped:${view.key}`;
+		if (reply.error === undefined) { if (sent.delete(id)) this.save(directory, sent); return; }
+		if (sent.has(id) || view.createdBy || view.finished && !view.home || failedSignIn(reply.error, reply.provider) || limitWait(reply.error, [])) return;
+		sent.set(id, Date.now()); this.save(directory, sent);
+		this.send({ title: `${name(view)} stopped`, body: excerpt(reply.error), tag: `turn:${this.key(view)}`, session: view.home ? "home" : this.key(view), urgency: "high" });
+	}
 	/** The questions sent, read from the data folder the first time; none until the host has its folder. */
 	private marks(): Map<string, number> | undefined {
 		if (this.sent) return this.sent;
@@ -125,12 +144,10 @@ export class PhoneNotices {
 		if (!directory) return;
 		let saved: Record<string, unknown> = {};
 		try { saved = JSON.parse(readFileSync(join(directory, "phone-notices.json"), "utf8")).sent ?? {}; } catch { /* None yet, or unreadable: start afresh. */ }
-		const since = Date.now() - KEEP_SENT;
-		return this.sent = new Map(Object.entries(saved).filter((entry): entry is [string, number] => typeof entry[1] === "number" && entry[1] > since));
+		return this.sent = new Map(Object.entries(saved).filter((entry): entry is [string, number] => typeof entry[1] === "number" && kept(entry[0], entry[1])));
 	}
 	private save(directory: string, sent: Map<string, number>): void {
-		const since = Date.now() - KEEP_SENT;
-		for (const [id, at] of sent) if (at <= since) sent.delete(id);
+		for (const [id, at] of sent) if (!kept(id, at)) sent.delete(id);
 		const file = join(directory, "phone-notices.json");
 		try {
 			writeFileSync(`${file}.tmp`, JSON.stringify({ sent: Object.fromEntries(sent) }), { mode: 0o600 });

@@ -881,6 +881,9 @@ Desk, in Pi or by another conversation, Desk carries on each turn it stopped wit
 a note to the agent, reopening a sleeping conversation for it. Helpers are not
 carried on: they reported the failure to the agent that started them.
 
+Any other error that ends a turn of Home, or of a conversation that something will still wake, sends one phone notice
+too, and no more until a turn of it goes through. A usage limit doesn't: the conversation carries on when it resets.
+
 What is stored can't tell whether a sign-in still works: a provider can cancel one days before its stated expiry, as
 when the plan changes. So each computer's Desk asks OpenAI and Anthropic every ten minutes, and when **Model accounts** opens,
 with a request that uses no allowance. One they refuse is renewed at once, also for programs outside Desk that read
