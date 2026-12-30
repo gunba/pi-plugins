@@ -30,6 +30,8 @@ test("a sign-in refused before its stated expiry is renewed, and listed as refus
 
 	renewal = () => ({ error: new Error("OAuth refresh failed for openai-codex", { cause: new Error("400 invalid_grant") }) });
 	await checks.check(true);
+	renewal = () => assert.fail("a renewal that was refused is not asked for again");
+	await checks.check(true);
 	const { provider, name, error } = checks.refused.get("openai-codex");
 	assert.deepEqual([provider, name, error, changes], ["openai-codex", "ChatGPT", "Token cancelled", 1]);
 

@@ -33,6 +33,8 @@ function reason(error: unknown): string {
  */
 export class SignInChecks {
 	readonly refused = new Map<string, RefusedSignIn>();
+	/** By provider, the token whose renewal the provider refused: it would be refused again. */
+	private readonly spent = new Map<string, string>();
 	/** Every sign-in has been asked about at least once since Desk started. */
 	complete = false;
 	private readonly options: { agentDir: string; name(provider: string): Promise<string>; changed(): void; request?: typeof fetch; renew?: typeof renewStoredSignIn };
@@ -71,11 +73,13 @@ export class SignInChecks {
 		const answer = await this.ask(provider);
 		if (answer === undefined) return;
 		if (answer.accepted) { this.refused.delete(provider); return; }
+		if (this.refused.has(provider) && this.spent.get(provider) === answer.access) return;
 		const { access, error } = await (this.options.renew ?? renewStoredSignIn)(provider, answer.access, this.options.agentDir);
 		const renewed = !!access && access !== answer.access, again = renewed ? await this.ask(provider) : undefined;
 		if (again?.accepted) { this.refused.delete(provider); return; }
 		// A renewal that failed without a word from the provider, as without a network, says nothing yet.
 		if (renewed ? !again : error !== undefined && !failedSignIn(reason(error), provider)) return;
+		if (!renewed) this.spent.set(provider, answer.access);
 		this.refused.set(provider, { provider, name: await this.options.name(provider), at: this.refused.get(provider)?.at ?? Date.now(), error: again?.error ?? answer.error });
 	}
 

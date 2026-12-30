@@ -93,10 +93,11 @@ function summary(spec: WatchSpec): { title: string; detail: string } {
 		...spec.mode === "change" && spec.every ? [`every ${interval(spec.every)}`] : [], ...spec.wakeWhen ? [`wakes it when ${short(spec.wakeWhen, 200)}`] : [],
 		...spec.keep ? ["keeps reporting"] : []].join(" · ") };
 }
-/** What wakes the agent of a watch that isn't for a time, to follow "Wakes". */
+/** What wakes the agent of a watch that isn't for a time, to follow "Wakes": the first sentence of its own condition, if it has one. */
 function conditionOf(spec: WatchSpec): string | undefined {
 	if (spec.mode === "time") return undefined;
-	const when = spec.wakeWhen?.trim().replace(/[.\s]+$/, "");
+	const when = spec.wakeWhen?.trim().split(/(?<=[.!?])\s+(?=["'A-Z])/)[0]!.replace(/[.\s]+$/, "")
+		.replace(/^(?:It|Its|The|A|An|Any|At|There|This|Output)\b/, word => word.toLowerCase());
 	if (when) return fit(`when ${when}${spec.mode === "output" ? ", or it finishes" : ""}`, 400);
 	return spec.mode === "change" ? "when the result changes" : spec.bash || spec.quiet ? "when it finishes" : "when it prints something, or finishes";
 }
