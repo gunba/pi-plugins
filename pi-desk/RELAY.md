@@ -61,7 +61,8 @@ The first approval pins the owner's Google account; later approvals must use it.
 
 Generate a private P-256 JWK with `kty`, `crv`, `x`, `y` and `d` fields using
 Web Crypto or a JWK-capable key tool. Store it separately from the public app
-and broker. Retain it across ordinary redeployments.
+and broker. The service signs with a P-384 key that it makes itself and keeps in its data
+directory as `signing-key.json`; retain that directory across redeployments.
 
 ```sh
 node dist/account/pi-desk-account.js --config /private/account.json --key-file /private/signing-key.json --owner-file /private/owner.json --data-dir /private/account-state

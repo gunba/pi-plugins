@@ -79,6 +79,8 @@ export interface HostAccount extends ChannelIdentity {
 	verifier(): CredentialVerifier;
 	lease(peers: MembershipPeer[], purpose?: "party"): Promise<MembershipLease>;
 	heartbeat(connected: boolean): Promise<unknown>;
+	/** Replaces this computer's key when it is on a weaker curve than new ones are. */
+	strengthen?(): Promise<void>;
 }
 export interface RelayStatus { origin: string; appOrigin: string; state: "connecting" | "online" | "offline"; error?: string }
 interface Options {
@@ -143,6 +145,8 @@ export class RelayConnector {
 		if (this.stopped || this.connecting || this.socket) return;
 		this.connecting = true; this.update("connecting");
 		try {
+			// Without it this computer still connects, with the key it has, and tries again at its next connection.
+			await this.options.account.strengthen?.().catch(error => console.error(`This computer's account key could not be replaced: ${error instanceof Error ? error.message : String(error)}`));
 			await this.certificate();
 			const started = performance.now(), lease = await this.options.account.lease([]);
 			this.hostLeaseUntil = membershipDeadline(lease, started);

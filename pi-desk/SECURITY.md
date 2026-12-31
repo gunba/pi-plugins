@@ -32,7 +32,7 @@ hosting administrator or underlying platform.
 
 ## Authentication and access
 
-Each computer and browser has its own signing key (P-256, or P-384: see Post-quantum), and every account request
+Each computer and browser has its own P-384 signing key, and every account request
 proves possession of it, binding the method, URL, body, timestamp and replay
 identifier. A new device asks to join with that proof and receives a single-use
 approval link and code. The owner opens the link, signs in with Google and
@@ -123,11 +123,13 @@ passes, and a recording could be read later if its key exchange is broken.
 
 - **Key exchange:** the channel's keys are derived from an ECDH P-256 secret and an ML-KEM-1024 secret together, so
   both would have to be broken. ML-KEM is `@noble/post-quantum`, which has had no independent audit; a fault in it
-  leaves the ECDH secret. The offer and answer carry ML-KEM's parts inside the signed proofs, so a relay can't take
-  them out. An end from before 0.5.547 has none, and the channel then rests on ECDH alone.
-- **Signatures** can't be forged after the fact, so they come second. Devices and the authority may use P-384, which
-  the NSA still accepts. A device moves to a new key with `/devices/<id>/key`: its present key signs the request,
-  and the new key signs a proof that the device holds it.
+  leaves the ECDH secret. The offer and answer carry ML-KEM's parts inside the signed proofs, and one without them, as
+  from a Desk before 0.5.547, is refused.
+- **Signatures** can't be forged after the fact, so they come second: devices and the authority use P-384, which the
+  NSA still accepts, not yet a post-quantum signature. A device enrolled with a P-256 key moves by itself when it next
+  connects, with `/devices/<id>/key`: its present key signs the request, and the new key signs a proof that the device
+  holds it. P-256 keys are still accepted, for devices that haven't connected since. The authority makes its P-384 key
+  at its first start, as `signing-key.json` in its data directory.
 - **Phone notifications** use P-256, which the Web Push standard prescribes.
 
 ## Dashboards on other devices

@@ -4,18 +4,22 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import lockfile from "proper-lockfile";
 import { PersistenceCreator, DataProtectionScope, type IPersistence } from "@azure/msal-node-extensions";
-import { generateKeyPair, exportJWK, importJWK } from "jose";
+import { generateKeyPair, exportJWK, importJWK, type JWK } from "jose";
 import {
-	accountConfiguration, deviceKey, identifier, workspaceIdentity,
+	accountConfiguration, deviceKey, identifier, signatureAlgorithm, workspaceIdentity,
 	type AccountConfiguration, type DeviceKey, type MembershipPeer, type MembershipLease,
 } from "../shared/account.ts";
 import { accountClockLead, accountNow } from "../shared/account-clock.ts";
-import { sendWithProof } from "../shared/account-proof.ts";
+import { newKeyProof, sendWithProof } from "../shared/account-proof.ts";
 import type { PushNotice } from "../account/push.ts";
 import { AccountNetwork } from "./account-network.ts";
 import { signChannelProof, type ProofPurpose } from "../shared/account-channel.ts";
 import { AccountSignInRequired } from "./account-errors.ts";
 export interface NativeDeviceIdentity { id: string; key: DeviceKey; thumbprint: string }
+/** The protected store's contents. `next`: the key this computer is moving to, until the account service knows it. */
+interface SavedIdentity { version: 1; account: string; id: string; privateKey: JWK; next?: JWK }
+const publicPart = ({ kty, crv, x, y }: JWK) => deviceKey({ kty, crv, x, y });
+const signingKey = async (key: JWK) => await importJWK({ ...key, ext: false }, signatureAlgorithm(key.crv)) as CryptoKey;
 export interface EnrolmentApproval { url: string; code: string; expires: number }
 
 /**
@@ -24,16 +28,18 @@ export interface EnrolmentApproval { url: string; code: string; expires: number 
  */
 export class NativeAccountIdentity {
 	readonly config: AccountConfiguration;
-	readonly device: NativeDeviceIdentity;
+	device: NativeDeviceIdentity;
 	private key: CryptoKey;
 	private network: AccountNetwork;
 	private secret: IPersistence;
+	/** The file whose lock guards the protected store. */
+	private guard: string;
 	private certificateValue?: { token: string; expires: number };
 	private renewing?: Promise<string>;
 
 	private constructor(config: AccountConfiguration, device: NativeDeviceIdentity, key: CryptoKey,
-		network: AccountNetwork, secret: IPersistence) {
-		this.config = config; this.device = device; this.key = key; this.network = network; this.secret = secret;
+		network: AccountNetwork, secret: IPersistence, guard: string) {
+		this.config = config; this.device = device; this.key = key; this.network = network; this.secret = secret; this.guard = guard;
 	}
 	/**
 	 * `identityOrigin`: the account service where this identity was created. The protected store is named after it,
@@ -56,15 +62,15 @@ export class NativeAccountIdentity {
 			serviceName: "Pi Desk", accountName: `${namespace}:device`, usePlaintextFileOnLinux: false,
 		});
 		// CLI sign-in and a running host may load this identity concurrently.
-		const release = await lockfile.lock(join(path, "identity"), { realpath: false, retries: 3 });
-		let saved;
+		const guard = join(path, "identity"), release = await lockfile.lock(guard, { realpath: false, retries: 3 });
+		let saved: SavedIdentity | undefined;
 		try {
 			const contents = await secret.load();
 			if (contents) saved = JSON.parse(contents);
 			if (options.replaceRevokedId && saved?.id === options.replaceRevokedId) saved = undefined;
 			if (!saved) {
 				if (!options.create) throw new AccountSignInRequired();
-				const pair = await generateKeyPair("ES256", { extractable: true });
+				const pair = await generateKeyPair("ES384", { extractable: true });
 				saved = { version: 1, account: identity, id: crypto.randomUUID(),
 					privateKey: await exportJWK(pair.privateKey) };
 				await secret.save(JSON.stringify(saved));
@@ -74,10 +80,35 @@ export class NativeAccountIdentity {
 			|| typeof saved.privateKey?.d !== "string") {
 			throw new Error("Stored account identity does not match this computer.");
 		}
-		const { kty, crv, x, y } = saved.privateKey;
-		const publicKey = await deviceKey({ kty, crv, x, y });
-		const key = await importJWK({ ...saved.privateKey, ext: false }, "ES256") as CryptoKey;
-		return new NativeAccountIdentity(config, { id: saved.id, ...publicKey }, key, new AccountNetwork(options.proxy), secret);
+		return new NativeAccountIdentity(config, { id: saved.id, ...await publicPart(saved.privateKey) }, await signingKey(saved.privateKey),
+			new AccountNetwork(options.proxy), secret, guard);
+	}
+	/** Moves this computer from a P-256 key to a P-384 one, by which the account service knows it from then on (SECURITY.md "Post-quantum"). */
+	async strengthen(): Promise<void> {
+		if (this.device.key.crv === "P-384") return;
+		const release = await lockfile.lock(this.guard, { realpath: false, retries: 3 });
+		try {
+			const saved = JSON.parse(await this.secret.load() ?? "null") as SavedIdentity | null;
+			if (saved?.id !== this.device.id) throw new Error("Stored account identity does not match this computer.");
+			// Unless another process, such as a sign-in from the terminal, has moved it already.
+			if (saved.privateKey.crv !== "P-384") {
+				if (!saved.next) {
+					// Stored before the service learns of it: were the answer lost, only this key would still work.
+					saved.next = await exportJWK((await generateKeyPair("ES384", { extractable: true })).privateKey);
+					await this.secret.save(JSON.stringify(saved));
+				}
+				const next = await publicPart(saved.next), key = await signingKey(saved.next);
+				try { await this.request(`/devices/${this.device.id}/key`, { key: next.key, proof: await newKeyProof(this.device.id, this.device.thumbprint, key) }); }
+				catch (error) {
+					const known = await this.request(`/devices/${this.device.id}/credential`, {}, key).then(() => true, () => false);
+					if (!known) throw error;
+				}
+				saved.privateKey = saved.next; delete saved.next;
+				await this.secret.save(JSON.stringify(saved));
+			}
+			this.key = await signingKey(saved.privateKey); this.device = { id: saved.id, ...await publicPart(saved.privateKey) };
+			this.certificateValue = undefined;
+		} finally { await release(); }
 	}
 	/**
 	 * Join the workspace: the account service gives an approval link, which the owner opens in any browser to sign in
@@ -105,12 +136,12 @@ export class NativeAccountIdentity {
 		}
 		await this.certificate();
 	}
-	async request<T>(path: string, input?: Record<string, unknown>): Promise<T> {
+	async request<T>(path: string, input?: Record<string, unknown>, key = this.key): Promise<T> {
 		const url = new URL(path, this.config.origin);
 		if (url.origin !== this.config.origin || url.search || url.hash || !path.startsWith("/")) throw new Error("Invalid account request.");
 		const method = input === undefined ? "GET" : "POST", body = input === undefined ? "" : JSON.stringify(input);
 		const lead = accountClockLead();
-		const { response } = await sendWithProof({ id: this.device.id, method, url: url.href, body, accessToken: "" }, this.key, async proof => {
+		const { response } = await sendWithProof({ id: this.device.id, method, url: url.href, body, accessToken: "" }, key, async proof => {
 			const response = await this.network.request<T & { error?: string }>(method, url.href, {
 				headers: { "X-Pi-Desk-Proof": proof, ...(method === "POST" ? { "Content-Type": "application/json" } : {}) }, body,
 			});

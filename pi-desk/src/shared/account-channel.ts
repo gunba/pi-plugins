@@ -24,11 +24,11 @@ export interface ChannelHandlers {
 export interface ChannelSession { channel: SecureChannel; peer: DeviceCredential; own: DeviceCredential }
 /**
  * features: channel formats this end can use (secure-channel.ts). kem: ML-KEM-1024, the client's fresh encapsulation key
- * in its offer and the ciphertext made with it in the answer. Both are signed with the rest and ignored by older ends.
+ * in its offer and the ciphertext made with it in the answer. An end from before 0.5.547 has none and is told to update.
  */
 interface Hello {
 	protocol: number; api: number; host: string; nonce: string; key: DeviceKey; credential: string;
-	offer?: string; features?: string[]; kem?: string;
+	offer?: string; features?: string[]; kem: string;
 }
 export class ChannelVersionError extends Error {
 	constructor() { super("Update Pi Desk on the computer and reload the app."); }
@@ -57,36 +57,33 @@ async function proof(value: string, credential: DeviceCredential, purpose: Proof
 }
 async function hello(message: ChannelWire, credential: DeviceCredential, purpose: ProofPurpose, host: string): Promise<Hello> {
 	const data = await proof(message.proof, credential, purpose);
-	if (data.protocol !== PROTOCOL_VERSION || data.api !== API_VERSION) throw new ChannelVersionError();
+	if (data.protocol !== PROTOCOL_VERSION || data.api !== API_VERSION || data.kem === undefined) throw new ChannelVersionError();
 	if (data.host !== host || !validSecret(data.nonce)
 		|| data.credential !== base64(await digest(message.credential))) throw new Error("Channel context does not match.");
 	const key = (await deviceKey(data.key)).key;
 	// Both are 1,568 bytes.
-	if (key.crv !== "P-256" || data.kem !== undefined && (typeof data.kem !== "string" || !/^[\w-]{2091}$/.test(data.kem))) throw new Error("Invalid channel key.");
+	if (key.crv !== "P-256" || typeof data.kem !== "string" || !/^[\w-]{2091}$/.test(data.kem)) throw new Error("Invalid channel key.");
 	const features = Array.isArray(data.features) ? data.features.filter((item): item is string => typeof item === "string").slice(0, 16) : undefined;
-	return { protocol: PROTOCOL_VERSION, api: API_VERSION, host, nonce: data.nonce, key, credential: data.credential as string,
-		...(typeof data.offer === "string" ? { offer: data.offer } : {}), ...(features ? { features } : {}), ...(typeof data.kem === "string" ? { kem: data.kem } : {}) };
+	return { protocol: PROTOCOL_VERSION, api: API_VERSION, host, nonce: data.nonce, key, credential: data.credential as string, kem: data.kem,
+		...(typeof data.offer === "string" ? { offer: data.offer } : {}), ...(features ? { features } : {}) };
 }
 async function ephemeral(): Promise<{ privateKey: CryptoKey; publicKey: DeviceKey }> {
 	const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
 	return { privateKey: pair.privateKey, publicKey: (await deviceKey(await crypto.subtle.exportKey("jwk", pair.publicKey))).key };
 }
-/**
- * The channel's keys come from an ECDH P-256 secret and, when both ends sent one, an ML-KEM-1024 secret: whoever would
- * read a recording has to break both.
- */
-async function channel(privateKey: CryptoKey, remote: DeviceKey, quantum: Uint8Array | undefined, offer: ChannelWire, accept: ChannelWire,
+/** The channel's keys come from an ECDH P-256 secret and an ML-KEM-1024 secret together: whoever would read a recording has to break both. */
+async function channel(privateKey: CryptoKey, remote: DeviceKey, quantum: Uint8Array, offer: ChannelWire, accept: ChannelWire,
 	client: Hello, host: Hello, device: string, role: "host" | "client", handlers: ChannelHandlers, purpose: ChannelPurpose): Promise<SecureChannel> {
 	const publicKey = await crypto.subtle.importKey("jwk", remote, { name: "ECDH", namedCurve: "P-256" }, false, []);
 	const agreed = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: publicKey }, privateKey, 256));
-	const shared = new Uint8Array(agreed.length + (quantum?.length ?? 0));
-	shared.set(agreed); if (quantum) shared.set(quantum, agreed.length);
+	const shared = new Uint8Array(agreed.length + quantum.length);
+	shared.set(agreed); shared.set(quantum, agreed.length);
 	let material: CryptoKey;
 	try { material = await crypto.subtle.importKey("raw", shared, "HKDF", false, ["deriveBits"]); }
-	finally { agreed.fill(0); shared.fill(0); quantum?.fill(0); }
+	finally { agreed.fill(0); shared.fill(0); quantum.fill(0); }
 	const root = new Uint8Array(await crypto.subtle.deriveBits({
 		name: "HKDF", hash: "SHA-256", salt: await digest([offer, accept]),
-		info: bytes([purpose === "party" ? "pi-desk-party-channel" : "pi-desk-account-channel", PROTOCOL_VERSION, ...(quantum ? ["ml-kem-1024"] : [])]),
+		info: bytes([purpose === "party" ? "pi-desk-party-channel" : "pi-desk-account-channel", PROTOCOL_VERSION, "ml-kem-1024"]),
 	}, material, 256));
 	try {
 		return await SecureChannel.create({
@@ -129,7 +126,7 @@ export class ClientHandshake {
 		if (data.offer !== base64(await digest(this.offer)) || Math.min(this.own.expires, peer.expires) <= accountNow() / 1000) {
 			throw new Error("Host response does not authorize this handshake.");
 		}
-		const quantum = data.kem ? ml_kem1024.decapsulate(unbase64(data.kem), quantumKey) : undefined;
+		const quantum = ml_kem1024.decapsulate(unbase64(data.kem), quantumKey);
 		return { channel: await channel(key, data.key, quantum, this.offer, accept, this.data, data, this.own.id, "client", handlers, this.purpose),
 			peer, own: this.own };
 	}
@@ -144,14 +141,13 @@ export async function acceptChannelOffer(value: unknown, host: string, identity:
 	const client = await hello(offer, peer, offerPurpose(purpose), host);
 	await authorize(peer);
 	const credential = await identity.certificate(), own = await verifier.verify(credential, "host", host);
-	const key = await ephemeral(), quantum = client.kem ? ml_kem1024.encapsulate(unbase64(client.kem)) : undefined;
+	const key = await ephemeral(), quantum = ml_kem1024.encapsulate(unbase64(client.kem));
 	const data: Hello = { protocol: PROTOCOL_VERSION, api: API_VERSION, host, nonce: newSecret(),
-		key: key.publicKey, credential: base64(await digest(credential)), offer: base64(await digest(offer)), features: [...CHANNEL_FEATURES],
-		...(quantum ? { kem: base64(quantum.cipherText) } : {}) };
+		key: key.publicKey, credential: base64(await digest(credential)), offer: base64(await digest(offer)), features: [...CHANNEL_FEATURES], kem: base64(quantum.cipherText) };
 	const accept: ChannelWire = { type: "accept", credential,
 		proof: await identity.signProof(bytes(data), acceptPurpose(purpose)) };
 	if (Math.min(own.expires, peer.expires) <= accountNow() / 1000) throw new Error("Channel authorization expired.");
-	return { channel: await channel(key.privateKey, client.key, quantum?.sharedSecret, offer, accept, client, data, peer.id, "host", handlers, purpose),
+	return { channel: await channel(key.privateKey, client.key, quantum.sharedSecret, offer, accept, client, data, peer.id, "host", handlers, purpose),
 		peer, own, accept };
 }
 

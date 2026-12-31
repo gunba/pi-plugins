@@ -96,8 +96,8 @@ export class AccountServer {
 	}
 	static async open(options: AccountServerOptions, google?: GoogleOwner): Promise<AccountServer> {
 		const config = accountConfiguration(options.config);
-		const authority = await DeviceAuthority.open(config, options.signingKey);
 		const store = await AccountStore.open(options.directory, config);
+		const authority = await DeviceAuthority.open(config, options.signingKey, options.directory);
 		const push = await PushService.open(options.directory, config.origin);
 		return new AccountServer(config, store, authority, google ?? new GoogleOwner(ownerSettings(options.owner)), push);
 	}
@@ -192,7 +192,7 @@ ${refresh ? `<meta http-equiv="refresh" content="1;url=${escapeHtml(refresh)}">`
 				this.reply(response, 200, { key: this.push.publicKey }); return;
 			}
 			if (request.method === "GET" && url.pathname === "/.well-known/jwks.json") {
-				this.reply(response, 200, { keys: [this.authority.publicKey] }); return;
+				this.reply(response, 200, { keys: this.authority.publicKeys() }); return;
 			}
 			const enrolment = /^\/enrol\/([\w-]{43})(\/approve)?$/.exec(url.pathname);
 			if (enrolment && request.method === "GET" && !enrolment[2]) {

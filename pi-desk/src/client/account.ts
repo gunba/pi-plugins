@@ -4,11 +4,13 @@ import {
 	type AccountConfiguration, type DeviceKey, type WorkspaceDevice, type MembershipPeer, type MembershipLease,
 } from "../shared/account.ts";
 import { accountNow } from "../shared/account-clock.ts";
-import { sendWithProof } from "../shared/account-proof.ts";
+import { newKeyProof, sendWithProof } from "../shared/account-proof.ts";
 import { signChannelProof, type ProofPurpose } from "../shared/account-channel.ts";
 import { CredentialVerifier } from "../shared/device-credential.ts";
 
-interface BrowserDevice { id: string; key: CryptoKey; publicKey: DeviceKey }
+interface BrowserKey { key: CryptoKey; publicKey: DeviceKey }
+/** `next`: the key this browser is moving to, until the account service knows it. */
+interface BrowserDevice extends BrowserKey { id: string; next?: BrowserKey }
 export interface AccountDirectory { account: string; revision: number; devices: Array<WorkspaceDevice & { online: boolean }> }
 export class BrowserSignInRequired extends Error {
 	constructor() { super("Sign in to your Pi Desk account."); }
@@ -22,18 +24,19 @@ function keyDatabase(): Promise<IDBDatabase> {
 		request.onerror = () => reject(new Error("Browser device storage is unavailable."));
 	});
 }
-async function storedDevice(namespace: string): Promise<BrowserDevice> {
-	// Generate outside the transaction; the read/write transaction chooses one identity across tabs.
-	const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
-	const publicKey = (await deviceKey(await crypto.subtle.exportKey("jwk", pair.publicKey))).key;
-	const candidate: BrowserDevice = { id: crypto.randomUUID(), key: pair.privateKey, publicKey };
+async function newKey(): Promise<BrowserKey> {
+	const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-384" }, false, ["sign", "verify"]);
+	return { key: pair.privateKey, publicKey: (await deviceKey(await crypto.subtle.exportKey("jwk", pair.publicKey))).key };
+}
+/** Reads this browser's identity and stores what `change` makes of it, in one transaction, so all its tabs agree on one. */
+async function changeDevice(namespace: string, change: (saved: BrowserDevice | undefined) => BrowserDevice): Promise<BrowserDevice> {
 	const db = await keyDatabase();
 	try {
 		const device = await new Promise<BrowserDevice>((resolve, reject) => {
 			const transaction = db.transaction("identities", "readwrite"), store = transaction.objectStore("identities");
 			const request = store.get(namespace);
 			let value: BrowserDevice;
-			request.onsuccess = () => { value = request.result ?? candidate; if (!request.result) store.put(value, namespace); };
+			request.onsuccess = () => { value = change(request.result); if (value !== request.result) store.put(value, namespace); };
 			transaction.oncomplete = () => resolve(value);
 			transaction.onerror = transaction.onabort = () => reject(new Error("Cannot load this browser's account identity."));
 		});
@@ -43,6 +46,11 @@ async function storedDevice(namespace: string): Promise<BrowserDevice> {
 		await deviceKey(device.publicKey);
 		return device;
 	} finally { db.close(); }
+}
+async function storedDevice(namespace: string): Promise<BrowserDevice> {
+	// Made outside the transaction, which would end while waiting for it.
+	const candidate = { id: crypto.randomUUID(), ...await newKey() };
+	return changeDevice(namespace, saved => saved ?? candidate);
 }
 async function forgetDevice(namespace: string, expected: string): Promise<void> {
 	const db = await keyDatabase();
@@ -149,14 +157,34 @@ export class BrowserAccount {
 		this.device = saved; this.credential = undefined;
 		return true;
 	}
-	/** Every request is signed with this browser's device key. */
-	async request<T>(path: string, input?: Record<string, unknown>): Promise<T> {
+	/** Moves this browser from a P-256 key to a P-384 one, by which the account service knows it from then on (SECURITY.md "Post-quantum"). */
+	private async strengthen(): Promise<void> {
+		const device = await this.identity();
+		if (device.publicKey.crv === "P-384") return;
+		const epoch = this.epoch, candidate = await newKey();
+		// Stored before the service learns of it: were the answer lost, only this key would still work.
+		const saved = await changeDevice(this.namespace, saved => !saved || saved.id !== device.id || saved.next || saved.publicKey.crv === "P-384" ? saved ?? device : { ...saved, next: candidate });
+		if (epoch !== this.epoch || saved.id !== device.id) return;
+		const { next } = saved;
+		if (next) {
+			const { thumbprint } = await deviceKey(device.publicKey), moved = { id: device.id, ...next };
+			try { await this.request(`/devices/${device.id}/key`, { key: next.publicKey, proof: await newKeyProof(device.id, thumbprint, next.key) }, device); }
+			catch (error) {
+				const known = await this.request(`/devices/${device.id}/credential`, {}, moved).then(() => true, () => false);
+				if (!known) throw error;
+			}
+			await changeDevice(this.namespace, saved => saved?.id === device.id && saved.publicKey.crv !== "P-384" ? moved : saved ?? moved);
+		}
+		if (epoch === this.epoch) { this.device = undefined; this.credential = undefined; }
+	}
+	/** Every request is signed with this browser's device key; `signer` is another key of its own. */
+	async request<T>(path: string, input?: Record<string, unknown>, signer?: BrowserDevice): Promise<T> {
 		if (this.closed || this.markedOut()) throw new BrowserSignInRequired();
 		const epoch = this.epoch;
 		const url = new URL(path, this.config.origin);
 		if (!path.startsWith("/") || url.origin !== this.config.origin || url.search || url.hash) throw new Error("Invalid account request.");
 		const method = input === undefined ? "GET" : "POST", body = input === undefined ? "" : JSON.stringify(input);
-		const device = await this.identity();
+		const device = signer ?? await this.identity();
 		const { response, value } = await sendWithProof({ id: device.id, method, url: url.href, body, accessToken: "" }, device.key, async proof => {
 			if (this.closed || this.markedOut() || epoch !== this.epoch) throw new BrowserSignInRequired();
 			const response = await fetch(url, {
@@ -173,7 +201,7 @@ export class BrowserAccount {
 			if (response.status === 401 || value?.error === "device_not_found") {
 				this.needsSignIn = true; this.credential = undefined; this.changed(); throw new BrowserSignInRequired();
 			}
-			if (value?.error === "invalid_device_proof" && await this.rekeyed(device)) return this.request<T>(path, input);
+			if (value?.error === "invalid_device_proof" && !signer && await this.rekeyed(device)) return this.request<T>(path, input);
 			if (value?.error === "device_revoked") { this.revoked = true; this.credential = undefined; this.changed(); }
 			throw new Error(typeof value?.error === "string" ? value.error : "Account request failed.");
 		}
@@ -184,6 +212,8 @@ export class BrowserAccount {
 		if (this.pending) return this.pending;
 		const epoch = this.epoch;
 		const job = (async () => {
+			// Without it the browser still connects, with the key it has, and tries again with its next credential.
+			await this.strengthen().catch(error => console.warn("This browser's account key could not be replaced:", error));
 			const device = await this.identity();
 			const value = await this.request<{ token: string; expires: number }>(`/devices/${device.id}/credential`, {});
 			if (typeof value.token !== "string" || !Number.isSafeInteger(value.expires)) throw new Error("Invalid account credential.");
