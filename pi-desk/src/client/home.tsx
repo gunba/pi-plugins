@@ -177,7 +177,7 @@ export function Home({ host, connected, openConversation, openNavigation }: {
 		<header className="topbar home-topbar"><button className="icon-button mobile-nav" aria-label="Open navigation" onClick={openNavigation}>☰</button>
 			<div className="conversation-heading"><strong>Home</strong>{snapshot.busy && <span>Working…</span>}</div>
 			<div className="top-actions"><span className="home-run" title={snapshot.run ? `${snapshot.run.input} input · ${snapshot.run.output} output · ${snapshot.run.cacheRead} cached tokens` : undefined}>
-				{snapshot.run ? `$${snapshot.run.cost.toFixed(4)} last run` : "Terra 6.1"}</span>
+				{[session?.snapshot?.model?.name, snapshot.run && `$${snapshot.run.cost.toFixed(4)} last run`].filter(Boolean).join(" · ")}</span>
 				<button className="subtle-button" disabled={!key} onClick={() => {
 					if (key && session) openConversation(key);
 					else void open().then(next => { if (next.session) openConversation(referenceKey(computer, next.session)); }).catch(error => setError(failure(error)));

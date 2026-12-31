@@ -63,7 +63,6 @@ import { trackServiceModels } from "../../../pi-service-usage/models.ts";
 import { SessionArchive, withPayload } from "../../../pi-session-memory/extensions/archive.ts";
 import { promptCommandName } from "../shared/prompt-commands.ts";
 import { installHome } from "./home-extension.ts";
-import { HOME_MODEL, HOME_THINKING } from "../shared/home.ts";
 import { entryCheckpoint, readableContextStart } from "../../../pi-codex-wire/extensions/checkpoint-state.ts";
 import { ANTIGRAVITY, OPENING_BYTES, REQUEST_ROOM, afterTurn, latestTurn, messageBytes, utf8Bytes } from "../../../pi-antigravity/opening.ts";
 import { lazyMcpTransports } from "../../../pi-agents/lazy-mcp.ts";
@@ -308,16 +307,11 @@ export class DeskEngine {
 			context = new NativeContext(sessionManager, services.resourceLoader, pin ? [pin.root] : []);
 			services.resourceLoader = context.resources;
 			const saved = sessionManager.buildSessionProjection();
-			const model = options.homeDirectory ? services.modelRuntime.getModel(HOME_MODEL.provider, HOME_MODEL.id)
-				// One saved on a retired provider resumes on the copy that runs its model now, not on the default.
-				: saved.model && services.modelRuntime.getModel(currentProvider(saved.model.provider), saved.model.modelId);
-			// Restored watches may wake during session startup; Home must not briefly run the computer's default model.
-			if (options.homeDirectory && (!model || !services.modelRuntime.hasConfiguredAuth(model.provider)))
-				throw Error("Home needs openai-codex/gpt-6.1-terra in this computer's model store and a usable Codex login.");
+			// One saved on a retired provider resumes on the copy that runs its model now, not on the default.
+			const model = saved.model && services.modelRuntime.getModel(currentProvider(saved.model.provider), saved.model.modelId);
 			const result = await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent,
 				...(model && services.modelRuntime.hasConfiguredAuth(model.provider) ? { model } : {}),
-				...(options.homeDirectory ? { thinkingLevel: HOME_THINKING }
-					: sessionManager.getBranch().some(entry => entry.type === "thinking_level_change") ? { thinkingLevel: saved.thinkingLevel as AgentSession["thinkingLevel"] } : {}),
+				...(sessionManager.getBranch().some(entry => entry.type === "thinking_level_change") ? { thinkingLevel: saved.thinkingLevel as AgentSession["thinkingLevel"] } : {}),
 			});
 			// Batch Desk steering at the native boundary without rewriting terminal preferences.
 			result.session.agent.steeringMode = "all";

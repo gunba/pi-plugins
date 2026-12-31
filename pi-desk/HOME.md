@@ -1,9 +1,10 @@
 # Home
 
 Home is Jordan's page and one persistent Pi conversation on the workspace server
-(the computer that keeps conversation copies). Its model is
-`openai-codex/gpt-6.1-terra`, with extra-high reasoning, selected from the same model store
-as any Desk conversation. Local-only Desk keeps Home on that computer.
+(the computer that keeps conversation copies). Its model
+and reasoning level are chosen under **History**, as in any conversation, and stay as
+chosen; the helpers it starts for scheduled jobs use the same ones. A new Home starts
+on the server's default model. Local-only Desk keeps Home on that computer.
 
 ## Tasks
 
@@ -41,7 +42,7 @@ screen with the page, split by a bar Jordan drags. It follows new messages while
 it is scrolled to its end. The composer supports files, dictation and a saved
 delivery receipt, using normal Desk uploads and input admission. **History** opens the complete native
 conversation, including questions, approvals, tool activity and recovery
-controls. The last turn's cost is shown in the header.
+controls. The header shows the model and the last turn's cost.
 
 Home is a normal Desk worker, not a side model call. Watches, approvals, native
 queueing, model credentials, MCP, agent messaging, compaction and host-update

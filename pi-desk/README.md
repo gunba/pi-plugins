@@ -138,7 +138,7 @@ has **Draw a new one**. A computer without that sign-in draws none.
 ## Home
 
 Home is Jordan's tasks and live work on one page. A
-persistent GPT-6.1 Terra conversation runs on the workspace server, keeps the
+persistent conversation runs on the workspace server, keeps the
 tasks in a Markdown file (`~/.pi/agent/home/tasks.md`), answers the
 composer and keeps that file organised as Jordan's page, which Home shows in
 columns below the live work. Agents add work for Jordan by messaging it.
@@ -559,7 +559,7 @@ own action lock, so a launch dialog does not block another agent's controls.
 **Home** shows Jordan's tasks and live work on one page. It includes
 conversations waiting for answers or approvals, working agents and blocked
 plans. There is no separate task list: Jordan changes the tasks file on the page
-himself, or asks Home's Terra conversation, which keeps it.
+himself, or asks Home's conversation, which keeps it. Its model is chosen under **History**.
 
 The workspace server keeps Home. Remote live-work snapshots are sent when their status changes, not on token
 deltas; disconnected computers are labelled as last-known state.

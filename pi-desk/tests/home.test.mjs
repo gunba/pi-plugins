@@ -9,7 +9,6 @@ import { HomeStore } from "../src/host/home-store.ts";
 import { HostApi } from "../src/host/host-api.ts";
 import { Home, homeWork } from "../src/host/home.ts";
 import { InputLedger } from "../src/host/inputs.ts";
-import { HOME_MODEL } from "../src/shared/home.ts";
 import { SessionCatalog } from "../src/host/session-files.ts";
 import { settle, unseen } from "../src/shared/attention.ts";
 
@@ -63,22 +62,23 @@ test("live work includes questions, approvals, running agents and blocked plans,
 
 function controller(t, notify) {
 	const directory = mkdtempSync(join(tmpdir(), "desk-home-controller-"));
-	const inputs = new InputLedger(directory), sessions = new Map(), admitted = [];
+	const inputs = new InputLedger(directory), sessions = new Map(), admitted = [], commands = [];
 	const core = { directory, sessions, inputs, options: { agentDir: directory }, held: false, closing: false, restoringUpdate: false,
 		createSession(cwd, file, existing) {
-			sessions.set(existing.view.key, { view: { ...existing.view, state: "ready", activation: "activation", snapshot: { model: HOME_MODEL, thinking: "low", activity: "idle" } },
-				worker: { generation: "generation", command: async () => {} } }); return existing.view.key;
+			sessions.set(existing.view.key, { view: { ...existing.view, state: "ready", activation: "activation", snapshot: { model: { provider: "anthropic", id: "claude-opus-5-6" }, thinking: "high", activity: "idle" } },
+				worker: { generation: "generation", command: async command => { commands.push(command); } } }); return existing.view.key;
 		}, waitForSession: async key => sessions.get(key), inputEvent() {}, emit() {}, persistEvent() {}, drainInputs: managed => admitted.push(inputs.next(managed.view.key)), attachments: () => ({ check: ids => ids.map(id => `${id}.png`) }) };
 	let enabled = true;
 	const work = [], home = new Home(core, () => enabled, () => work, notify); home.startsAlone = () => true;
 	t.after(() => { home.close(); inputs.close(); rmSync(directory, { recursive: true, force: true }); });
-	return { home, core, work, admitted, disable: () => { enabled = false; } };
+	return { home, core, work, admitted, commands, disable: () => { enabled = false; } };
 }
 
 test("Home reuses one conversation and receipt after a lost response and worker restart", async t => {
-	const { home, core, admitted, disable } = controller(t);
+	const { home, core, admitted, commands, disable } = controller(t);
 	const id = randomUUID();
 	await home.message(id, "Keep this together");
+	assert.deepEqual(commands, [], "a message leaves the chosen model and reasoning level alone");
 	const first = home.snapshot(), managed = core.sessions.get(first.session);
 	managed.view.activation = "new-activation"; managed.worker.generation = "new-generation";
 	await home.message(id, "Keep this together");

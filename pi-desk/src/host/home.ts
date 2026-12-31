@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { dirname, join } from "node:path";
 import type { InputSubmission } from "../shared/inputs.ts";
 import type { SessionView } from "../shared/protocol.ts";
-import { HOME_MODEL, HOME_THINKING, type HomeSnapshot, type HomeWatch, type HomeWork, type HomeRun } from "../shared/home.ts";
+import type { HomeSnapshot, HomeWatch, HomeWork, HomeRun } from "../shared/home.ts";
 import type { HostCore, ManagedSession } from "./host-core.ts";
 import { openQuestions, planStatus } from "../shared/attention.ts";
 import { HomeStore } from "./home-store.ts";
@@ -80,12 +80,6 @@ export class Home {
 				this.core.createSession(this.directory, undefined, managed);
 			} else if (!managed.worker) this.core.createSession(managed.view.cwd, managed.view.file, managed);
 			managed = await this.core.waitForSession(this.store.get<string>("session")!);
-			const snapshot = managed.view.snapshot;
-			if (snapshot?.model?.id !== HOME_MODEL.id || snapshot?.model?.provider !== HOME_MODEL.provider) {
-
-				await managed.worker!.command({ kind: "model", ...HOME_MODEL });
-			}
-			if (snapshot?.thinking !== HOME_THINKING) await managed.worker!.command({ kind: "thinking", level: HOME_THINKING });
 			if (managed.view.name !== "Home") await managed.worker!.command({ kind: "name", name: "Home" });
 			return managed;
 		})().finally(() => { this.starting = undefined; });

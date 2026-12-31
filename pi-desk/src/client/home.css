@@ -151,7 +151,7 @@
  .home-split { display:block; }
  .home-chat-resize { display:none; }
 }
-/* Home's conversation: Terra's replies as plain text, Jordan's in a quiet bubble on the right; no headings or copy rows. */
+/* Home's conversation: its replies as plain text, Jordan's in a quiet bubble on the right; no headings or copy rows. */
 .home-log .message { margin-bottom:14px; font-size:13.5px; line-height:1.55; }
 .home-log .message-heading, .home-log .message-actions { display:none; }
 .home-log .message-user { margin-left:auto; margin-right:0; min-width:0; max-width:85%; }
