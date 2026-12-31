@@ -5,7 +5,7 @@ import {
 	accountConfiguration, deviceKey, identifier, MEMBERSHIP_LEASE, workspaceIdentity,
 	type AccountConfiguration, type DeviceKey, type DeviceKind, type WorkspaceDevice,
 } from "../shared/account.ts";
-import { AccountProofs } from "../shared/account-proof.ts";
+import { AccountProofs, provenNewKey } from "../shared/account-proof.ts";
 import { AccountError, DeviceAuthority, GoogleOwner, ownerSettings, randomToken, type OwnerSettings } from "./identity.ts";
 import { AccountStore } from "./store.ts";
 import { PushService, type PushNotice } from "./push.ts";
@@ -280,7 +280,7 @@ ${refresh ? `<meta http-equiv="refresh" content="1;url=${escapeHtml(refresh)}">`
 					...(typeof returnTo === "string" ? { returnTo: `${returnTo}/` } : {}) });
 				this.reply(response, 202, { approve: `${this.config.origin}/enrol/${pendingKey}`, code, expires }); return;
 			}
-			const route = /^\/devices\/([^/]+)\/(credential|heartbeat|lease|rename|revoke|push|notify)$/.exec(url.pathname);
+			const route = /^\/devices\/([^/]+)\/(credential|key|heartbeat|lease|rename|revoke|push|notify)$/.exec(url.pathname);
 			if (!route) throw new AccountError(404, "not_found");
 			const deviceId = id(route[1]);
 			const device = await this.device(request, url, input.raw);
@@ -294,6 +294,13 @@ ${refresh ? `<meta http-equiv="refresh" content="1;url=${escapeHtml(refresh)}">`
 			if (device.id !== deviceId) throw new AccountError(403, "invalid_device_proof");
 			if (route[2] === "credential") {
 				this.reply(response, 200, await this.authority.credential(this.store.device(deviceId))); return;
+			}
+			if (route[2] === "key") {
+				let next;
+				try { next = await provenNewKey(input.value, deviceId, device.thumbprint); }
+				catch { throw new AccountError(400, "invalid_device_key"); }
+				await this.store.replaceKey(deviceId, device.thumbprint, next);
+				this.reply(response, 200, { thumbprint: next.thumbprint }); return;
 			}
 			if (route[2] === "heartbeat") {
 				if (device.kind !== "host") throw new AccountError(403, "host_required");

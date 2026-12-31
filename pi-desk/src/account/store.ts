@@ -1,7 +1,7 @@
 import { open, readFile, rename, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import lockfile from "proper-lockfile";
-import { deviceKey, identifier, workspaceIdentity, type AccountConfiguration, type DeviceKind, type WorkspaceDevice } from "../shared/account.ts";
+import { deviceKey, identifier, workspaceIdentity, type AccountConfiguration, type DeviceKey, type DeviceKind, type WorkspaceDevice } from "../shared/account.ts";
 import { AccountError } from "./identity.ts";
 
 /** `owner`: the owner's Google account ID, pinned at the first approval; later approvals must be by the same account. */
@@ -117,6 +117,15 @@ export class AccountStore {
 			const device = state.devices.find(device => device.id === id);
 			if (!device) throw new AccountError(404, "device_not_found");
 			device.revoked ??= Date.now(); device.connected = false;
+		});
+	}
+	/** Knows the device by another key from now on, if it still has the one it asked with. */
+	async replaceKey(id: string, replaces: string, next: { key: DeviceKey; thumbprint: string }): Promise<void> {
+		await this.change(state => {
+			const device = state.devices.find(device => device.id === id);
+			if (!device || device.revoked !== undefined) throw new AccountError(403, "device_unavailable");
+			if (device.thumbprint !== replaces) throw new AccountError(409, "device_identity_changed");
+			device.key = next.key; device.thumbprint = next.thumbprint;
 		});
 	}
 	async rename(id: string, name: unknown): Promise<void> {

@@ -15,25 +15,47 @@ export function conversationGroups(host: WorkspaceState): ConversationGroup[] {
   return [...groups.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** Group icons loaded so far, by group: each group's button loads its icon, and the marks on its conversations show it too. */
-const icons = new Map<string, string>(), iconListeners = new Set<() => void>();
+/** Group icons by group, also kept in this browser, so a page shows them at once: each group's button loads its icon, and the marks on its conversations show it too. */
+const icons = new Map<string, string | undefined>(), iconListeners = new Set<() => void>();
+const stored = (key: string) => `pi-desk:group-icon:${key}`;
+function loadedIcon(key: string): string | undefined {
+  if (!icons.has(key)) {
+    let icon: string | null = null;
+    try { icon = localStorage.getItem(stored(key)); } catch { /* Storage can be refused: it loads as if new. */ }
+    icons.set(key, icon ?? undefined);
+  }
+  return icons.get(key);
+}
+function keepIcon(key: string, icon: string): void {
+  if (loadedIcon(key) === icon) return;
+  icons.set(key, icon);
+  try { localStorage.setItem(stored(key), icon); } catch { /* Refused or full: it lasts as long as the page. */ }
+  for (const listener of iconListeners) listener();
+}
 const useLoadedIcon = (key: string): string | undefined =>
-  useSyncExternalStore(listener => { iconListeners.add(listener); return () => { iconListeners.delete(listener); }; }, () => icons.get(key));
+  useSyncExternalStore(listener => { iconListeners.add(listener); return () => { iconListeners.delete(listener); }; }, () => loadedIcon(key));
+const ICON_DRAWING_MS = 4_000, ICON_RETRY_MS = [5_000, 15_000, 60_000, 5 * 60_000];
 /**
  * A group's icon once a computer has it. `computers` are the connected ones, separated by spaces: the first draws the
- * icon if there is none, or the next when it can't. `asked` changes when a new icon was asked for.
+ * icon if there is none, or the next when it can't. When none answers with one, they are asked again later: a computer
+ * still counts as connected while its connection drops for a moment, so `computers` needn't change when it is back.
+ * `asked` changes when a new icon was asked for.
  */
 function useGroupIcon(name: string, computers: string, asked: number): string | undefined {
   const key = groupKey(name);
   useEffect(() => {
     const ids = computers.split(" ");
-    let timer: ReturnType<typeof setTimeout> | undefined, left = false, at = 0, tries = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined, left = false, at = 0, tries = 0, rounds = 0;
     const ask = (): void => void api<{ icon?: string; drawing?: boolean }>(`/groups/icon?group=${encodeURIComponent(name)}`, undefined, ids[at] || undefined).catch(() => ({}))
       .then((result: { icon?: string; drawing?: boolean }) => {
         if (left) return;
-        if (result.icon) { icons.set(key, result.icon); for (const listener of iconListeners) listener(); }
-        if (result.drawing && ++tries < 60) timer = setTimeout(ask, 4_000);
-        else if (!result.icon && ++at < ids.length) ask();
+        if (result.icon) keepIcon(key, result.icon);
+        if (result.drawing && ++tries < 60) timer = setTimeout(ask, ICON_DRAWING_MS);
+        else if (!result.icon) {
+          if (++at < ids.length) { ask(); return; }
+          at = 0;
+          timer = setTimeout(ask, ICON_RETRY_MS[Math.min(rounds++, ICON_RETRY_MS.length - 1)]);
+        }
       });
     if (computers || !ids[0]) ask();
     return () => { left = true; clearTimeout(timer); };

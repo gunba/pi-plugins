@@ -142,6 +142,13 @@ export class BrowserAccount {
 	}
 	/** The workspace's push key, which a subscription is bound to. */
 	async pushKey(): Promise<string> { return (await this.request<{ key: string }>("/push")).key; }
+	/** Another tab may have moved this browser to a stronger key, which the service then knows it by. */
+	private async rekeyed(device: BrowserDevice): Promise<boolean> {
+		const epoch = this.epoch, saved = await storedDevice(this.namespace);
+		if (epoch !== this.epoch || saved.id !== device.id || saved.publicKey.x === device.publicKey.x) return false;
+		this.device = saved; this.credential = undefined;
+		return true;
+	}
 	/** Every request is signed with this browser's device key. */
 	async request<T>(path: string, input?: Record<string, unknown>): Promise<T> {
 		if (this.closed || this.markedOut()) throw new BrowserSignInRequired();
@@ -166,6 +173,7 @@ export class BrowserAccount {
 			if (response.status === 401 || value?.error === "device_not_found") {
 				this.needsSignIn = true; this.credential = undefined; this.changed(); throw new BrowserSignInRequired();
 			}
+			if (value?.error === "invalid_device_proof" && await this.rekeyed(device)) return this.request<T>(path, input);
 			if (value?.error === "device_revoked") { this.revoked = true; this.credential = undefined; this.changed(); }
 			throw new Error(typeof value?.error === "string" ? value.error : "Account request failed.");
 		}

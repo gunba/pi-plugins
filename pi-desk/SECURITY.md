@@ -32,7 +32,7 @@ hosting administrator or underlying platform.
 
 ## Authentication and access
 
-Each computer and browser has a P-256 signing key, and every account request
+Each computer and browser has its own signing key (P-256, or P-384: see Post-quantum), and every account request
 proves possession of it, binding the method, URL, body, timestamp and replay
 identifier. A new device asks to join with that proof and receives a single-use
 approval link and code. The owner opens the link, signs in with Google and
@@ -42,7 +42,7 @@ by Google for its client, with the request's nonce, the owner's verified email
 and, after the first approval, the pinned Google account ID. Approval enrols the
 key; Google is not used again until another device joins.
 
-The authority issues ES256 device credentials lasting ten minutes, bound to the
+The authority issues signed device credentials lasting ten minutes, bound to the
 workspace, device ID, role and public key. A public device credential alone is
 not a bearer key for opening a channel.
 
@@ -91,7 +91,7 @@ needed. Host admission at the broker requires a fresh challenge signed by the
 enrolled key. Browser and computer then independently verify each other's
 authority-issued credential and possession proof.
 
-Each channel uses fresh ephemeral ECDH P-256 keys. Signed proofs bind the
+Each channel uses fresh ephemeral ECDH P-256 and ML-KEM-1024 keys. Signed proofs bind the
 intended computer, both roles, channel purpose, API/protocol revisions, nonces
 and ephemeral keys. HKDF binds the handshake transcript and derives separate AES-256-GCM
 direction keys. Ordered counters reject reused frames; message sizes,
@@ -114,6 +114,21 @@ it does not make peer text trusted human instructions.
 The broker can observe connection metadata, withhold traffic, disconnect peers
 and record ciphertext. It must not also serve the app or hold its publishing
 credentials, the authority's signing key, or access to its private directory.
+
+## Post-quantum
+
+On 30 December 2026 the NSA, CISA and NIST asked for faster migration away from 256-bit elliptic curves. For Desk the
+channel's own encryption matters most: on a network that inspects TLS, as at Jordan's work, it alone hides what
+passes, and a recording could be read later if its key exchange is broken.
+
+- **Key exchange:** the channel's keys are derived from an ECDH P-256 secret and an ML-KEM-1024 secret together, so
+  both would have to be broken. ML-KEM is `@noble/post-quantum`, which has had no independent audit; a fault in it
+  leaves the ECDH secret. The offer and answer carry ML-KEM's parts inside the signed proofs, so a relay can't take
+  them out. An end from before 0.5.547 has none, and the channel then rests on ECDH alone.
+- **Signatures** can't be forged after the fact, so they come second. Devices and the authority may use P-384, which
+  the NSA still accepts. A device moves to a new key with `/devices/<id>/key`: its present key signs the request,
+  and the new key signs a proof that the device holds it.
+- **Phone notifications** use P-256, which the Web Push standard prescribes.
 
 ## Dashboards on other devices
 

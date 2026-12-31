@@ -1,6 +1,6 @@
 import { createRemoteJWKSet, importJWK, jwtVerify, type JWTVerifyGetKey } from "jose";
 import {
-	DEVICE_AUDIENCE, DEVICE_LIFETIME, DEVICE_TOKEN_TYPE, deviceKey, identifier, workspaceIdentity,
+	DEVICE_AUDIENCE, DEVICE_LIFETIME, DEVICE_TOKEN_TYPE, deviceKey, identifier, signatureAlgorithm, workspaceIdentity,
 	type AccountConfiguration, type DeviceKey, type DeviceKind,
 } from "./account.ts";
 import { accountNow } from "./account-clock.ts";
@@ -27,7 +27,7 @@ export class CredentialVerifier {
 	async verify(token: string, kind: DeviceKind, expectedId?: string): Promise<DeviceCredential> {
 		if (typeof token !== "string" || token.length > 8000) throw new Error("Invalid device credential.");
 		const { payload } = await jwtVerify(token, this.keys, {
-			issuer: this.config.origin, audience: DEVICE_AUDIENCE, algorithms: ["ES256"],
+			issuer: this.config.origin, audience: DEVICE_AUDIENCE, algorithms: ["ES256", "ES384"],
 			typ: DEVICE_TOKEN_TYPE, clockTolerance: 5, currentDate: new Date(accountNow()),
 			requiredClaims: ["exp", "iat", "nbf", "sub", "jti", "wsp", "role", "cnf", "version"],
 		});
@@ -42,7 +42,7 @@ export class CredentialVerifier {
 		}
 		const id = identifier(payload.sub);
 		const { key, thumbprint } = await deviceKey((payload.cnf as { jwk?: unknown }).jwk);
-		const verificationKey = await importJWK(key, "ES256") as CryptoKey;
+		const verificationKey = await importJWK(key, signatureAlgorithm(key.crv)) as CryptoKey;
 		return { id, kind, key, thumbprint, verificationKey, expires: payload.exp };
 	}
 }

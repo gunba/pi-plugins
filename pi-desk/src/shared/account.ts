@@ -5,7 +5,11 @@ export const DEVICE_TOKEN_TYPE = "pi-desk-device+jwt";
 export const DEVICE_LIFETIME = 10 * 60;
 export const MEMBERSHIP_LEASE = 60;
 export type DeviceKind = "host" | "browser";
-export interface DeviceKey extends JWK { kty: "EC"; crv: "P-256"; x: string; y: string }
+export interface DeviceKey extends JWK { kty: "EC"; crv: "P-256" | "P-384"; x: string; y: string }
+/** How a key on this curve signs. Desk moves from P-256 to P-384 (SECURITY.md "Post-quantum"), so both are read. */
+export const signatureAlgorithm = (curve: unknown): "ES256" | "ES384" => curve === "P-384" ? "ES384" : "ES256";
+/** The same for a private key, whose curve WebCrypto holds. */
+export const signsWith = (key: CryptoKey) => signatureAlgorithm((key.algorithm as EcKeyAlgorithm).namedCurve);
 export interface WorkspaceDevice {
 	id: string;
 	kind: DeviceKind;
@@ -62,13 +66,13 @@ export function accountOrigin(value: string): string {
 }
 export async function deviceKey(value: unknown): Promise<{ key: DeviceKey; thumbprint: string }> {
 	if (!value || typeof value !== "object") throw new Error("Invalid device public key.");
-	const input = value as JWK;
-	if (input.kty !== "EC" || input.crv !== "P-256" || input.d !== undefined
-		|| typeof input.x !== "string" || !/^[\w-]{43}$/.test(input.x)
-		|| typeof input.y !== "string" || !/^[\w-]{43}$/.test(input.y)) {
-		throw new Error("Expected a public P-256 device key.");
+	const input = value as JWK, coordinate = input.crv === "P-384" ? /^[\w-]{64}$/ : /^[\w-]{43}$/;
+	if (input.kty !== "EC" || input.crv !== "P-256" && input.crv !== "P-384" || input.d !== undefined
+		|| typeof input.x !== "string" || !coordinate.test(input.x)
+		|| typeof input.y !== "string" || !coordinate.test(input.y)) {
+		throw new Error("Expected a public P-256 or P-384 device key.");
 	}
-	const key: DeviceKey = { kty: "EC", crv: "P-256", x: input.x, y: input.y };
-	await importJWK(key, "ES256");
+	const key: DeviceKey = { kty: "EC", crv: input.crv, x: input.x, y: input.y };
+	await importJWK(key, signatureAlgorithm(key.crv));
 	return { key, thumbprint: await calculateJwkThumbprint(key) };
 }
