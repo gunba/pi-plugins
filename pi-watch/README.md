@@ -54,7 +54,7 @@ from Desk (`desk.ts`); the watch and its events live in Desk's store,
   parent interrupted waits for its parent's next message. Its watches end when its conversation is removed from Desk or moves
   away.
 - An open conversation that waits on its watches, with no armed automatic plan, waiting input or unfinished agent work, sleeps once it has been at rest for 15
-  minutes: closed with no process, kept in the sidebar under Waiting, and reopened when a watch has news. Home stays
+  minutes and its user hasn't typed in it for as long: closed with no process, kept in the sidebar under Waiting, and reopened when a watch has news. Home stays
   open. A question its agent asked without waiting doesn't keep it open: Desk keeps the question on screen, the
   conversation stays in the sidebar's main list, and an answer reopens it.
 - Desk judges `wake_when` with the classifier signed in on the computer running the watch.

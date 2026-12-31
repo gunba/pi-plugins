@@ -756,7 +756,7 @@ export class DeskHost {
 			const waits = !view.home && !!(view.watching || view.wakes) && !!this.watches?.has(view.agentId);
 			if (!worker || !(asked || waits || leaves) || !atRest(view, pending)) { managed.idleSince = undefined; continue; }
 			managed.idleSince ??= now;
-			if (now - managed.idleSince < (asked ? SLEEP_AFTER_MS : WAITING_SLEEP_AFTER_MS)) continue;
+			if (now - managed.idleSince < (asked ? SLEEP_AFTER_MS : WAITING_SLEEP_AFTER_MS) || now - (managed.typed ?? 0) < WAITING_SLEEP_AFTER_MS) continue;
 			managed.idleSince = undefined; managed.keepOnClose = !leaves;
 			void worker.submitControl({ kind: "close", ...(leaves ? {} : { keep: true }), idleGeneration: worker.generation }, worker.generation, randomUUID()).catch(error => {
 				managed.keepOnClose = undefined;

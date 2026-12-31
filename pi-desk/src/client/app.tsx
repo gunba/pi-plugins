@@ -48,7 +48,7 @@ import { PendingInputs } from "./pending-inputs.tsx";
 import { PlanHeader } from "./plan-header.tsx";
 import { askForNotificationsOnFirstClick, useQuestionAlerts } from "./question-alerts.ts";
 import { trackUse } from "./presence.ts";
-import { useFinishedBadge, useSeen } from "./finished.ts";
+import { useFinishedBadge, useSeen, useTyping } from "./finished.ts";
 import { useNoticeLinks, useSharedTask } from "./notice-links.ts";
 import { WakeNotice, waitsToWake } from "./wake-notice.tsx";
 import { ResumeConversation } from "./resume.tsx";
@@ -253,6 +253,7 @@ export function App({ account }: { account?: BrowserAccount }) {
   useEffect(askForNotificationsOnFirstClick, []);
   useEffect(trackUse, []);
   useSeen(session);
+  const typed = useTyping(session);
   useFinishedBadge(state.host?.sessions);
   useQuestionAlerts(state.host?.sessions, selected, conversationTitle);
   useNoticeLinks(state.host?.sessions, key => { setSelected(key); setSidebar(false); setPanel(undefined); },
@@ -628,7 +629,7 @@ export function App({ account }: { account?: BrowserAccount }) {
         newConversation={newConversation.open} resume={() => { setResumeOpen(true); setSidebar(false); }}
         openSettings={openSettings}
         move={setMoving} moves={moves} report={setError} closed={key => { if (selectedRef.current === key) setPanel(undefined); }} />
-      <main className={`main${homeSelected ? " main-home" : ""}`} data-primary-focus tabIndex={-1}>
+      <main className={`main${homeSelected ? " main-home" : ""}`} data-primary-focus tabIndex={-1} onInput={typed}>
         {homeSelected ? <Home host={host} connected={connected} openNavigation={() => setSidebar(true)}
           openConversation={(key, view) => { setSelected(key); setSidebar(false); setPanel(view ? "view" : undefined); if (view) setFocusedView(view); }} />
           : selected === "dashboards" ? <Dashboards host={host} connected={connected} openNavigation={() => setSidebar(true)}

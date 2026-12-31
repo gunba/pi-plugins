@@ -21,6 +21,8 @@ export interface ManagedSession { view: SessionView; worker?: SessionWorker; ini
 	sleepWhenIdle?: boolean;
 	/** When it was last seen idle while it may go back to sleep. */
 	idleSince?: number;
+	/** When the user was last typing in it, to the minute. While that is recent, Desk doesn't close or restart it by itself. */
+	typed?: number;
 	/** It has worked since it was last marked finished (shared/attention.ts settle). */
 	settling?: boolean;
 	/** The computer stopped while its agent was working: Desk reopens it and has the agent carry on, once (wakeDue). */

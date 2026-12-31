@@ -32,6 +32,17 @@ export function useSeen(session: SessionView | undefined): void {
 	}, [key, mark]);
 }
 
+/** Returns what to call as the user types in a conversation: it tells its computer at once, and then each minute, so that Desk leaves it open. */
+export function useTyping(session: SessionView | undefined): () => void {
+	const told = useRef({ key: "", at: 0 }), key = session?.state === "ready" ? session.key : undefined;
+	return () => {
+		if (!key || told.current.key === key && Date.now() - told.current.at < 60_000) return;
+		told.current = { key, at: Date.now() };
+		// A computer on an older Desk doesn't know the request, and closes the conversation as before.
+		void api(`/sessions/${key}/typing`, {}).catch(() => {});
+	};
+}
+
 /** How many conversations finished since anyone looked, on the installed app's icon where the platform shows badges. */
 export function useFinishedBadge(sessions: readonly SessionView[] | undefined): void {
 	// Closed by the user, it is no longer listed as finished; put to sleep by Desk (kept), it still is.

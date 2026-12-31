@@ -1,6 +1,6 @@
 {
   "name": "pi-plugins",
-  "version": "0.29.480",
+  "version": "0.29.481",
   "description": "Custom Pi extensions packaged as one auto-updatable Pi package.",
   "keywords": [
     "pi-package",
