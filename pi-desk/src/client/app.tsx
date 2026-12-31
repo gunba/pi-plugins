@@ -138,7 +138,6 @@ export function App({ account }: { account?: BrowserAccount }) {
     window.addEventListener("error", failed); window.addEventListener("unhandledrejection", rejected);
     return () => { window.removeEventListener("error", failed); window.removeEventListener("unhandledrejection", rejected); };
   }, []);
-  const attachments = useAttachments(selected, setError);
   const titleControl = useRef<{ edit: () => void }>(null);
   const [commandOutput, setCommandOutput] = useState<{ title: string; text: string }>();
   const [latestRequest, setLatestRequest] = useState(0);
@@ -187,6 +186,8 @@ export function App({ account }: { account?: BrowserAccount }) {
     ? currentComputer?.connected ?? state.host.computers.some(computer => computer.connected)
     : transportConnected;
   const epoch = currentComputer?.epoch ?? localEpoch;
+  const attachments = useAttachments(selected, setError, session?.activation && canCompose && connected
+    ? { session: session.key, send: command => api(`/sessions/${session.key}/uploads`, { activation: session.activation, command }) } : undefined);
   const ui = session?.ui, views = useMemo(() => openableViews(session), [session]);
   // Before the transcript asks for its messages (an ordinary effect), so that none sent in between is missed.
   useLayoutEffect(() => showConversation(selected), [selected]);

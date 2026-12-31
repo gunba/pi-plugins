@@ -76,7 +76,7 @@ export function Composer({ session, selected, selectedRef, composerInput, recall
       if (!sending && attachments.ready) attachments.add(event.dataTransfer.files);
     }}>
     <ComposerResize input={composerInput} />
-    <AttachmentList files={attachments.files} disabled={sending} remove={attachments.remove} />
+    <AttachmentList files={attachments.files} progress={attachments.progress} disabled={sending} remove={attachments.remove} />
     <input ref={fileInput} type="file" multiple hidden aria-label="Choose attachments" disabled={sending || !attachments.ready}
       onChange={event => { if (event.target.files) attachments.add(event.target.files); event.target.value = ""; }} />
     {completion.menu}
@@ -183,7 +183,6 @@ export function Composer({ session, selected, selectedRef, composerInput, recall
             || sending || controlBusy || !connected || !session.activation || !["starting", "ready"].includes(session.state)} />
       </div>
     </div>
-    {attachments.progress && <p className="upload-progress" role="status">Uploading {attachments.progress}</p>}
     {!!attachments.files.length && session.snapshot?.model && !session.snapshot.model.images && (
       <p className="upload-progress">This model receives attachments as file paths. Image input is not supported by this model.</p>
     )}

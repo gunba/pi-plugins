@@ -804,8 +804,18 @@ selected conversation, or download files directly. Originals remain, upload
 handles are reset and uncertain delivery still requires confirmation. Copying
 a draft sends nothing.
 
-Sending uploads the files in bounded, retryable chunks. Remote uploads use
-the encrypted relay channel. Files receive private, generated host paths under
+Each file is uploaded as soon as it is attached, if the conversation is open,
+and otherwise when the message is sent. Sending waits for uploads under way.
+An upload goes in bounded chunks and carries on after a dropped connection;
+removing the file deletes the copy. Remote uploads use the encrypted relay
+channel.
+
+On a phone, a JPEG over 1 MB is saved again before it is kept: the same
+resolution (up to 4096 pixels a side) and Exif details, at about a fifth of the
+size, without the video clip that phones store in "motion photos". The limits
+apply to the smaller file. Computers send files unchanged.
+
+ Files receive private, generated host paths under
 the Pi agent directory's `desk/attachments/`; original names cannot select a
 destination or overwrite workspace files. PNG, JPEG, GIF and WebP contents
 are passed to Pi's native image-input API when the selected model supports

@@ -50,9 +50,11 @@ export function Home({ host, connected, openConversation, openNavigation }: {
 	const epoch = useRef(0), posting = useRef(false);
 	/** Page saves made; a poll that a save overtook brings the page from before it, so its snapshot is dropped. */
 	const pageSaves = useRef(0);
-	const attachments = useAttachments(storageKey, setError);
 	const key = snapshot.session ? referenceKey(computer, snapshot.session) : undefined;
 	const session = host.sessions.find(item => item.key === key);
+	// While Home sleeps they wait for the message, which opens it.
+	const attachments = useAttachments(storageKey, setError, online && key && session?.state === "ready" && session.activation
+		? { session: key, send: command => api(`/sessions/${key}/uploads`, { activation: session.activation, command }) } : undefined);
 	const latest = snapshot.messages.filter(message => message.role === "assistant").at(-1);
 	// The conversation with Home sits beside the canvas; closed, only its latest reply shows above the box.
 	const [chatOpen, setChatOpen] = useState(() => { try { return (localStorage.getItem("pi-desk:home:chat") ?? (innerWidth > 760 ? "open" : "closed")) === "open"; } catch { return true; } });
@@ -202,7 +204,7 @@ export function Home({ host, connected, openConversation, openNavigation }: {
 			{!chatOpen && latest && <LatestReply text={latest.text} />}
 			{/* In the open log a message on its way shows itself; the status line is for problems, or when the log is hidden. */}
 			{pending && (!chatOpen || !(online && busy)) && <div className="home-pending" role="status">{online ? busy ? "Sending…" : "Delivery not confirmed" : "Queued · offline"}<span><button className="text-button" disabled={!online || busy} onClick={() => void deliver(pending)}>Check delivery</button><button className="text-button" disabled={busy} onClick={() => setDiscardPending(true)}>Discard local attempt</button></span></div>}
-			<AttachmentList files={attachments.files} remove={id => attachments.remove(id)} disabled={busy || !!pending} />
+			<AttachmentList files={attachments.files} progress={attachments.progress} remove={id => attachments.remove(id)} disabled={busy || !!pending} />
 			<HomeComposer key={storageKey} storageKey={storageKey} control={composer} ready={outboxReady} busy={busy} held={!!pending} attachments={attachments}
 				dictation={dictationComputer(host.computers, computer)} send={send} report={setError} />
 		</section>

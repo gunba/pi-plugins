@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { CHUNK_BYTES, FILE_COUNT, FILE_LIMIT, MESSAGE_FILE_LIMIT, type UploadCommand } from "../shared/attachments.ts";
 import { draftTransaction } from "./draft-database.ts";
+import { lighterPhoto } from "./photos.ts";
 
 export interface DraftFile {
 	id: string; name: string; blob: Blob;
-	uploaded?: { session: string; id: string };
+	/** Its copy at the conversation's computer; `done` once all of it is there. */
+	uploaded?: { session: string; id: string; done?: true };
 }
 async function change(key: string, update?: (files: DraftFile[]) => DraftFile[]): Promise<DraftFile[]> {
 	const transaction = await draftTransaction(update ? "readwrite" : "readonly");
@@ -86,9 +88,23 @@ export const encoded = (blob: Blob): Promise<string> => new Promise((resolve, re
 	reader.readAsDataURL(blob);
 });
 
-export function useAttachments(key: string, report: (text: string) => void) {
+type SendUpload = (command: UploadCommand) => Promise<unknown>;
+/** Tries in a row that got nothing across before an upload is given up, and the wait between them. */
+const UPLOAD_TRIES = 5, UPLOAD_WAIT_MS = 2_000;
+/** The connection dropped or the computer is busy; what the computer has of the file so far stays there. */
+const interrupted = (error: unknown) => error instanceof TypeError || [429, 502, 503, 504].includes((error as { status?: number }).status ?? 0);
+const lost = (error: unknown) => /ENOENT|Attachment.*unavailable|Upload contents changed|arrived different/.test(String(error));
+
+/**
+ * The files attached to one draft, kept on this device until the message is sent. With `early`, the open conversation
+ * they are for, each is uploaded as soon as it is attached, so that sending needn't wait for it.
+ */
+export function useAttachments(key: string, report: (text: string) => void, early?: { session: string; send: SendUpload }) {
 	const [stored, setStored] = useState<{ key: string; files: DraftFile[] }>();
-	const [progress, setProgress] = useState("");
+	/** The share uploaded, of the files being uploaded. */
+	const [progress, setProgress] = useState<Record<string, number>>({});
+	const uploads = useRef(new Map<string, { session: string; id?: string; offset: number; running?: Promise<string> }>()), removed = useRef(new Set<string>());
+	const earlyRef = useRef(early); earlyRef.current = early;
 	const current = useRef(key); current.current = key;
 	const files = stored?.key === key ? stored.files : [];
 	const ready = stored?.key === key;
@@ -106,10 +122,63 @@ export function useAttachments(key: string, report: (text: string) => void) {
 		const files = await change(key, update);
 		if (current.current === key) setStored({ key, files });
 	};
-	const add = (values: FileList | File[]) => {
-		const incoming = Array.from(values).map(file => ({ id: crypto.randomUUID(), name: file.name, blob: file }));
-		void mutate(previous => {
-			const next = [...previous, ...incoming];
+	/** Uploads a file, or waits for its upload under way, and returns its ID there. */
+	const transfer = (file: DraftFile, session: string, send: SendUpload): Promise<string> => {
+		const known = file.uploaded?.session === session ? file.uploaded : undefined;
+		const remember = (uploaded?: DraftFile["uploaded"]) => mutate(files => files.map(item => item.id === file.id ? { ...item, uploaded } : item));
+		let upload = uploads.current.get(file.id);
+		if (upload?.session !== session) uploads.current.set(file.id, upload = { session, id: known?.id, offset: known?.done ? file.blob.size : 0 });
+		const state = upload;
+		return state.running ??= (async () => {
+			for (let failures = 0, restarted = false, done = known?.done;;) {
+				try {
+					if (removed.current.has(file.id)) throw new Error("The file was removed.");
+					if (!state.id) {
+						const response = await send({ kind: "upload_begin", name: file.name, size: file.blob.size }) as { result: { id: string } };
+						state.id = response.result.id; state.offset = 0;
+						await remember({ session, id: state.id });
+					}
+					while (state.offset < file.blob.size) {
+						if (removed.current.has(file.id)) throw new Error("The file was removed.");
+						const { id, offset } = state;
+						setProgress(shares => ({ ...shares, [file.id]: offset / file.blob.size }));
+						await send({ kind: "upload_chunk", id, offset, base64: await encoded(file.blob.slice(offset, offset + CHUNK_BYTES)) });
+						state.offset = offset + CHUNK_BYTES; failures = 0;
+					}
+					// crypto.subtle exists only on secure origins; without it the host still checks the image itself.
+					const sha256 = globalThis.crypto?.subtle ? [...new Uint8Array(await crypto.subtle.digest("SHA-256", await file.blob.arrayBuffer()))]
+						.map(byte => byte.toString(16).padStart(2, "0")).join("") : undefined;
+					await send({ kind: "upload_finish", id: state.id, ...(sha256 ? { sha256 } : {}) });
+					if (!done) await remember({ session, id: state.id, done: true });
+					return state.id;
+				} catch (error) {
+					if (removed.current.has(file.id)) { if (state.id) await send({ kind: "upload_discard", id: state.id }); throw error; }
+					// The computer deletes an upload that no message used within a day.
+					if (lost(error)) {
+						state.id = undefined; done = undefined; await remember();
+						if (restarted) throw error;
+						restarted = true;
+					} else if (interrupted(error) && ++failures < UPLOAD_TRIES) await new Promise(resolve => setTimeout(resolve, UPLOAD_WAIT_MS));
+					else throw error;
+				}
+			}
+		})().finally(() => { state.running = undefined; setProgress(({ [file.id]: _, ...rest }) => rest); });
+	};
+	const waiting = files.map(file => file.id).join(" "), target = early?.session;
+	useEffect(() => {
+		if (!target) return;
+		// Another conversation may be opened meanwhile; this one's uploads carry on. While it is open, its latest process is used.
+		const send: SendUpload = command => (earlyRef.current?.session === target ? earlyRef.current : early!).send(command);
+		// One at a time. A failure waits: sending tries again, and says what is wrong.
+		void (async () => { for (const file of files) if (!file.uploaded?.done || file.uploaded.session !== target) await transfer(file, target, send).catch(() => {}); })();
+	}, [waiting, target]);
+	const add = async (values: FileList | File[]) => {
+		// One at a time, each shown when it is ready: several opened photos would fill a phone's memory.
+		for (const file of Array.from(values)) await attach({ id: crypto.randomUUID(), name: file.name, blob: await lighterPhoto(file) });
+	};
+	const attach = async (file: DraftFile) => {
+		await mutate(previous => {
+			const next = [...previous, file];
 			if (next.length > FILE_COUNT) throw new Error("Attach up to eight files.");
 			if (next.some(file => file.blob.size > FILE_LIMIT)) throw new Error("Each attachment must be at most 8 MiB.");
 			if (next.reduce((sum, file) => sum + file.blob.size, 0) > MESSAGE_FILE_LIMIT) throw new Error("Attachments must total at most 32 MiB.");
@@ -117,40 +186,20 @@ export function useAttachments(key: string, report: (text: string) => void) {
 		}).catch(error => report(String(error)));
 	};
 	return {
-		files, ready, progress, add,
-		remove: (id: string) => { void mutate(files => files.filter(file => file.id !== id)).catch(error => report(String(error))); },
+		files, ready, progress,
+		add: (values: FileList | File[]) => { void add(values).catch(error => report(String(error))); },
+		remove: (id: string) => {
+			removed.current.add(id);
+			// An upload under way deletes its copy itself. One that can't be deleted now goes within a day.
+			const uploaded = files.find(file => file.id === id)?.uploaded;
+			if (uploaded && uploaded.session === early?.session && !uploads.current.get(id)?.running) void early.send({ kind: "upload_discard", id: uploaded.id }).catch(() => {});
+			void mutate(files => files.filter(file => file.id !== id)).catch(error => report(String(error)));
+		},
 		clear: (ids: string[]) => mutate(files => files.filter(file => !ids.includes(file.id))),
-		upload: async (sessionId: string, command: (value: UploadCommand) => Promise<unknown>) => {
+		upload: async (session: string, send: SendUpload) => {
 			const ids: string[] = [];
-			try {
-				for (const file of files) {
-					let id = file.uploaded?.session === sessionId ? file.uploaded.id : undefined;
-					if (!id) {
-						const response = await command({ kind: "upload_begin", name: file.name, size: file.blob.size }) as { result: { id: string } };
-						id = response.result.id;
-						const uploaded = { session: sessionId, id };
-						await mutate(files => files.map(item => item.id === file.id ? { ...item, uploaded } : item));
-					}
-					try {
-						for (let offset = 0; offset < file.blob.size; offset += CHUNK_BYTES) {
-							setProgress(`${file.name} · ${Math.round(offset / file.blob.size * 100)}%`);
-							await command({ kind: "upload_chunk", id, offset, base64: await encoded(file.blob.slice(offset, offset + CHUNK_BYTES)) });
-						}
-						// crypto.subtle exists only on secure origins; without it the host still checks the image itself.
-						const sha256 = globalThis.crypto?.subtle ? [...new Uint8Array(await crypto.subtle.digest("SHA-256", await file.blob.arrayBuffer()))]
-							.map(byte => byte.toString(16).padStart(2, "0")).join("") : undefined;
-						await command({ kind: "upload_finish", id, ...(sha256 ? { sha256 } : {}) });
-					} catch (error) {
-						// Keep uncertain network deliveries retryable; expired uploads need a fresh slot.
-						if (/ENOENT|Attachment.*unavailable|Upload contents changed|arrived different/.test(String(error))) {
-							await mutate(files => files.map(item => item.id === file.id ? { ...item, uploaded: undefined } : item));
-						}
-						throw error;
-					}
-					ids.push(id);
-				}
-				return ids;
-			} finally { setProgress(""); }
+			for (const file of files) ids.push(await transfer(file, session, send));
+			return ids;
 		},
 	};
 }
@@ -164,12 +213,13 @@ function FilePreview({ file }: { file: DraftFile }) {
 	}, [file.blob]);
 	return url ? <img src={url} alt="" /> : <span className="file-icon">▤</span>;
 }
-export function AttachmentList({ files, disabled, remove }: { files: DraftFile[]; disabled: boolean; remove: (id: string) => void }) {
+/** `progress`: the share uploaded, of the files being uploaded. */
+export function AttachmentList({ files, progress, disabled, remove }: { files: DraftFile[]; progress?: Record<string, number>; disabled: boolean; remove: (id: string) => void }) {
 	if (!files.length) return null;
 	return <div className="attachments">{files.map(file => <div className="attachment" key={file.id}>
 		<FilePreview file={file} />
 		<div><strong title={file.name}>{file.name}</strong><small>{file.blob.size < 1024 * 1024
-			? `${Math.ceil(file.blob.size / 1024)} KiB` : `${(file.blob.size / 1024 / 1024).toFixed(1)} MiB`}</small></div>
+			? `${Math.ceil(file.blob.size / 1024)} KiB` : `${(file.blob.size / 1024 / 1024).toFixed(1)} MiB`}{progress?.[file.id] !== undefined && ` · ${Math.round(progress[file.id]! * 100)}% uploaded`}</small></div>
 		<button type="button" disabled={disabled} aria-label={`Remove ${file.name}`} onClick={() => remove(file.id)}>×</button>
 	</div>)}</div>;
 }

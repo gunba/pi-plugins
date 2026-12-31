@@ -44,7 +44,7 @@ export function InteractionForm({ interaction, questions = [], choose, owner = "
 	const [error, setError] = useState("");
 	const [submitting, setSubmitting] = useState(false);
 	// Saved on this device with the draft, so they survive a reload until the question is answered.
-	const attachments = useAttachments(`${QUESTION_FILES}${draftKey}`, setError);
+	const attachments = useAttachments(`${QUESTION_FILES}${draftKey}`, setError, form.kind === "question" ? uploads : undefined);
 	const attach = uploads && form.kind === "question" ? attachments : undefined;
 	// Attached while the conversation was open, which it no longer is: they wait rather than being left out unseen.
 	const held = !attach && form.kind === "question" ? attachments.files : [];
@@ -129,8 +129,7 @@ export function InteractionForm({ interaction, questions = [], choose, owner = "
 			</>
 			: <textarea data-autofocus aria-label={form.title} value={text} onChange={event => setText(event.target.value)} placeholder={form.placeholder}
 				onKeyDown={form.kind === "editor" ? undefined : sendOnEnter} rows={form.kind === "editor" ? 14 : 3} />}
-			{attach && <AttachmentList files={attach.files} disabled={blocked} remove={attach.remove} />}
-			{attach?.progress && <p className="upload-progress" role="status">Uploading {attach.progress}</p>}
+			{attach && <AttachmentList files={attach.files} progress={attach.progress} disabled={blocked} remove={attach.remove} />}
 			{!!held.length && <>
 				<AttachmentList files={held} disabled={blocked} remove={attachments.remove} />
 				<p className="upload-progress">Files go with an answer only while the conversation is open. Open it again to send them, or remove them.</p>
