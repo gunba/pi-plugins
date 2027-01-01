@@ -63,14 +63,16 @@ The data files, newest first:
 - `mail.json`: `{ items: [{ title, detail, url, added }] }`, shown for seven days.
 
 The conversation is Desk's own. On a wide screen it sits where the page leaves room
-for it (`#chat`), or beside a page that leaves none. On a phone it shares the
-screen with the page, split by a bar Jordan drags. It follows new messages while
+for it (`#chat`), or beside a page that leaves none. On a phone the page has the
+whole screen, drawn at 88%, and **Chat** in the header opens the conversation over
+it, full screen; a dot there marks a reply Jordan hasn't read. A notification from
+Home opens the conversation too. It follows new messages while
 it is scrolled to its end. The composer supports files, dictation and a saved
 delivery receipt, using normal Desk uploads and input admission. **History** opens the complete native
 conversation, including questions, approvals, tool activity and recovery
 controls. The header shows how many
 agents need Jordan and are working, the [dashboards](README.md#dashboards) of every computer, Home's next jobs, the
-model and the last turn's cost. On a phone it has room only for the agents that need him and a button for the dashboards.
+model and the last turn's cost. On a phone it has room only for the agents that need him, a button for the dashboards and **Chat**.
 
 Home stays open behind Desk's other pages, so that going back to it shows it at once, as it was. There it asks for news every
 ten seconds, in front every second and a half. Started on Home, Desk shows the page and the conversation when both are ready.

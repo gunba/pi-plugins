@@ -263,7 +263,9 @@ export function App({ account }: { account?: BrowserAccount }) {
   const typed = useTyping(session);
   useFinishedBadge(state.host?.sessions);
   useQuestionAlerts(state.host?.sessions, selected, conversationTitle);
-  useNoticeLinks(state.host?.sessions, key => { setSelected(key); setSidebar(false); setPanel(undefined); },
+  /** When a notification from Home was last pressed: a phone opens Home's conversation for it. */
+  const [homeNotified, setHomeNotified] = useState(0);
+  useNoticeLinks(state.host?.sessions, (key, notified) => { if (key === "home" && notified) setHomeNotified(Date.now()); setSelected(key); setSidebar(false); setPanel(undefined); },
     (computer, provider) => openSettings("accounts", undefined, provider, computer));
   useSharedTask(state.host, workspaceServer, key => { setSelected(key); setSidebar(false); setPanel(undefined); });
   const openSettings = (section: string, key = session?.key, provider?: string, computer?: string) => {
@@ -654,7 +656,7 @@ export function App({ account }: { account?: BrowserAccount }) {
         openSettings={openSettings}
         move={setMoving} moves={moves} report={setError} closed={key => { if (selectedRef.current === key) setPanel(undefined); }} />
       <main className="main" data-primary-focus tabIndex={-1} onInput={typed}>
-        {(homeSelected || homeOpen) && <Home shown={homeSelected} host={host} connected={connected} openNavigation={() => setSidebar(true)} startConversation={text => new Promise(resolve => newConversation.open(undefined, undefined, undefined, "", text, resolve))}
+        {(homeSelected || homeOpen) && <Home shown={homeSelected} notified={homeNotified} host={host} connected={connected} openNavigation={() => setSidebar(true)} startConversation={text => new Promise(resolve => newConversation.open(undefined, undefined, undefined, "", text, resolve))}
           openConversation={(key, view) => { setSelected(key); setSidebar(false); setPanel(view ? "view" : undefined); if (view) setFocusedView(view); }}
           openDashboards={chosen => { setDashboardChosen(chosen); setSelected("dashboards"); setPanel(undefined); }} />}
         {homeSelected ? null : selected === "dashboards" ? <Dashboards host={host} connected={connected} start={dashboardChosen} openNavigation={() => setSidebar(true)}

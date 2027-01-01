@@ -5,7 +5,7 @@ import { openQuestions } from "../shared/attention.ts";
 import type { WorkspaceState } from "./workspace.ts";
 import type { UiAnswer } from "../../../pi-ui/index.ts";
 
-interface Notice { type: "notice"; session?: string; answer?: { interaction: string; key?: string; answer: UiAnswer }; at: number }
+interface Notice { type: "notice"; session?: string; shortcut?: boolean; answer?: { interaction: string; key?: string; answer: UiAnswer }; at: number }
 /** How long a notification's click waits for its conversation to arrive after the app opens. */
 const WAIT_MS = 60_000;
 
@@ -13,9 +13,9 @@ const WAIT_MS = 60_000;
  * A notification's click (public/sw.js) opens its conversation, or the task list, once the app has it; an Android
  * action button also answers the question, if it is still waiting: asked again since, under the same key, or kept by
  * Desk while the conversation sleeps. The home-screen shortcuts (manifest) open the
- * Home the same way, with ?open=.
+ * Home the same way, with ?open=. `open` is told whether it was a notification.
  */
-export function useNoticeLinks(sessions: readonly SessionView[] | undefined, open: (key: string) => void, accounts: (computer: string, provider: string) => void): void {
+export function useNoticeLinks(sessions: readonly SessionView[] | undefined, open: (key: string, notified: boolean) => void, accounts: (computer: string, provider: string) => void): void {
 	const [notice, setNotice] = useState<Notice>();
 	useEffect(() => {
 		const take = (value: unknown) => {
@@ -24,7 +24,7 @@ export function useNoticeLinks(sessions: readonly SessionView[] | undefined, ope
 		};
 		const query = new URLSearchParams(location.search), notice = query.get("notice"), shortcut = query.get("open");
 		if (notice) { try { take(JSON.parse(notice)); } catch { /* not a notice */ } }
-		if (shortcut) take({ type: "notice", session: shortcut });
+		if (shortcut) take({ type: "notice", session: shortcut, shortcut: true });
 		if (notice || shortcut) history.replaceState(null, "", location.pathname + location.hash);
 		const listen = (event: MessageEvent) => take(event.data);
 		navigator.serviceWorker?.addEventListener("message", listen);
@@ -36,10 +36,10 @@ export function useNoticeLinks(sessions: readonly SessionView[] | undefined, ope
 		// A refused sign-in's notice (host phone-notices.ts) names its computer and provider.
 		const [kind, computer, provider] = notice.session.split(":");
 		if (kind === "accounts" && computer && provider) { if (sessions) { accounts(computer, provider); setNotice(undefined); } return; }
-		if (notice.session === "home") { open("home"); setNotice(undefined); return; }
+		if (notice.session === "home") { open("home", !notice.shortcut); setNotice(undefined); return; }
 		const target = sessions?.find(session => session.key === notice.session);
 		if (!target) return;
-		open(target.key); setNotice(undefined);
+		open(target.key, !notice.shortcut); setNotice(undefined);
 		const chosen = notice.answer, waiting = chosen && openQuestions(target).find(item => item.id === chosen.interaction
 			|| !!chosen.key && item.form.kind === "question" && item.form.key === chosen.key);
 		if (waiting) void api(`/sessions/${target.key}/command`, { id: crypto.randomUUID(), generation: target.ui?.generation,

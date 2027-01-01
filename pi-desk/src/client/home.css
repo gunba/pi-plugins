@@ -36,11 +36,6 @@
 .home-body.chat-placed .home-chat { position:absolute; max-width:none; min-height:0; padding-bottom:10px; border:1px solid var(--home-edge); border-radius:11px; background:var(--home-panel); box-shadow:0 1px 2px #0000000a; }
 .home-body.chat-placed .home-compose { margin:0 10px; border-radius:10px; background:var(--home-bg); box-shadow:none; }
 .home-log { flex:1; min-height:0; overflow:auto; padding:12px 16px 4px; scrollbar-width:thin; }
-/* On a phone, the bar Jordan drags to share the screen between the page and the conversation. */
-.home-split { display:none; flex:none; position:relative; height:20px; margin-bottom:-6px; cursor:row-resize; touch-action:none; }
-.home-split::before { content:""; position:absolute; left:50%; top:8px; width:40px; height:4px; margin-left:-20px; border-radius:2px; background:var(--border); }
-.home-split:focus-visible { outline:none; }
-.home-split:focus-visible::before { background:var(--focus-border); }
 .home-log .message { margin-bottom:12px; }
 .home-log .message-assistant > .message-body { padding-left:0; }
 .home-log-empty, .home-log-busy { color:var(--muted); font-size:13px; }
@@ -55,28 +50,29 @@
 .home-compose .icon-button, .home-compose .send-button { flex:none; width:34px; height:34px; }
 .home-pending { display:flex; align-items:center; justify-content:space-between; padding:4px 12px 8px; color:var(--muted); font-size:12px; }
 .home-outgoing { opacity:.6; }
+/* On a phone the dashboard has the whole screen, drawn a little smaller, and this button opens the conversation over it. */
+.home-topbar .home-talk { position:relative; flex:none; display:flex; align-items:center; gap:6px; height:34px; min-height:0; margin-left:2px; padding:0 12px 0 10px; border:0; border-radius:17px; background:var(--accent); color:var(--bg); font-size:13px; font-weight:600; }
+.home-topbar .home-talk.needs { background:var(--input-needed); }
+.home-talk .ui-icon { width:16px; height:16px; stroke-width:2.2; }
+.home-talk i { position:absolute; top:-3px; right:-2px; width:12px; height:12px; border:2px solid var(--home-bg); border-radius:50%; background:#f07878; }
 @media(max-width:760px) {
  .main-home[inert] { width:100%; }
- /* The message box keeps its place here, so it can be used before the page is drawn. */
- .main-home:not(.drawn) .home-body { opacity:1; }
- .main-home:not(.drawn) :is(.home-canvas, .home-log) { opacity:0; }
+ .home-frame { zoom:.88; }
  .home-file textarea { font-size:16px; }
- .main-home .home-topbar { gap:6px; }
+ .main-home .home-topbar { gap:6px; height:50px; }
  .home-topbar .conversation-heading { flex:0 1 auto; margin-right:auto; overflow:hidden; }
  .home-topbar .conversation-heading strong { margin-right:0; font-size:15px; }
  /* The page lists the agents; there is room here only for those that need him. */
  .home-topbar .home-pill:not(.needs) { display:none; }
  .home-topbar .dashboard-links { margin-right:0; }
- .home-next { display:none; }
- .home-run { display:none; }
- .home-chat { padding:7px 10px max(10px,env(safe-area-inset-bottom)); }
+ dialog.home-talking { position:fixed; inset:var(--surface-top, 0) 0 auto; width:100%; max-width:none; height:var(--surface-height, 100dvh); max-height:none; margin:0; padding:0 0 max(10px, env(safe-area-inset-bottom)); border:0; background:var(--bg); }
+ dialog.home-talking[open] { display:flex; flex-direction:column; }
+ .home-talking > .topbar { flex:none; padding:0 8px; gap:8px; }
+ .home-talking .conversation-heading { flex:1; min-width:0; display:grid; }
+ .home-talking .conversation-heading strong { font-size:15px; outline:0; }
+ .home-talking .conversation-heading span { color:var(--muted); font-size:11px; }
+ .home-talking :is(.home-compose, .home-pending, .attachment-list, .question-banner) { flex:none; margin-left:10px; margin-right:10px; }
  .home-compose textarea { font-size:16px; }
- .home-reply { max-height:100px; font-size:12px; }
- .home-body.chat-open { flex-direction:column; }
- .home-body.chat-open .home-canvas { min-height:96px; }
- .home-body.chat-open .home-chat { flex:none; width:auto; max-width:none; height:var(--home-chat-share,50%); min-height:150px; max-height:calc(100% - 96px); border-left:0; border-top:1px solid var(--border); padding-bottom:max(10px,env(safe-area-inset-bottom)); }
- .home-split { display:block; }
- .home-chat-resize { display:none; }
 }
 /* Home's conversation: its replies as plain text, Jordan's in a quiet bubble on the right; no headings or copy rows. */
 .home-log .message { margin-bottom:14px; font-size:13.5px; line-height:1.55; }
