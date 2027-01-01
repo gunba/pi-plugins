@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import type { DashboardView } from "../shared/dashboards.ts";
 import { useConfirmation } from "./confirmation.tsx";
 import { api, computerHere, dashboardSite } from "./connection.ts";
+import { iconStyle, initial, useDrawnIcon } from "./drawn-icon.ts";
 import { Icon } from "./icons.tsx";
 import { Loading } from "./loading.tsx";
 import { RemoteDashboard } from "./remote-dashboard.tsx";
@@ -21,7 +22,13 @@ function dashboardsOf(host: WorkspaceState, connected: boolean): Dashboard[] {
 	return host.computers ? host.computers.flatMap(item => list(item.id, item.name, item.connected, item.dashboards)) : list(undefined, host.name, connected, host.dashboards);
 }
 
-/** The dashboards by name, for Home's top bar. open says whether one was chosen or the whole list. */
+/** A dashboard's picture, or the first letter of its name until its computer has drawn one. `asked` changes when a new one was asked for. */
+function DashboardPicture({ item, asked }: { item: Dashboard; asked?: number }) {
+	const icon = useDrawnIcon(`dashboard-icon:${item.id}`, `/dashboards/icon?key=${encodeURIComponent(item.key)}`, item.connected ? item.computer ?? "" : undefined, asked);
+	return <span className="dashboard-picture" aria-hidden="true" style={iconStyle(icon)}>{!icon && initial(item.name)}</span>;
+}
+
+/** The dashboards, each with its picture, for Home's top bar. open says whether one was chosen or the whole list. */
 export function DashboardLinks({ host, connected, open }: { host: WorkspaceState; connected: boolean; open: (chosen: boolean) => void }) {
 	const all = dashboardsOf(host, connected);
 	if (!all.length) return null;
@@ -29,7 +36,7 @@ export function DashboardLinks({ host, connected, open }: { host: WorkspaceState
 	return <nav className="dashboard-links" aria-label="Dashboards">
 		<button type="button" aria-label="All dashboards" title="All dashboards" onClick={() => open(false)}><Icon name="dashboards" /></button>
 		<div>{all.map(item => <button key={item.id} type="button" className={note(item) && "off"} title={[item.about, note(item)].filter(Boolean).join(" · ")}
-			onClick={() => { localStorage.setItem(CHOSEN, item.id); open(true); }}>{item.name}</button>)}</div>
+			onClick={() => { localStorage.setItem(CHOSEN, item.id); open(true); }}><DashboardPicture item={item} /><span>{item.name}</span></button>)}</div>
 	</nav>;
 }
 
@@ -65,6 +72,12 @@ export function Dashboards({ host, connected, start, openConversation, openNavig
 		if (await confirmation.request({ title: `Remove ${item.name}?`, context: `Dashboard on ${item.place}`, accept: "Remove",
 			body: <p>Desk stops it and takes it off the list. Its files stay, and an agent can add it again.</p> })) await act(item, "remove");
 	};
+	const [redrawn, setRedrawn] = useState(0);
+	const redraw = async (item: Dashboard) => {
+		if (!await confirmation.request({ title: "Draw a new picture?", context: item.name, accept: "Draw", body: <p>The picture it has stays until the new one is ready, in about half a minute.</p> })) return;
+		try { await api("/dashboards/icon", { key: item.key }, item.computer); setRedrawn(count => count + 1); }
+		catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
+	};
 	/** Stop while it runs, otherwise Start: an icon in the list, with its word in the header. */
 	const power = (item: Dashboard, className: string, word = false) => {
 		const on = item.state === "running" || item.state === "starting", label = on ? "Stop" : "Start";
@@ -72,11 +85,12 @@ export function Dashboards({ host, connected, start, openConversation, openNavig
 			onClick={() => void act(item, on ? "stop" : "start")}><Icon name={on ? "stop" : "play"} />{word && label}</button>;
 	};
 	const row = (item: Dashboard) => {
-		const text = <><span className={`status-dot ${item.state === "running" ? "online" : item.state === "stopped" ? "offline" : item.state}`} title={item.state} />
+		const text = <><span className="dashboard-mark"><DashboardPicture item={item} /><span className={`status-dot ${item.state === "running" ? "online" : item.state === "stopped" ? "offline" : item.state}`} title={item.state} /></span>
 			<span><strong>{item.name}</strong>{item.state === "failed" ? <small className="error-text">{["Not running", item.error?.split("\n")[0]].filter(Boolean).join(": ")}</small> : item.about && <small>{item.about}</small>}</span></>;
 		return <li key={item.id} className={`dashboard-row${!phone && item === shown ? " selected" : ""}`}>
+			{/* A row clicked with the mouse (detail is 0 from the keyboard) keeps no focus: any key pressed later, even Shift, would put the ring on it. */}
 			<button type="button" className="dashboard-name" aria-current={!phone && item === shown ? "true" : undefined}
-				onClick={() => { setChosen(item.id); localStorage.setItem(CHOSEN, item.id); setError(""); setOpened(true); }}>{text}</button>
+				onClick={event => { if (event.detail) event.currentTarget.blur(); setChosen(item.id); localStorage.setItem(CHOSEN, item.id); setError(""); setOpened(true); }}>{text}</button>
 			{power(item, "icon-button")}
 		</li>;
 	};
@@ -88,6 +102,8 @@ export function Dashboards({ host, connected, start, openConversation, openNavig
 	const view = shown && <>
 			<header className="topbar">
 				{phone && <button type="button" className="icon-button" aria-label="All dashboards" onClick={() => setOpened(false)}><Icon name="back" /></button>}
+				<button type="button" className="dashboard-redraw" aria-label={`Draw a new picture for ${shown.name}`} title="Draw a new picture" disabled={!shown.connected}
+					onClick={() => void redraw(shown)}><DashboardPicture key={shown.id} item={shown} asked={redrawn} /></button>
 				<div className="dashboard-heading"><strong data-surface-heading tabIndex={-1}>{shown.name}</strong>{!phone && shown.about && <span title={shown.about}>{shown.about}</span>}</div>
 				<div className="top-actions">
 					{agent && <button type="button" className={phone ? "icon-button" : "header-chip"} aria-label={`Open ${conversationTitle(agent)}, the conversation that set it up`} title="Open the conversation that set it up"

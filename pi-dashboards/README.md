@@ -22,7 +22,7 @@ other sites need `target=_blank`, and browsers block `alert`, `confirm` and `pro
 
 ## Who runs them
 
-`<agent folder>/dashboards` has a file for each dashboard, and `dashboards/run` its process, output and how it ended.
+`<agent folder>/dashboards` has a file for each dashboard and the picture that Desk draws for it, and `dashboards/run` its process, output and how it ended.
 `store.ts` works on these files for both Desk and the tool, so the tool also works in terminal Pi without Desk, and either
 sees what the other did. pi-watch's runner process runs the commands, so they go on while Desk and conversations close,
 restart or update.

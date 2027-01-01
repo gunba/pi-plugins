@@ -36,3 +36,5 @@
   --danger: #ed9c9c;
   --notice: #38282a;
 }
+/* Desk's script sets the theme just after the first picture, which follows the system meanwhile: no light flash in the dark. */
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) { color-scheme: dark; --bg: #1b1c20; } }

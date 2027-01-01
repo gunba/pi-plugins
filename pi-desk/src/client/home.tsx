@@ -34,16 +34,32 @@ function shared(previous: HomeSnapshot, next: HomeSnapshot): HomeSnapshot {
 		work: same(previous.work, next.work) ? previous.work : next.work, watches: same(previous.watches, next.watches) ? previous.watches : next.watches };
 }
 
-export function Home({ host, connected, openConversation, openDashboards, openNavigation, startConversation }: {
+interface Props {
+	/** Whether Home is the page on show. Behind another page it stays open, so that going back shows it as it was. */
+	shown: boolean;
 	host: WorkspaceState; connected: boolean; openConversation: (key: string, view?: string) => void; openNavigation: () => void;
 	/** Opens the Dashboards page: with the one just chosen, or the list. */
 	openDashboards: (chosen: boolean) => void;
 	/** Opens the dialog for a new conversation, whose message box then holds this text. */
 	startConversation: (text: string) => Promise<boolean>;
-}) {
+}
+
+/** The computer Home runs on, and whether it can be reached. */
+function homeComputer({ host, connected }: Pick<Props, "host" | "connected">) {
+	const server = host.computers?.find(computer => computer.teleport?.hold);
+	return { computer: server?.id, online: host.computers ? !!server?.connected : connected };
+}
+
+/** Behind another page, Home follows only whether its computer can be reached; it takes in the rest when it is shown. */
+export const Home = memo(HomePage, (was, now) => {
+	if (was.shown || now.shown) return false;
+	const before = homeComputer(was), after = homeComputer(now);
+	return before.computer === after.computer && before.online === after.online;
+});
+
+function HomePage({ shown, host, connected, openConversation, openDashboards, openNavigation, startConversation }: Props) {
 	const phone = useMedia("(max-width: 760px)");
-	const server = host.computers?.find(computer => computer.teleport?.hold), computer = server?.id;
-	const online = host.computers ? !!server?.connected : connected;
+	const { computer, online } = homeComputer({ host, connected });
 	const [snapshot, setSnapshot] = useState<HomeSnapshot>(EMPTY);
 	// The snapshot this view shows; a poll that names it gets only "unchanged" back when nothing changed.
 	const revision = useRef<string | undefined>(undefined);
@@ -66,10 +82,15 @@ export function Home({ host, connected, openConversation, openDashboards, openNa
 	const [app, setApp] = useState<HomeApp>();
 	const appRevision = snapshot.app;
 	useEffect(() => {
-		if (!online || !appRevision) return;
-		const generation = epoch.current;
-		api<HomeApp>("/home/app", undefined, computer).then(next => { if (epoch.current === generation) setApp(next); }, error => { if (epoch.current === generation) setError(failure(error)); });
-	}, [appRevision, online, computer]);
+		if (!online || !appRevision || app?.revision === appRevision) return;
+		let wanted = true;
+		api<HomeApp>("/home/app", undefined, computer).then(next => { if (wanted) setApp(next); }, error => { if (wanted) setError(failure(error)); });
+		return () => { wanted = false; };
+	}, [appRevision, online, computer, shown]);
+	// The page takes a moment to load and then says where the conversation goes, so Home appears when it has, and all at
+	// once. It waits no longer than this, since the message box works without the page.
+	const [drawn, setDrawn] = useState(false), draw = useCallback(() => setDrawn(true), []);
+	useEffect(() => { const timer = setTimeout(draw, 2000); return () => clearTimeout(timer); }, []);
 	// The dashboard says where it leaves room for the conversation; on a phone, or without that, it has a place of its own.
 	const [place, setPlace] = useState<ChatPlace>();
 	// The conversation with Home sits beside the canvas; closed, only its latest reply shows above the box.
@@ -81,7 +102,8 @@ export function Home({ host, connected, openConversation, openDashboards, openNa
 	// the newest message, not the count, says when there is something new.
 	const log = useRef<HTMLDivElement>(null), follow = useRef(true);
 	const newest = snapshot.messages.at(-1)?.id;
-	useLayoutEffect(() => { const node = log.current; if (chatOpen && node && follow.current) node.scrollTop = node.scrollHeight; }, [chatOpen, newest, snapshot.busy, outgoing]);
+	useLayoutEffect(() => { if (shown) follow.current = true; }, [shown]);
+	useLayoutEffect(() => { const node = log.current; if (chatOpen && node && follow.current) node.scrollTop = node.scrollHeight; }, [chatOpen, newest, snapshot.busy, outgoing, shown]);
 	// On a phone the open conversation shares the screen with the page, split where Jordan drags it.
 	const body = useRef<HTMLDivElement>(null);
 	const [share, setShare] = useState(() => { try { const saved = Number(localStorage.getItem("pi-desk:home:split")); return saved >= 0.2 && saved <= 0.85 ? saved : 0.5; } catch { return 0.5; } });
@@ -93,9 +115,11 @@ export function Home({ host, connected, openConversation, openDashboards, openNa
 		const end = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", end); window.removeEventListener("pointercancel", end); };
 		window.addEventListener("pointermove", move); window.addEventListener("pointerup", end); window.addEventListener("pointercancel", end);
 	};
+	const loaded = useRef<string>(undefined);
 	useEffect(() => {
 		const generation = ++epoch.current;
-		setSnapshot(EMPTY); setApp(undefined); revision.current = undefined; setError(""); setBusy(false);
+		if (loaded.current !== storageKey) { loaded.current = storageKey; setSnapshot(EMPTY); setApp(undefined); revision.current = undefined; }
+		setError(""); setBusy(false);
 		setOutboxReady(false); pendingRef.current = undefined; setPending(undefined);
 		try {
 			const restored = JSON.parse(localStorage.getItem(`${storageKey}:pending`) ?? "null") ?? undefined;
@@ -103,27 +127,28 @@ export function Home({ host, connected, openConversation, openDashboards, openNa
 			pendingRef.current = restored; setPending(restored); setOutboxReady(true);
 		}
 		catch { setError("Saved Home messages could not be read. Check this device's storage before sending."); }
-		let timer: ReturnType<typeof setTimeout>;
+		let timer: ReturnType<typeof setTimeout>, failed = false;
 		const poll = async () => {
 			try {
 				if (online) {
 					const saves = pageSaves.current;
 					const next = await api<HomeSnapshot>(revision.current ? `/home?known=${revision.current}` : "/home", undefined, computer);
 					if (epoch.current === generation && pageSaves.current === saves) accept(next);
+					if (epoch.current === generation && failed) { failed = false; setError(""); }
 				}
 			}
-			catch (error) { if (epoch.current === generation) setError(failure(error)); }
-			if (epoch.current === generation) timer = setTimeout(poll, document.hidden ? 10_000 : 1500);
+			catch (error) { if (epoch.current === generation) { failed = true; setError(failure(error)); } }
+			if (epoch.current === generation) timer = setTimeout(poll, document.hidden || !shown ? 10_000 : 1500);
 		};
 		void poll();
 		return () => { epoch.current++; clearTimeout(timer); };
-	}, [storageKey, online]);
+	}, [storageKey, online, shown]);
 	useEffect(() => {
-		if (!key || !session?.finished || (session.seen ?? 0) >= session.finished) return;
+		if (!shown || !key || !session?.finished || (session.seen ?? 0) >= session.finished) return;
 		const seen = () => { if (!document.hidden && document.hasFocus()) void api(`/sessions/${key}/seen`, {}).catch(() => {}); };
 		seen(); window.addEventListener("focus", seen); document.addEventListener("visibilitychange", seen);
 		return () => { window.removeEventListener("focus", seen); document.removeEventListener("visibilitychange", seen); };
-	}, [key, session?.finished, session?.seen]);
+	}, [shown, key, session?.finished, session?.seen]);
 	const open = async () => { const generation = epoch.current, next = await api<HomeSnapshot>("/home/open", {}, computer);
 		if (generation !== epoch.current) throw Error("The workspace server changed. Open Home again.");
 		accept(next); return next; };
@@ -143,7 +168,7 @@ export function Home({ host, connected, openConversation, openDashboards, openNa
 		} catch (error) { if (epoch.current === generation) setError(`${failure(error)} Your message is saved. Retry checks the same delivery; it will not send a second copy.`); }
 		finally { posting.current = false; if (epoch.current === generation) setBusy(false); }
 	};
-	useEffect(() => { if (online && pendingRef.current) void deliver(pendingRef.current); }, [online, storageKey]);
+	useEffect(() => { if (online && pendingRef.current) void deliver(pendingRef.current); }, [online, storageKey, shown]);
 	// Home lists a message only once it has accepted it, so one in the log has arrived even if its reply was lost.
 	useEffect(() => { if (pending && !outgoing && !posting.current) void settle(pending).catch(error => setError(failure(error))); }, [pending, outgoing]);
 	/** Puts a message in the outbox and delivers it; true once the outbox holds it, so the box can let it go. */
@@ -204,7 +229,7 @@ export function Home({ host, connected, openConversation, openDashboards, openNa
 	const wakes = (snapshot.watches ?? NONE).filter(watch => watch.at && watch.at > now && watch.at < tonight).sort((a, b) => a.at! - b.at!).slice(0, 4);
 	const placed = chatOpen ? place : undefined;
 	const outgoingMessage = useMemo(() => outgoing && chatMessage({ id: outgoing.id, role: "user", text: outgoing.text, at: 0 }), [outgoing]);
-	return <>
+	return <div className={`main main-home${drawn ? " drawn" : ""}`} inert={!shown}>
 		<header className="topbar home-topbar"><button className="icon-button mobile-nav" aria-label="Open navigation" onClick={openNavigation}>☰</button>
 			<div className="conversation-heading"><strong>{localDateTime(now, phone ? { weekday: "short", day: "numeric", month: "short" } : { weekday: "long", day: "numeric", month: "long" })}</strong>
 				{needs > 0 && <span className="home-pill needs">{needs} need{needs === 1 ? "s" : ""} you</span>}{working > 0 && <span className="home-pill">{working} working</span>}</div>
@@ -217,9 +242,9 @@ export function Home({ host, connected, openConversation, openDashboards, openNa
 					else void open().then(next => { if (next.session) openConversation(referenceKey(computer, next.session)); }).catch(error => setError(failure(error)));
 				}}>History</button><button className={`icon-button${chatOpen ? " selected" : ""}`} aria-label={chatOpen ? "Hide the conversation" : "Show the conversation"} aria-pressed={chatOpen} onClick={toggleChat}><Icon name="chat" /></button></div>
 		</header>
-		{(!online || error || snapshot.error) && <div className="connection-banner" role="status">{error || snapshot.error || (host.computers && !server ? "Choose a workspace server under Computers → Keep conversation copies to use Home." : "Workspace server offline. Your canvas and draft stay here.")}</div>}
+		{(drawn && !online || error || snapshot.error) && <div className="connection-banner" role="status">{error || snapshot.error || (host.computers && !computer ? "Choose a workspace server under Computers → Keep conversation copies to use Home." : "Workspace server offline. Your canvas and draft stay here.")}</div>}
 		<div ref={body} className={`home-body${chatOpen ? " chat-open" : ""}${placed ? " chat-placed" : ""}`} style={{ "--home-chat-share": `${share * 100}%` } as CSSProperties}>
-		<HomeBoard page={snapshot.page ?? ""} version={snapshot.pageVersion} work={work} watches={snapshot.watches ?? NONE} app={app} save={changePage} chat={chatOpen} place={setPlace}
+		<HomeBoard visible={shown} loaded={draw} page={snapshot.page ?? ""} version={snapshot.pageVersion} work={work} watches={snapshot.watches ?? NONE} app={app} save={changePage} chat={chatOpen} place={setPlace}
 			open={openWork} openWatches={openWatches} ask={ask} send={sendTo} start={start} keep={keep} report={reportPage} />
 		<section className="home-chat" aria-label="Talk to Home" style={placed && { left: placed.x, top: placed.y, width: placed.width, height: placed.height }}>
 			{chatOpen && <div className="pane-resize home-chat-resize" aria-hidden="true" title="Drag to resize · double-click for the usual width"
@@ -240,15 +265,15 @@ export function Home({ host, connected, openConversation, openDashboards, openNa
 			{/* In the open log a message on its way shows itself; the status line is for problems, or when the log is hidden. */}
 			{pending && (!chatOpen || !(online && busy)) && <div className="home-pending" role="status">{online ? busy ? "Sending…" : "Delivery not confirmed" : "Queued · offline"}<span><button className="text-button" disabled={!online || busy} onClick={() => void deliver(pending)}>Check delivery</button><button className="text-button" disabled={busy} onClick={() => setDiscardPending(true)}>Discard local attempt</button></span></div>}
 			<AttachmentList files={attachments.files} progress={attachments.progress} remove={id => attachments.remove(id)} disabled={busy || !!pending} />
-			<HomeComposer key={storageKey} storageKey={storageKey} control={composer} ready={outboxReady} busy={busy} held={!!pending} attachments={attachments}
+			<HomeComposer key={storageKey} visible={shown} storageKey={storageKey} control={composer} ready={outboxReady} busy={busy} held={!!pending} attachments={attachments}
 				dictation={dictationComputer(host.computers, computer)} send={send} report={setError} />
 		</section>
 		</div>
-		{discardPending && <Modal title="Discard local attempt" close={() => setDiscardPending(false)}><p>This does not cancel a message already accepted by Home. Check History before sending another copy. Its text goes back to the message box.</p><div className="dialog-actions"><button onClick={() => setDiscardPending(false)}>Keep checking</button><button onClick={() => {
+		{shown && discardPending && <Modal title="Discard local attempt" close={() => setDiscardPending(false)}><p>This does not cancel a message already accepted by Home. Check History before sending another copy. Its text goes back to the message box.</p><div className="dialog-actions"><button onClick={() => setDiscardPending(false)}>Keep checking</button><button onClick={() => {
 			try { localStorage.removeItem(`${storageKey}:pending`); if (pendingRef.current) composer.current?.restore(pendingRef.current.draft); pendingRef.current = undefined; setPending(undefined); setDiscardPending(false); }
 			catch (error) { setError(failure(error)); }
 		}}>Discard local attempt</button></div></Modal>}
-	</>;
+	</div>;
 }
 const NONE: never[] = [];
 
@@ -256,8 +281,8 @@ const NONE: never[] = [];
  * The message box, with its draft kept here so typing renders only the box. A sent message leaves it as soon as it is
  * in the outbox; one that can't be sent stays.
  */
-function HomeComposer({ storageKey, control, ready, busy, held, attachments, dictation, send, report }: {
-	storageKey: string; control: RefObject<ComposerControl | null>; ready: boolean; busy: boolean;
+function HomeComposer({ visible, storageKey, control, ready, busy, held, attachments, dictation, send, report }: {
+	visible: boolean; storageKey: string; control: RefObject<ComposerControl | null>; ready: boolean; busy: boolean;
 	/** A message is in the outbox: another waits until it is delivered or discarded. */
 	held: boolean;
 	attachments: ReturnType<typeof useAttachments>; dictation: ReturnType<typeof dictationComputer>;
@@ -283,8 +308,9 @@ function HomeComposer({ storageKey, control, ready, busy, held, attachments, dic
 		<textarea ref={editor} rows={1} aria-label="Message Home" placeholder="Tell Desk what you need…" value={draft} maxLength={32_000} onChange={event => save(event.target.value)}
 			onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); attachments.add(event.clipboardData.files); } }}
 			onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); } }} />
-		<DictationButton disabled={!ready || busy || held} computer={dictation} report={report} append={text => { dictated.current = true; save(withDictation(draftRef.current, text)); }}
-			submit={text => { dictated.current = true; const next = withDictation(draftRef.current, text); save(next); submit(next); }} />
+		{/* It answers a shortcut anywhere in Desk, so it is there only while Home is. */}
+		{visible && <DictationButton disabled={!ready || busy || held} computer={dictation} report={report} append={text => { dictated.current = true; save(withDictation(draftRef.current, text)); }}
+			submit={text => { dictated.current = true; const next = withDictation(draftRef.current, text); save(next); submit(next); }} />}
 		<button className="send-button" type="submit" aria-label="Send to Home" disabled={!ready || busy || held || (!draft.trim() && !attachments.files.length)}><Icon name="send" /></button>
 	</form>;
 }

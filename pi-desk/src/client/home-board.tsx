@@ -17,6 +17,10 @@ const READY_MS = 10_000;
 const lead = (text: string | undefined) => /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?\*\*([^*]+):\*\*/.exec(text ?? "")?.[1];
 
 interface Props {
+	/** Whether Home is the page on show: behind another, an open dialog would cover that page. */
+	visible: boolean;
+	/** Called when the page is on the screen, or can't be drawn. */
+	loaded: () => void;
 	page: string; version?: string; work: HomeWork[]; watches: HomeWatch[];
 	/** The dashboard's files; absent until they have arrived. */
 	app?: HomeApp;
@@ -41,7 +45,7 @@ interface Props {
  * carries out the actions listed in act below. Changes to tasks are made here, on the file's lines, so the page never
  * writes the file itself. What sends a message or opens something needs a click or key press of Jordan's.
  */
-export const HomeBoard = memo(function HomeBoard({ page, version, work, watches, app: newest, save, chat, place, open, openWatches, ask, send, start, keep, report }: Props) {
+export const HomeBoard = memo(function HomeBoard({ visible, loaded, page, version, work, watches, app: newest, save, chat, place, open, openWatches, ask, send, start, keep, report }: Props) {
 	const { lines, apply, current } = useLines(page, version, save);
 	const frame = useRef<HTMLIFrameElement>(null), ready = useRef(false), failed = useRef<string>(undefined);
 	const [draft, setDraft] = useState<string>(), [stuck, setStuck] = useState<string>(), [typing, setTyping] = useState(false);
@@ -117,7 +121,7 @@ export const HomeBoard = memo(function HomeBoard({ page, version, work, watches,
 		if (name === "start") return start(text(details.text));
 		throw Error("Desk has no action called " + String(name) + ".");
 	};
-	const latest = useRef({ act, app, keep, place, report }); latest.current = { act, app, keep, place, report };
+	const latest = useRef({ act, app, keep, place, report, loaded }); latest.current = { act, app, keep, place, report, loaded };
 	useEffect(() => {
 		const heard = (event: MessageEvent) => {
 			const data = event.data as Record<string, unknown> | null, { app } = latest.current;
@@ -129,6 +133,7 @@ export const HomeBoard = memo(function HomeBoard({ page, version, work, watches,
 				error => post({ type: "acted", id: data.id, error: error instanceof Error ? error.message : String(error) }));
 			if (data.type === "save" && data.changes && typeof data.changes === "object") void latest.current.keep(data.changes as Record<string, unknown>).catch(() => {});
 			if (data.type === "ready" && app && !ready.current) { ready.current = true; setStuck(undefined); if (!app.problem) latest.current.report(app.version); }
+			if (data.type === "drawn") latest.current.loaded();
 			if (data.type === "typing") setTyping(data.on === true);
 			if (data.type === "failed" && app && !ready.current) failed.current = String(data.error);
 			if (data.type === "key") window.dispatchEvent(new KeyboardEvent("keydown", { ...data, type: undefined, bubbles: true, cancelable: true } as KeyboardEventInit));
@@ -155,8 +160,8 @@ export const HomeBoard = memo(function HomeBoard({ page, version, work, watches,
 			if (ready.current) { clearInterval(timer); return; }
 			if (document.hidden || (waited += 500) < (failed.current ? 1500 : READY_MS)) return;
 			clearInterval(timer);
-			const error = failed.current ?? "The page never called desk.ready().", { app, report } = latest.current;
-			setStuck(error);
+			const error = failed.current ?? "The page never called desk.ready().", { app, report, loaded } = latest.current;
+			setStuck(error); loaded();
 			if (app && !app.problem) report(app.version, error);
 		}, 500);
 		return () => clearInterval(timer);
@@ -170,8 +175,8 @@ export const HomeBoard = memo(function HomeBoard({ page, version, work, watches,
 	return <div className="home-canvas">{notices}
 		{app && <iframe key={shown} ref={frame} className="home-frame" src="/sandbox.html" sandbox="allow-scripts" title="Home"
 			onLoad={() => { given.current = input; post({ type: "render", html: app.html, state: app.state, input, colours: colours() }); }} />}
-		{confirmation.dialog}
-		{draft !== undefined && <Modal title="Edit the tasks file" close={() => setDraft(undefined)} className="home-file">
+		{visible && confirmation.dialog}
+		{visible && draft !== undefined && <Modal title="Edit the tasks file" close={() => setDraft(undefined)} className="home-file">
 			<textarea aria-label="Tasks file" spellCheck={false} value={draft} onChange={event => setDraft(event.target.value)} />
 			<div className="dialog-actions"><button type="button" onClick={() => setDraft(undefined)}>Cancel</button>
 				<button type="button" disabled={!save} onClick={() => { void apply(draft.split("\n")).then(saved => { if (saved) setDraft(undefined); }); }}>Save</button></div>

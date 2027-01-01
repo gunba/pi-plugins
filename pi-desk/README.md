@@ -156,7 +156,10 @@ The button beside Home lists the web pages that agents serve on Jordan's compute
 what each shows and whether it runs. The chosen one opens beside the list. **Stop** keeps one stopped; **Start** keeps it
 running, also after the computer restarts. When one keeps ending by itself, the page shows its last output. The
 header opens the conversation that set it up, opens the page in a tab, or takes it off the list. Home's top bar
-has their names too: a press opens one. Those that are stopped, or on a computer that is offline, are dimmed there.
+has them too: a press opens one. Those that are stopped, or on a computer that is offline, are dimmed there.
+
+Each has a picture, which its computer draws from its name and what it shows, as it does a group's icon. Press the one
+beside an open dashboard's name for a new one.
 
 A dashboard is served on its own computer only (127.0.0.1). A browser there opens it directly; on a phone or another
 computer Desk passes its page's requests over the encrypted connection to that computer. Agents add them with the `dashboard` tool. See

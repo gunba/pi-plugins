@@ -1,12 +1,15 @@
-/* In Home's top bar: one line of names, or two where they don't fit in one. The first button lists them all. */
+/* In Home's top bar, each a picture with its name under it. Those that don't fit are in the list, which the first button opens. */
 .dashboard-links { flex:0 1 auto; min-width:0; margin-right:auto; display:flex; align-items:center; }
-.dashboard-links > button { flex:none; }
-.dashboard-links > div { min-width:0; max-height:50px; display:flex; flex-wrap:wrap; gap:0 1px; overflow:hidden; }
-.dashboard-links button { height:25px; min-height:0; padding:0 8px; border:0; border-radius:7px; background:none; color:color-mix(in srgb, var(--text) 78%, transparent); font-size:12.5px; white-space:nowrap; }
+.dashboard-links button { min-height:0; border:0; border-radius:9px; background:none; color:color-mix(in srgb, var(--text) 78%, transparent); }
 .dashboard-links button:hover { background:var(--hover); color:var(--text); }
 .dashboard-links button:focus-visible { outline-offset:-2px; }
+.dashboard-links > button { flex:none; height:32px; padding:0 8px; }
+.dashboard-links > button .ui-icon { display:block; width:15px; height:15px; color:var(--muted); }
+.dashboard-links > div { min-width:0; height:52px; display:flex; flex-wrap:wrap; gap:0 1px; overflow:hidden; }
+.dashboard-links > div > button { height:52px; display:grid; justify-items:center; align-content:center; gap:3px; padding:0 7px; font-size:11px; line-height:13px; white-space:nowrap; }
 .dashboard-links .off { color:color-mix(in srgb, var(--muted) 65%, transparent); }
-.dashboard-links .ui-icon { display:block; width:15px; height:15px; color:var(--muted); }
+.dashboard-links .off .dashboard-picture { filter:grayscale(1); opacity:.5; }
+.dashboard-picture { flex:none; display:grid; place-items:center; width:32px; height:32px; border-radius:8px; background:var(--hover) center/cover; color:var(--muted); font-size:14px; font-weight:650; }
 .dashboards { display:flex; flex:1; min-height:0; }
 .dashboard-list { flex:none; width:clamp(230px, 14vw, 330px); display:flex; flex-direction:column; border-right:1px solid var(--border); }
 .dashboard-list > .topbar, .dashboard-view > .topbar { padding:0 16px; }
@@ -19,11 +22,16 @@
 .dashboard-row.selected { background:color-mix(in srgb, var(--accent) 19%, var(--bg)); }
 .dashboard-name { flex:1; min-width:0; display:flex; align-items:flex-start; gap:10px; padding:9px 4px 9px 10px; border:0; background:none; text-align:left; }
 .dashboard-name:hover { background:none; }
-.dashboard-name > .status-dot { flex:none; margin-top:6px; }
+/* The row is lit as one shape, so the ring for its name goes round all of it. */
+.dashboard-row:has(> .dashboard-name:focus-visible) { outline:2px solid var(--accent); outline-offset:-2px; }
+.dashboard-name:focus-visible { outline:none; }
+.dashboard-mark { flex:none; position:relative; margin-top:1px; }
+.dashboard-mark > .status-dot { position:absolute; right:-3px; bottom:-3px; margin:0; outline:2px solid var(--bg); }
 .dashboard-name strong { display:block; font-size:14px; font-weight:550; line-height:1.35; overflow-wrap:anywhere; }
 .dashboard-name small { display:block; margin-top:2px; color:var(--muted); font-size:12px; line-height:1.4; }
 .dashboard-row > .icon-button { flex:none; display:grid; place-items:center; width:32px; height:32px; min-width:0; min-height:0; margin:4px 4px 0 0; padding:0; border-radius:7px; color:var(--muted); }
 .dashboard-row > .icon-button:hover:not(:disabled) { background:var(--surface); color:var(--text); }
+.dashboard-row > .icon-button:focus-visible { outline-offset:-2px; }
 .dashboard-row > .icon-button .ui-icon { width:16px; height:16px; }
 /* A hollow square would look like a checkbox. */
 .dashboards :is(.dashboard-power, .dashboard-power:hover) .ui-icon { fill:currentColor; }
@@ -32,6 +40,8 @@
 .dashboard-remote { flex:1; min-height:0; display:flex; flex-direction:column; position:relative; }
 .dashboard-remote > .dashboard-off { position:absolute; inset:0; }
 .dashboard-remote > iframe.pending { visibility:hidden; }
+.dashboard-redraw { flex:none; min-height:0; margin-right:-6px; padding:0; border:0; border-radius:8px; background:none; }
+.dashboard-redraw:hover .dashboard-picture { filter:brightness(1.12); }
 .dashboard-heading { flex:1; min-width:0; display:flex; align-items:baseline; gap:12px; }
 .dashboard-heading strong { flex:none; font-size:14px; font-weight:550; }
 .dashboard-heading span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); font-size:12px; }

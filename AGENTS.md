@@ -45,13 +45,13 @@ broken: stop and tell Jordan what failed in one plain sentence.
    or on that computer, from `~/.pi/agent/git/github.com/gunba/pi-plugins`,
    run `node pi-desk/manage/deploy.ts host <version>`. Host updates do not
    interrupt running conversations; do not wait for them to go idle.
-5. The Perth server (`ssh pi-desk-perth`) publishes the website and installs the
+5. The Sydney server (`ssh pi-desk-sydney`) publishes the website and installs the
    relay and account service from the Desk version it runs. After updating its host,
    `node pi-desk/manage/deploy.ts website` waits until the website serves the release.
    Its root service (`/usr/local/sbin/pi-desk-services-update`) takes only the version
    from Desk and installs the code from that GitHub release, checked against GitHub's
    digests. The `desk` account has no admin rights; root tasks use
-   `ssh pi-desk-perth-admin`, which needs Jordan's YubiKey (PIN and touch), so ask him.
+   `ssh pi-desk-sydney-admin`, which needs Jordan's YubiKey (PIN and touch), so ask him.
 6. Tell Jordan the version, which computers run it, and which open
    conversations still need a restart to pick up plugin changes. Done.
 

@@ -110,6 +110,11 @@ export function App({ account }: { account?: BrowserAccount }) {
   const wideWorkspace = useMedia("(min-width: 1280px)");
   // Below this width the sidebar is a drawer, so the header names the conversation and closes it.
   const phone = useMedia("(max-width: 760px)");
+  // Home stays open behind the other pages: opened afresh, it filled in piece by piece for half a second. On a computer
+  // it opens by itself once Desk has loaded, so that its first visit shows it complete too.
+  const [homeOpen, setHomeOpen] = useState(homeSelected);
+  if (homeSelected && !homeOpen) setHomeOpen(true);
+  useEffect(() => { if (phone) return; const timer = setTimeout(() => setHomeOpen(true), 3000); return () => clearTimeout(timer); }, [phone]);
   const [panel, setPanel] = useState<
     "settings" | "view" | "agents" | undefined
   >();
@@ -648,11 +653,11 @@ export function App({ account }: { account?: BrowserAccount }) {
         newConversation={newConversation.open} resume={() => { setResumeOpen(true); setSidebar(false); }}
         openSettings={openSettings}
         move={setMoving} moves={moves} report={setError} closed={key => { if (selectedRef.current === key) setPanel(undefined); }} />
-      <main className={`main${homeSelected ? " main-home" : ""}`} data-primary-focus tabIndex={-1} onInput={typed}>
-        {homeSelected ? <Home host={host} connected={connected} openNavigation={() => setSidebar(true)} startConversation={text => new Promise(resolve => newConversation.open(undefined, undefined, undefined, "", text, resolve))}
+      <main className="main" data-primary-focus tabIndex={-1} onInput={typed}>
+        {(homeSelected || homeOpen) && <Home shown={homeSelected} host={host} connected={connected} openNavigation={() => setSidebar(true)} startConversation={text => new Promise(resolve => newConversation.open(undefined, undefined, undefined, "", text, resolve))}
           openConversation={(key, view) => { setSelected(key); setSidebar(false); setPanel(view ? "view" : undefined); if (view) setFocusedView(view); }}
-          openDashboards={chosen => { setDashboardChosen(chosen); setSelected("dashboards"); setPanel(undefined); }} />
-          : selected === "dashboards" ? <Dashboards host={host} connected={connected} start={dashboardChosen} openNavigation={() => setSidebar(true)}
+          openDashboards={chosen => { setDashboardChosen(chosen); setSelected("dashboards"); setPanel(undefined); }} />}
+        {homeSelected ? null : selected === "dashboards" ? <Dashboards host={host} connected={connected} start={dashboardChosen} openNavigation={() => setSidebar(true)}
           openConversation={key => { setSelected(key); setPanel(undefined); }} /> : <>
         <header className="topbar">
           <Banner session={session} className="topbar-picture" />

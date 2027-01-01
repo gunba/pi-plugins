@@ -72,6 +72,9 @@ controls. The header shows how many
 agents need Jordan and are working, the [dashboards](README.md#dashboards) of every computer, Home's next jobs, the
 model and the last turn's cost. On a phone it has room only for the agents that need him and a button for the dashboards.
 
+Home stays open behind Desk's other pages, so that going back to it shows it at once, as it was. There it asks for news every
+ten seconds, in front every second and a half. Started on Home, Desk shows the page and the conversation when both are ready.
+
 Home is a normal Desk worker, not a side model call. Watches, approvals, native
 queueing, model credentials, MCP, agent messaging, compaction and host-update
 reattachment use the normal worker lifecycle.

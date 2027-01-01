@@ -53,6 +53,8 @@ export const dashboardFolders = (agentDir: string): string[] => [folder(agentDir
 const definition = (agentDir: string, key: string) => join(folder(agentDir), `${key}.json`);
 const processFile = (agentDir: string, key: string, kind: "run" | "log" | "exit") => join(runs(agentDir), `${key}.${kind}`);
 export const logFile = (agentDir: string, key: string): string => processFile(agentDir, key, "log");
+/** Its picture, which Desk draws (pi-desk/src/host/pictures.ts). */
+export const dashboardIconFile = (agentDir: string, key: string): string => join(folder(agentDir), `${key}.jpg`);
 export const address = ({ port, path }: Pick<Dashboard, "port" | "path">): string => `http://127.0.0.1:${port}/${(path ?? "").replace(/^\/+/, "")}`;
 
 function read<T>(file: string): T | undefined {
@@ -243,7 +245,7 @@ export async function stopDashboard(agentDir: string, key: string): Promise<void
 /** Stops a dashboard and takes it off the list. The files it serves stay. */
 export async function removeDashboard(agentDir: string, key: string): Promise<void> {
 	await stopDashboard(agentDir, key);
-	await locked(agentDir, () => { for (const file of [definition(agentDir, key), logFile(agentDir, key), processFile(agentDir, key, "exit")]) rmSync(file, { force: true }); });
+	await locked(agentDir, () => { for (const file of [definition(agentDir, key), dashboardIconFile(agentDir, key), logFile(agentDir, key), processFile(agentDir, key, "exit")]) rmSync(file, { force: true }); });
 }
 /** Empties a log that has grown too long. Not on Windows, where the command would write on from its old position. */
 export function trimLog(agentDir: string, key: string): void {

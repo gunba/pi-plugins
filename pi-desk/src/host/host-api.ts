@@ -216,6 +216,8 @@ export class HostApi {
 			return reply(await dashboards.request(string(data.key, 200), { method: string(data.method, 10), path: string(data.path, 8_000), headers: data.headers as Record<string, string>,
 				...(data.body === undefined ? {} : { body: string(data.body, 1_000_000) }) }));
 		}
+		if (url.pathname === "/api/dashboards/icon")
+			return reply(this.host.pictures?.()?.dashboardIcon(request.method === "POST" ? string(data.key, 200) : url.searchParams.get("key") ?? "", request.method === "POST") ?? { error: "Desk can't draw pictures on this computer." });
 		if (url.pathname === "/api/dashboards" && request.method === "POST") {
 			const dashboards = this.host.dashboards?.(), action = string(data.action, 10);
 			if (!dashboards) return reply({ error: "Desk isn't running dashboards on this computer." }, 503);

@@ -1,7 +1,13 @@
 /* The dashboard draws its own panels in these colours (public/home/index.html); the bar and the conversation match them. */
 .main-home { --home-bg:#f3f2ef; --home-panel:#fff; --home-edge:#e2e0da; }
 :root[data-theme="dark"] .main-home { --home-bg:#141518; --home-panel:#1d1e23; --home-edge:#2a2c33; }
-.main-home { position:relative; min-width:0; overflow:hidden; }
+.main-home { min-height:0; overflow:hidden; }
+/* Behind another page, at the size it has in front, so that nothing moves when it is shown. Transparent rather than
+   hidden: Chrome drops the picture of a hidden frame, which then shows blank at first. */
+.main-home[inert] { position:absolute; inset:0 auto 0 0; width:calc(100vw - min(var(--sidebar-width, var(--sidebar-pane)), 45vw)); opacity:0; pointer-events:none; }
+.main-home:not(.drawn) :is(.home-body, .dashboard-links, .home-pill, .home-next, .home-run) { opacity:0; }
+/* Meanwhile the conversation takes no room, so the page finds a place for it in the width it will have. */
+@media(min-width:761px) { .main-home:not(.drawn) .home-body.chat-open .home-chat { position:absolute; } }
 .main-home .home-topbar { flex:none; gap:12px; background:var(--home-bg); border-bottom:0; }
 .home-topbar .conversation-heading { flex:none; display:flex; align-items:center; gap:8px; }
 .home-topbar .conversation-heading strong { margin-right:6px; font-size:17px; font-weight:650; letter-spacing:-.017em; }
@@ -50,6 +56,10 @@
 .home-pending { display:flex; align-items:center; justify-content:space-between; padding:4px 12px 8px; color:var(--muted); font-size:12px; }
 .home-outgoing { opacity:.6; }
 @media(max-width:760px) {
+ .main-home[inert] { width:100%; }
+ /* The message box keeps its place here, so it can be used before the page is drawn. */
+ .main-home:not(.drawn) .home-body { opacity:1; }
+ .main-home:not(.drawn) :is(.home-canvas, .home-log) { opacity:0; }
  .home-file textarea { font-size:16px; }
  .main-home .home-topbar { gap:6px; }
  .home-topbar .conversation-heading { flex:0 1 auto; margin-right:auto; overflow:hidden; }

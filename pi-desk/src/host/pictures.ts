@@ -6,6 +6,7 @@ import { StringDecoder } from "node:string_decoder";
 import { ModelRuntime, resizeImage } from "@earendil-works/pi-coding-agent";
 import { atomicJson } from "../../manage/store.ts";
 import { groupKey } from "../../../pi-agents/groups.ts";
+import { dashboardIconFile, findDashboard } from "../../../pi-dashboards/store.ts";
 import { groupIconFile, replaceGroupFile } from "../../../pi-handbook/src/group.ts";
 import { withOpenAIImages } from "../../../pi-openai-images/index.ts";
 import { ServiceUsage } from "../../../pi-service-usage/index.ts";
@@ -59,8 +60,11 @@ export class Pictures {
 	private readonly drawing = new Map<string, { colour: string; subject?: string }>();
 	private queue: string[] = [];
 	private readonly failed = new Map<string, Failure>();
-	/** Groups whose icon is being drawn, and those it failed for. */
+	/** The icon files being drawn, and those that failed. */
 	private readonly icons = new Map<string, { failed?: string; at: number }>();
+	/** What the icons drawn since Desk started show, by file. Icons take turns, so that each is unlike those before it. */
+	private readonly iconSubjects = new Map<string, string>();
+	private iconTurn: Promise<void> = Promise.resolve();
 	/** Agents to draw again though their picture fits their name. */
 	private readonly redraws = new Set<string>();
 	/** When Desk last found no ChatGPT sign-in here. */
@@ -126,37 +130,49 @@ export class Pictures {
 		this.scan();
 	}
 
+	/** A group's icon, kept with its handbook, which Desk mirrors, so one computer draws it for all. */
+	groupIcon(group: string, again = false): DrawnIcon {
+		const agents = () => [...this.core.sessions.values()].filter(item => groupKey(item.view.group ?? "") === groupKey(group)).flatMap(item => nameOf(item) ?? []).slice(0, 12);
+		return this.icon(groupIconFile(this.core.options.agentDir, group), "a group of AI agents", () => ({ name: group, agents: agents() }), again);
+	}
+
+	/** The icon of a dashboard of this computer, kept with its files. */
+	dashboardIcon(key: string, again = false): DrawnIcon {
+		const { agentDir } = this.core.options, { name, about } = findDashboard(agentDir, key);
+		return this.icon(dashboardIconFile(agentDir, key), "a web page", () => ({ name, shows: about }), again);
+	}
+
 	/**
-	 * A group's icon as a data URL, drawn the first time a browser asks for it and kept with the group's handbook, which
-	 * Desk mirrors, so one computer draws it for all. `again` draws a new one; the old one stays until that is ready.
+	 * The icon in a file as a data URL, drawn the first time a browser asks for it. `again` draws a new one; the old one
+	 * stays until that is ready.
 	 */
-	groupIcon(group: string, again = false): { icon?: string; drawing?: boolean; error?: string } {
-		const file = groupIconFile(this.core.options.agentDir, group), key = groupKey(group), state = this.icons.get(key);
+	private icon(file: string, what: string, about: () => About, again: boolean): DrawnIcon {
+		const state = this.icons.get(file), drawing = !!state && !state.failed;
 		let icon: string | undefined;
 		try { icon = "data:image/jpeg;base64," + readFileSync(file).toString("base64"); } catch { /* Not drawn yet. */ }
-		const drawing = !!state && !state.failed;
 		if (!drawing && (again || !icon && (!state || Date.now() - state.at >= RETRY_MS))) {
-			this.icons.set(key, { at: Date.now() });
-			void this.drawIcon(group, file).then(() => this.icons.delete(key), error => {
+			this.icons.set(file, { at: Date.now() });
+			this.iconTurn = this.iconTurn.then(() => this.drawIcon(file, what, about())).then(() => { this.icons.delete(file); }, error => {
 				const message = error instanceof Error ? error.message : String(error);
-				this.icons.set(key, { failed: message, at: Date.now() });
-				if (!this.closed && message !== NO_SIGN_IN) console.error(`Desk couldn't draw an icon for the group ${JSON.stringify(group)}: ${message}`);
+				this.icons.set(file, { failed: message, at: Date.now() });
+				if (!this.closed && message !== NO_SIGN_IN) console.error(`Desk couldn't draw the icon ${basename(file)}: ${message}`);
 			});
 		}
-		const now = this.icons.get(key);
+		const now = this.icons.get(file);
 		return { ...(icon ? { icon } : {}), ...(now && !now.failed ? { drawing: true } : {}), ...(now?.failed ? { error: now.failed } : {}) };
 	}
 
-	private async drawIcon(group: string, file: string): Promise<void> {
-		// Steps of five round the wheel's fourteen colours keep the first groups' icons far apart.
+	private async drawIcon(file: string, what: string, about: About): Promise<void> {
+		// Steps of five round the wheel's fourteen colours keep the first icons of a folder far apart.
 		let drawn = 0;
 		try { drawn = readdirSync(dirname(file)).filter(name => name.endsWith(".jpg") && name !== basename(file)).length; } catch { /* The first. */ }
-		const colour = COLOURS[(drawn + [...this.icons.keys()].indexOf(groupKey(group))) * 5 % COLOURS.length]!;
+		const colour = COLOURS[drawn * 5 % COLOURS.length]!;
 		const runtime = await this.models(), model = await this.imageModel(runtime);
-		const agents = [...this.core.sessions.values()].filter(item => groupKey(item.view.group ?? "") === groupKey(group)).flatMap(item => nameOf(item) ?? []);
-		const subject = await this.subject(runtime, { name: group, agents: agents.slice(0, 12) }, this.subjects("")).catch(() => undefined);
-		const small = await this.generate(runtime, model, [`Square icon for a group of AI agents called ${JSON.stringify(group)}.`,
-			`One bold, simple ${subject ?? "physical object that stands for their work"}, centred and filling most of the square, easy to recognise at 40 pixels.`,
+		// Asked for a new one, it shows something new, so its own subject counts as taken too.
+		const subject = await this.subject(runtime, about, [...this.subjects(""), ...this.iconSubjects.values()]).catch(() => undefined);
+		if (subject) this.iconSubjects.set(file, subject);
+		const small = await this.generate(runtime, model, [`Square icon for ${what} called ${JSON.stringify(about.name)}.`,
+			`One bold, simple ${subject ?? "physical object that stands for it"}, centred and filling most of the square, easy to recognise at 40 pixels.`,
 			`Flat background in deep ${colour}.`, STYLE].join(" "), 192, 192);
 		if (!this.closed) replaceGroupFile(file, Buffer.from(small.data, "base64"));
 	}
@@ -291,7 +307,7 @@ export class Pictures {
 		const model = [...await runtime.getAvailableOfType("chat", PROVIDER)].sort((a, b) => a.cost.output - b.cost.output)[0];
 		if (!model) return undefined;
 		const result = await runtime.completeSimple(model, { systemPrompt: SUBJECT, messages: [{ role: "user", timestamp: Date.now(), content: [
-			`Agent: ${about.name}`, about.opening ? `Its first request: ${about.opening}` : "", about.folder ? `Its folder: ${about.folder}` : "",
+			`${about.shows === undefined ? "Agent" : "Web page"}: ${about.name}`, about.shows ? `It shows: ${about.shows}` : "", about.opening ? `Its first request: ${about.opening}` : "", about.folder ? `Its folder: ${about.folder}` : "",
 			about.agents?.length ? `It is a group of these agents: ${about.agents.join("; ")}` : "",
 			taken.length ? `Already used, so not these: ${taken.join("; ")}` : ""].filter(Boolean).join("\n") }] },
 			{ signal: this.abort.signal, maxTokens: 2000, reasoning: "low" });
@@ -384,11 +400,16 @@ function eligible(managed: ManagedSession): boolean {
 	return !managed.view.home && !managed.view.moved && isOpenSession(managed.view);
 }
 
-/** What a picture is drawn from: the agent's name, the start of its first request, and its folder's name when that says something. */
-interface About { name: string; opening?: string; folder?: string; agents?: string[] }
+/** An icon as a data URL; whether one is being drawn; and why the last drawing failed. */
+interface DrawnIcon { icon?: string; drawing?: boolean; error?: string }
+/**
+ * What a picture is drawn from: an agent's name, the start of its first request, and its folder's name when that says
+ * something; a group's name and its agents' names; or a dashboard's name and what it shows.
+ */
+interface About { name: string; opening?: string; folder?: string; agents?: string[]; shows?: string }
 const STYLE = "Mid-century travel-poster screen print: flat shapes, a few inks, slight paper grain. No text, letters, numbers, logos or brand marks. No border or frame.";
-const SUBJECT = `You choose the picture on an AI agent's banner in an app's sidebar, which helps its user tell the agents apart at a glance.
-Reply with only the subject: one concrete physical object, or a small group of objects, that stands for the agent's work and is easy to recognise when small, in under 12 words.
+const SUBJECT = `You choose the picture that stands for an AI agent, a group of agents or a web page in an app, which helps its user tell them apart at a glance.
+Reply with only the subject: one concrete physical object, or a small group of objects, that stands for its work or what it shows and is easy to recognise when small, in under 12 words.
 No screens, computers, robots, faces, text, numbers or logos. It must clearly differ from every subject already used.`;
 
 function prompt(about: About, subject: string | undefined, colour: string): string {

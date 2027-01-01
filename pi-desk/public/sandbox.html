@@ -1,5 +1,7 @@
 <!doctype html>
 <meta charset="utf-8">
+<!-- Desk's own scheme until a page arrives, so that the empty frame is clear instead of white. -->
+<meta name="color-scheme" content="light dark">
 <title>Page shown by an agent</title>
 <script>
 // Desk's frame for an HTML page an agent shows. Its server sets a Content-Security-Policy that allows inline scripts and
@@ -44,7 +46,11 @@ addEventListener("message", function render(event) {
         tell({ type: "act", id: asked, name: name, details: details === undefined ? null : JSON.parse(JSON.stringify(details)) });
       });
     };
-    window.desk.ready = function () { tell({ type: "ready" }); };
+    window.desk.ready = function () {
+      tell({ type: "ready" });
+      // Two frames on, the page is on the screen.
+      requestAnimationFrame(function () { requestAnimationFrame(function () { tell({ type: "drawn" }); }); });
+    };
     addEventListener("error", function (event) { tell({ type: "failed", error: event.message + (event.lineno ? " (line " + event.lineno + ")" : "") }); });
     // A new version of the page waits until Jordan has finished typing in this one.
     var typing = function (event) { tell({ type: "typing", on: event.type === "focusin" && event.target.matches("input:not([type=checkbox]),textarea,select,[contenteditable]") }); };
