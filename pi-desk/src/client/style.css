@@ -1719,9 +1719,17 @@ details[open] > summary:before {
   .connection-banner {
     padding: 10px 17px;
   }
-  .wake-notice { padding: 9px 12px; gap: 8px; }
+  .wake-notice { position: relative; padding: 9px 12px; gap: 8px; }
+  .wake-notice.folded { width: 100%; min-height: 38px; padding: 4px 10px 4px 12px; text-align: left; }
+  .wake-notice.folded > span { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px; }
+  .wake-notice.folded > small { color: var(--muted); font-size: 12px; }
+  .wake-notice > .ui-icon:last-child, .wake-fold .ui-icon { color: var(--muted); }
+  .wake-notice > .wake-fold { position: absolute; top: 2px; right: 4px; width: 36px; height: 36px; min-height: 0; }
+  .wake-fold .ui-icon { transform: rotate(180deg); }
+  .wake-notice > .wake-fold + .quiet-action { align-self: flex-end; }
   .wake-notice li { flex-wrap: wrap; column-gap: 8px; row-gap: 1px; }
   .wake-notice strong { flex: 1; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; white-space: normal; }
+  .wake-notice.folded strong { flex: 0 1 auto; display: block; white-space: nowrap; font-size: 13px; }
   .wake-notice li > span { flex: 1 0 100%; padding-left: 24px; }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -4,8 +4,11 @@ import type { SessionView } from "../shared/protocol.ts";
 import { everyLabel, sessionActivity, showsWake, wakeLabel } from "./activity.ts";
 import { Icon } from "./icons.tsx";
 import { localDateTime } from "./local-format.ts";
+import { useMedia } from "./surfaces.tsx";
 
 const SHOWN = 3;
+/** On a phone: whether he left the wakes unfolded, in whichever conversation. */
+const UNFOLDED = "pi-desk:wakes-unfolded";
 /** "40 s", "12 min", "3 h 5 min", "2 days 4 h". */
 export function timeLeft(ms: number): string {
 	const seconds = Math.max(0, Math.ceil(ms / 1000));
@@ -30,11 +33,14 @@ export const waitsToWake = (session: SessionView): boolean => showsWake(sessionA
 
 /**
  * What the open conversation waits for: how long until each time that wakes it, and on what condition each of its other
- * watches does. `open` shows its watches, where they can be stopped.
+ * watches does. `open` shows its watches, where they can be stopped. On a phone it is one line about the next of them, which
+ * unfolds into the list.
  */
 export function WakeNotice({ session, watches, open }: { session: SessionView; watches?: readonly WatchSummary[]; open?: () => void }) {
 	const wakes = wakesOf(session, watches), next = wakes[0]?.at;
 	const [now, setNow] = useState(Date.now);
+	const phone = useMedia("(max-width: 760px)"), [unfolded, setUnfolded] = useState(() => localStorage.getItem(UNFOLDED) === "1");
+	const fold = (away: boolean) => { setUnfolded(!away); try { localStorage.setItem(UNFOLDED, away ? "0" : "1"); } catch { /* Kept for this visit. */ } };
 	// The last minutes count by the second.
 	const close = next !== undefined && next - now < 120_000;
 	useEffect(() => {
@@ -43,15 +49,22 @@ export function WakeNotice({ session, watches, open }: { session: SessionView; w
 		return () => clearInterval(timer);
 	}, [close, next]);
 	if (!wakes.length) return null;
+	const when = (wake: Wake) => wake.at === undefined ? `Wakes ${wake.condition}` : wake.at <= now ? "Waking now" : `Wakes in ${timeLeft(wake.at - now)}`;
+	const icon = (wake: Wake) => <Icon name={wake.at === undefined ? "eye" : "clock"} />;
+	if (phone && !unfolded) {
+		const [first, ...others] = wakes as [Wake, ...Wake[]];
+		return <button type="button" className="wake-notice folded" aria-expanded={false} onClick={() => fold(false)}>
+			{icon(first)}<strong>{when(first)}</strong><span>{first.title}</span>{others.length > 0 && <small>+{others.length}</small>}<Icon name="chevron" /></button>;
+	}
 	const rows = wakes.slice(0, SHOWN).map(wake => {
-		const when = wake.at === undefined ? `Wakes ${wake.condition}` : wake.at <= now ? "Waking now" : `Wakes in ${timeLeft(wake.at - now)}`;
 		const more = [wake.at !== undefined && wakeLabel(wake.at, now).replace(/^Wakes /, ""), wake.title, wake.runs && `on ${wake.runs}`,
 			wake.every && `checks every ${everyLabel(wake.every)}`, wake.expires && `within ${timeLeft(wake.expires - now)} at the latest`].filter(Boolean).join(" · ");
-		return <li key={wake.id} title={[when, more, wake.at !== undefined && localDateTime(wake.at)].filter(Boolean).join("\n")}>
-			<Icon name={wake.at === undefined ? "eye" : "clock"} /><strong>{when}</strong><span>{more}</span></li>;
+		return <li key={wake.id} title={[when(wake), more, wake.at !== undefined && localDateTime(wake.at)].filter(Boolean).join("\n")}>
+			{icon(wake)}<strong>{when(wake)}</strong><span>{more}</span></li>;
 	});
 	return <div className="wake-notice" role="status" aria-label="What this conversation waits for">
 		<ul>{rows}</ul>
+		{phone && <button type="button" className="icon-button wake-fold" aria-expanded aria-label="Show only the next" onClick={() => fold(true)}><Icon name="chevron" /></button>}
 		{open && <button type="button" className="quiet-action" onClick={open}>{wakes.length > SHOWN ? `${wakes.length - SHOWN} more` : wakes.length > 1 ? "Watches" : "Watch"} →</button>}
 	</div>;
 }
