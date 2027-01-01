@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,7 +22,7 @@ test("an agent's restart of a dashboard starts it once, while Desk starts what s
 	let desk;
 	t.after(async () => {
 		desk?.close(); await stopDashboard(directory, key);
-		rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+		await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 	});
 	await startDashboard(directory, key); await serving(directory, key);
 	// Desk waits before it repeats a start of its own; one that it finds running, it would start again at once.

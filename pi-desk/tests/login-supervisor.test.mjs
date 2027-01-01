@@ -289,9 +289,10 @@ test("the task of an update on Windows ends with the update, and the host that i
 }, t => {
 	const home = mkdtempSync(join(tmpdir(), "desk update's ")), entry = join(home, "controller.mjs"), launch = randomUUID();
 	let host;
-	t.after(() => {
+	t.after(async () => {
 		if (host) process.kill(host);
-		rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+		// Windows keeps the folder busy until the host is gone. rmSync gives up on a busy folder at once, whatever its retries.
+		await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 	});
 	mkdirSync(join(home, "controllers"));
 	writeFileSync(entry, `import { spawn } from "node:child_process";
