@@ -136,7 +136,7 @@ test("status re-reads completion after acquiring an operation lease instead of r
 
 test("a Node ABI change permits preparation control but not host activation", async t => {
 	const home = fs.mkdtempSync(join(tmpdir(), "desk-node-change-"));
-	t.after(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 }));
+	t.after(() => fs.promises.rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 }));
 	const digest = "a".repeat(64), node = "1";
 	const id = createHash("sha256").update(JSON.stringify([1, digest, process.platform, process.arch, node])).digest("hex");
 	const version = join(home, "versions", id), host = join(version, "source", "pi-desk", "dist", "host");
