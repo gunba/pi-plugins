@@ -9,6 +9,8 @@ import { OMITTED_RESULT, extractSummary } from '../extensions/summary.ts';
 import { NOT_CACHED, writeBrief } from '../extensions/brief.ts';
 import { PLAN_READ } from '../../pi-plan/extensions/plan.ts';
 import { WATCH_ENTRY } from '../../pi-watch/index.ts';
+import { announceWatches } from '../../pi-watch/tool.ts';
+import { provideSessions } from '../../pi-antigravity/opening.ts';
 import { compactionFailure } from '../../pi-context-window/compaction-state.ts';
 
 const usage = { input: 30, output: 900, cacheRead: 9000, cacheWrite: 0, totalTokens: 9930, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.01 } };
@@ -263,6 +265,57 @@ test("a summary request Google's plan API refuses without saying why is sent aga
  other.ctx.model = { provider: 'anthropic', id: 'claude-opus-5-5', api: 'anthropic-messages', contextWindow: 70_000 };
  assert.deepEqual(await hooks.session_before_compact(event(branch), other.ctx), { cancel: true });
  assert.equal(other.requests.filter(request => request.context).length, 1);
+});
+
+test('Antigravity shortens long tool results without giving the summary reader any Pi tools', async t => {
+ // On switching GPS Fix to Neon, the reader called a tool from an earlier system message instead of acknowledging part four.
+ const turns = new Map(), sessions = { latestTurn: id => turns.get(id), forget: async id => { turns.delete(id); } };
+ provideSessions(sessions); t.after(() => provideSessions(undefined));
+ const branch = chain([
+  message('s1', { role: 'system', content: 'Pi instructions', toolsAdded: [{ name: 'codemode', description: 'Runs programs', parameters: { type: 'object' } }] }),
+  message('u1', { role: 'user', content: 'Import the files' }),
+  ...Array.from({ length: 300 }, (_, n) => [
+   message('a' + n, { role: 'assistant', content: [call('t' + n, 'codemode', { code: '…' })], provider: 'openai-codex', usage, stopReason: 'toolUse' }),
+   message('r' + n, result('t' + n, 'x'.repeat(6_000)))]).flat(),
+  message('u2', { role: 'user', content: 'Newest words' }),
+ ]);
+ const { hooks } = harness({ tools: ['codemode'] }), { ctx } = context(branch, undefined, '/'), requests = [];
+ ctx.model = { provider: 'antigravity-acp', id: 'gemini-4-neon', api: 'antigravity-acp', contextWindow: 450_000 };
+ ctx.modelRegistry.streamSimple = (_model, context, options) => ({ result: async () => {
+  requests.push({ ...context, messages: context.messages.slice() });
+  const answer = reply(context.messages.at(-1).content.includes('6. All user messages:') ? '<summary>Imported</summary>' : 'Noted.');
+  turns.set(options.sessionId, { context, reply: answer });
+  return answer;
+ } });
+ const { compaction } = await hooks.session_before_compact(event(branch), ctx);
+ assert.ok(compaction.summary.startsWith('Imported'));
+ for (const request of requests) {
+  assert.deepEqual(request.tools, []);
+  assert.equal(request.messages.some(m => m.role === 'system'), false);
+ }
+ assert.equal(requests.length, 3);
+ const history = requests.at(-1).messages;
+ assert.equal(history[0].content, 'Import the files');
+ assert.equal(history.at(-2).content, 'Newest words');
+ assert.equal(history.filter(m => m.role === 'toolResult').length, 300);
+ assert.equal(turns.size, 0);
+});
+
+test('after rewind the live list overrides watches still called active in the summary', async t => {
+ const branch = chain([
+  message('u1', { role: 'user', content: 'Check again tonight' }),
+  { id: 'w', type: 'custom', customType: WATCH_ENTRY, data: { op: 'desk', id: 'w2', watch: 'second' } },
+  message('a1', reply('Scheduled')),
+ ]);
+ const { hooks } = harness(), { ctx } = context(branch, reply('<summary>Watch w2 is active.</summary>'), '/');
+ const session = ctx.sessionManager.getSessionId();
+ t.after(() => announceWatches({}, session, undefined));
+ for (const running of [[], ['w1: first']]) {
+  announceWatches({}, session, running);
+  const { compaction } = await hooks.session_before_compact(event(branch), ctx);
+  const [, list] = compaction.summary.split('## Watches still running\n');
+  assert.equal(list, 'This list supersedes the summary. Rewinding does not undo a cancellation.\n' + (running.length ? 'Each reports back on its own:\n- w1: first' : 'None.'));
+ }
 });
 
 test("Google's bare refusal of a conversation near or past the window is the overflow Pi compacts and retries for", () => {

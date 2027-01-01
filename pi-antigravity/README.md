@@ -60,10 +60,11 @@ instead (not available on Windows).
   180 KB of the conversation, and a running session only what was added since its last turn (`opening.ts`). A
   conversation switched to Antigravity in Desk that doesn't fit is compacted first, and compactions on Antigravity
   write their summary as one more turn of the conversation's running session, which has seen more of it. Without
-  one, the conversation is shortened (tool calls and results to their first and last 1,000 characters, thinking left
-  out) and read to a helper session in parts of up to 140 KB, which is closed after the summary
-  (`pi-compaction-context/extensions/antigravity.ts`). Checked in December 2026: a code word from the first message
-  was lost after a 260 KB message on switching in, and kept with these summaries.
+  one, a separate session reads the conversation in parts of about 140 KB and closes after writing the summary.
+  It gets neither Pi's system messages nor its tools. The provider would otherwise restore tools declared in those
+  messages even if the reader asked for none. Desk leaves out thinking and keeps up to 1,000 characters at each end
+  of long tool arguments and results, less if needed to aim for three parts. With four full parts Neon started
+  summarising the history itself before Desk had finished sending it (`pi-compaction-context/extensions/antigravity.ts`).
 - `index.ts` loads before the provider and `adapt.ts` after it; Desk's sign-in loads the provider and `adapt.ts`.
   `adapt.ts` replaces members the package does not export and skips any it no longer finds, so check it after each
   provider update.

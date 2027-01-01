@@ -14,8 +14,10 @@ Writes compaction summaries the way Claude Code does, and briefs from the prompt
     Anthropic's) the conversation is sent again in full with its own system prompt, tools and thinking level. After an
     overflow, the oldest tool results and then the oldest messages are left out until it fits.
   - On Antigravity, whose server takes about 180 KB at once, the summary is asked for as one more turn of the
-    conversation's running Antigravity session; without one, the conversation is shortened and read to a helper session
-    in parts (`antigravity.ts`, see `pi-antigravity/README.md`). Files and skills are put back only while the summary,
+    conversation's running Antigravity session. Without one, a separate session reads the conversation in parts of
+    about 140 KB. That reader gets no Pi system messages or tool declarations. Desk shortens long tool arguments and
+    results to try to fit the history in three parts (`antigravity.ts`, see `pi-antigravity/README.md`).
+    Files and skills are put back only while the summary,
     the kept messages and the system prompt still fit in what a new Antigravity session is sent.
   - Pi needs a kept entry, so the last reply and its tool results (or the newest message after it) stay as they were.
     Claude Code keeps nothing; a session too short for Pi to compact cannot be compacted manually either.
@@ -33,8 +35,10 @@ Writes compaction summaries the way Claude Code does, and briefs from the prompt
     puts back: the current contents of the five files most recently read, edited or
     written (up to about 5,000 tokens each, otherwise a note to read them again), the skills loaded since the previous
     compaction (`SKILL.md`, up to 5,000 tokens each and 25,000 in all), the plan unless it is complete, and the watches
-    still running. A skill not read again since the previous compaction is left out: in a conversation that runs for
-    months, every skill it ever read would otherwise come back after every compaction.
+    still running. The live list of watches takes precedence over the summary even when the list is empty: rewinding
+    may hide the message that cancelled a watch but does not restart it. A skill not read again since the previous
+    compaction is left out: in a conversation that runs for months, every skill it ever read would otherwise come
+    back after every compaction.
   - A failed summary (an error, a reply cut off at the output limit, or no summary) is retried with Pi's retry
     settings when the failure is transient, then cancels the compaction and holds automatic compaction as
     `pi-context-window` does. Pi's own summary is never used. Codex conversations use Codex Wire's own compaction.

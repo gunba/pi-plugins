@@ -93,8 +93,16 @@ export function restore(pi: ExtensionAPI, cwd: string, branch: readonly Entry[],
 	pi.events?.emit(PLAN_READ, probe);
 	const plan = !!probe.plan && probe.plan.phase !== "complete";
 	const planSection = plan ? `## Plan\n${planText(probe.plan!)}` : undefined;
-	const watches = (sessionId ? watchList(sessionId) : undefined) ?? recordedWatches(branch);
-	const watchSection = watches.length ? `## Watches still running\nEach reports back on its own:\n${watches.map(item => `- ${item}`).join("\n")}` : undefined;
+	const live = sessionId ? watchList(sessionId) : undefined;
+	const watches = live ?? recordedWatches(branch);
+	// Desk keeps watches outside the tree. A rewind can leave a start on the branch but not its cancellation.
+	const clarify = live !== undefined && branch.some(entry => entry.type === "custom" && entry.customType === WATCH_ENTRY);
+	const watchSection = watches.length || clarify ? [
+		"## Watches still running",
+		...(clarify ? ["This list supersedes the summary. Rewinding does not undo a cancellation."] : []),
+		watches.length ? "Each reports back on its own:" : "None.",
+		...watches.map(item => `- ${item}`),
+	].join("\n") : undefined;
 	const bytes = (text: string) => Buffer.byteLength(text, "utf8");
 	let left = room - bytes(planSection ?? "") - bytes(watchSection ?? "") - HEADINGS_BYTES;
 	const fileParts: string[] = [], restoredFiles: string[] = [];

@@ -15,11 +15,9 @@ import { reasoning, request } from "./summary.ts";
 
 /** History sent with each part: under the provider's 180,000 bytes, with room for its labels and the request after it. */
 const PART_BYTES = 140_000;
-/**
- * Characters kept from each end of a tool call's longer arguments and of a tool result, as Pi's own summaries keep
- * 2,000 of a result, and of any other message's text. They shorten the conversation enough that a long one takes
- * a few parts rather than dozens.
- */
+/** Aim below the point at which Antigravity itself summarised the reader's history (four full parts on Neon). */
+const TARGET_PARTS = 3;
+/** Initial characters to keep at each end of long tool arguments and results, and of other messages respectively. */
 const TOOL_CHARS = 1_000, TEXT_CHARS = 30_000;
 const READER = "You are given a conversation between a user and an AI coding agent in parts, to summarise when asked. Don't call tools.";
 const noted = (part: number, parts: number) => `That was part ${part} of ${parts} of the conversation. Reply only "Noted."`;
@@ -53,7 +51,8 @@ export async function summarizeOnAntigravity(pi: ExtensionAPI, ctx: ExtensionCon
 			ctx.ui.notify(`Antigravity's session could not write the summary, so it is reading the conversation again: ${error instanceof Error ? error.message : String(error)}`, "warning");
 		}
 	}
-	const parts = split(prepare(projection.messages).map(fitted));
+	// The provider merges system messages into the reader's prompt, including their tool declarations even with tools: [].
+	const parts = inParts(prepare(projection.messages).filter(message => message.role !== "system"));
 	if (parts.length === 1) {
 		// A new session of its own takes it all at once and is closed after the reply.
 		const context = { systemPrompt: READER, messages: [...parts[0]!, user(instruction)], tools: [] };
@@ -69,7 +68,7 @@ export async function summarizeOnAntigravity(pi: ExtensionAPI, ctx: ExtensionCon
 			ctx.ui.notify(`Reading the conversation to Antigravity for its summary: part ${index + 1} of ${parts.length}.`, "info");
 			last = await ctx.modelRegistry.streamSimple(model, { systemPrompt: READER, messages: history, tools: [] }, { ...options, sessionId: reader }).result();
 			signal.throwIfAborted();
-			if (last.stopReason !== "stop") throw new Error(last.errorMessage ?? "Antigravity did not take part of the conversation.");
+			if (last.stopReason !== "stop") throw new Error(last.errorMessage ?? `Antigravity stopped while reading part ${index + 1} of ${parts.length} (${last.stopReason}).`);
 			history.push(last);
 		}
 		history.push(...parts.at(-1)!, user(instruction));
@@ -109,13 +108,21 @@ function shorten(message: Message, text: number, tool: number): Message {
 }
 
 /** The message shortened until it fits in a part: several long blocks, many tool calls or wide characters can need more. */
-function fitted(message: Message): Message {
-	let text = TEXT_CHARS, tool = TOOL_CHARS, result = shorten(message, text, tool);
+function fitted(message: Message, tool: number): Message {
+	let text = TEXT_CHARS, result = shorten(message, text, tool);
 	while (messageBytes(result) > PART_BYTES && text > 100) {
 		text = Math.floor(text / 4); tool = Math.max(50, Math.floor(tool / 4));
 		result = shorten(message, text, tool);
 	}
 	return result;
+}
+
+/** Shorten tool output and arguments before allowing more parts. Never drop a message to meet the target. */
+function inParts(messages: Message[]): Message[][] {
+	for (let tool = TOOL_CHARS;; tool = Math.floor(tool / 2)) {
+		const parts = split(messages.map(message => fitted(message, tool)));
+		if (parts.length <= TARGET_PARTS || tool < 100) return parts;
+	}
 }
 
 /** Consecutive runs of messages of up to PART_BYTES each; one message larger than that is a part of its own. */
