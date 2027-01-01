@@ -204,7 +204,9 @@ output directory would replace the host build as well.
 
 **Resume conversation** opens a searchable picker. Choose a computer, then its
 current project, another folder or all projects. Settings provides branch,
-fork, compaction, name and pin controls. **Close** is in the conversation header,
+fork, compaction, name and pin controls. **Rewind** changes which branch agents can find
+with `conversation_search` and `conversation_read`, even with a saved reference. You can
+still select another branch yourself. **Close** is in the conversation header,
 including during startup. Its confirmation identifies the worker and outstanding
 work. Closing stops that worker and removes the session from the workspace;
 its native history remains available in **Resume conversation**. The sidebar

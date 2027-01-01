@@ -18,6 +18,8 @@ export interface SearchSource {
 	title: string;
 	kind: "primary" | "secondary";
 	generation: string;
+	/** Last searchable entry when not at the end of the file. Empty means before the first passage. */
+	head?: string;
 	version: number;
 	cursor: number;
 	updated: number;
@@ -160,6 +162,7 @@ export function searchSource(value: unknown): SearchSource {
 	return { id: searchId(item.id), session: searchText(item.session, 200, "session"),
 		...(item.root === undefined ? {} : { root: searchText(item.root, 200, "root session") }),
 		project: searchText(item.project, 4096, "project", true), title: searchText(item.title, 300, "conversation title", true), kind: item.kind,
+		...(item.head === undefined ? {} : { head: searchText(item.head, 200, "selected branch", true) }),
 		generation: searchId(item.generation), version: searchInteger(item.version, 0, Number.MAX_SAFE_INTEGER, "source version"),
 		cursor: searchInteger(item.cursor, 0, Number.MAX_SAFE_INTEGER, "source cursor"), updated: searchInteger(item.updated, 0, 8.64e15, "source modification time"),
 		...(item.expires === undefined ? {} : { expires: searchInteger(item.expires, 0, 8.64e15, "source expiry") }), complete: item.complete,

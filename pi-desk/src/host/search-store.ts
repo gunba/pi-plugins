@@ -13,16 +13,19 @@ type SourceRow = SearchSource & { scope: string; computer: string; root: string 
 type PassageRow = { ref: string; scope: string; computer: string; source: string; seq: number; entry: string; parent: string | null; ordinal: number;
 	start: number; role: SearchPassage["role"]; tool: string | null; at: number | null; chunk: number; text: string; hash: string };
 export interface SearchFileState { file: string; id: string; stamp: string; offset: number; ordinal: number; anchor: string; seen: string }
-export interface IndexedEntry { id: string; parent?: string; ordinal: number; passages: Omit<SearchPassage, "sequence" | "entry" | "parent" | "ordinal">[] }
+export interface IndexedEntry { id: string; parent?: string | null; ordinal: number; passages: Omit<SearchPassage, "sequence" | "entry" | "parent" | "ordinal">[] }
 export interface QueryScope { remote?: string; local: boolean; localComputer?: string }
 
-/** One search worker owns this connection. Transactions never suspend or invoke callbacks. */
+const visible = "p.id NOT IN (SELECT id FROM off_branch)";
+const sourcesWithHeads = "SELECT s.*,b.head FROM sources s LEFT JOIN branch_heads b USING(scope,computer,id)";
+
 /** The range of references a prefix covers; references are lowercase hex, so "g" sorts after every one that starts with it. */
 function refRange(prefix: string): [string, string] {
 	const value = prefix.toLowerCase();
 	if (!/^[0-9a-f]{12,64}$/.test(value)) throw Error("Invalid source reference.");
 	return [value, `${value}g`];
 }
+/** One search worker owns this connection. Transactions never suspend or invoke callbacks. */
 export class SearchStore {
 	private readonly db: DatabaseSync;
 	private statements = new Map<string, StatementSync>();
@@ -47,6 +50,7 @@ export class SearchStore {
 					root TEXT, project TEXT NOT NULL, title TEXT NOT NULL, kind TEXT NOT NULL, generation TEXT NOT NULL,
 					version INTEGER NOT NULL, cursor INTEGER NOT NULL, updated INTEGER NOT NULL, expires INTEGER, complete INTEGER NOT NULL, warning TEXT,
 					PRIMARY KEY(scope,computer,id));
+				CREATE INDEX IF NOT EXISTS sources_session ON sources(session,updated);
 				CREATE TABLE IF NOT EXISTS chunks (id INTEGER PRIMARY KEY, hash TEXT NOT NULL UNIQUE, text TEXT NOT NULL, vector BLOB, model TEXT);
 				CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(text, content='chunks', content_rowid='id', tokenize='unicode61');
 				CREATE TRIGGER IF NOT EXISTS chunks_insert AFTER INSERT ON chunks BEGIN INSERT INTO chunks_fts(rowid,text) VALUES(new.id,new.text); END;
@@ -63,11 +67,30 @@ export class SearchStore {
 				CREATE INDEX IF NOT EXISTS passages_time ON passages(at);
 				CREATE INDEX IF NOT EXISTS passages_natural ON passages(scope,computer,source,chunk) WHERE role<>'tool';
 				CREATE INDEX IF NOT EXISTS chunks_embedded ON chunks(model) WHERE vector IS NOT NULL;
+				CREATE TABLE IF NOT EXISTS branch_heads (scope TEXT, computer TEXT, id TEXT, head TEXT NOT NULL,
+					PRIMARY KEY(scope,computer,id), FOREIGN KEY(scope,computer,id) REFERENCES sources(scope,computer,id) ON DELETE CASCADE);
+				CREATE TABLE IF NOT EXISTS off_branch (id INTEGER PRIMARY KEY REFERENCES passages(id) ON DELETE CASCADE);
 				CREATE TABLE IF NOT EXISTS embed_queue (chunk INTEGER PRIMARY KEY);
 				CREATE TABLE IF NOT EXISTS inventories (scope TEXT NOT NULL, computer TEXT NOT NULL, epoch TEXT NOT NULL, snapshot TEXT NOT NULL,
 					scanned INTEGER NOT NULL, PRIMARY KEY(scope,computer));
 				CREATE TABLE IF NOT EXISTS inventory_sources (scope TEXT NOT NULL, computer TEXT NOT NULL, source TEXT NOT NULL,
 					PRIMARY KEY(scope,computer,source), FOREIGN KEY(scope,computer) REFERENCES inventories(scope,computer) ON DELETE CASCADE);`);
+			if (!this.get("branches")) this.transaction(() => {
+				// In a chain every entry but the last is a parent. Both counts use covering indexes, not the text.
+				const forks = this.sql(`SELECT scope,computer,id FROM sources s WHERE s.cursor>1 AND
+					(SELECT count(DISTINCT entry) FROM passages p INDEXED BY passages_entry WHERE p.scope=s.scope AND p.computer=s.computer AND p.source=s.id)
+					> 1 + (SELECT count(DISTINCT parent) FROM passages p INDEXED BY passages_parent WHERE p.scope=s.scope AND p.computer=s.computer AND p.source=s.id)
+					AND EXISTS (SELECT 1 FROM passages p WHERE p.scope=s.scope AND p.computer=s.computer AND p.source=s.id AND p.parent IS NOT NULL)`).all();
+				for (const row of forks) {
+					const scope = String(row.scope), computer = String(row.computer);
+					const source = this.source(scope, computer, String(row.id))!;
+					if (this.project(scope, computer, source)) {
+						if (scope === LOCAL) source.version = this.nextVersion();
+						this.saveSource(scope, computer, source);
+					}
+				}
+				this.set("branches", "1");
+			});
 			this.epoch = this.get("epoch") ?? randomUUID(); this.set("epoch", this.epoch);
 			// Conversation chunks that lack this model's embedding. Finding them in chunks read the whole table (most
 			// chunks are tool output, never embedded) each time anything changed; an index made before the queue, or for
@@ -98,21 +121,71 @@ export class SearchStore {
 	file(path: string): SearchFileState | undefined { return this.sql("SELECT * FROM files WHERE file=?").get(path) as unknown as SearchFileState | undefined; }
 	files(): SearchFileState[] { return this.sql("SELECT * FROM files").all() as unknown as SearchFileState[]; }
 	source(scope: string, computer: string, id: string): SearchSource | undefined {
-		const row = this.sql("SELECT * FROM sources WHERE scope=? AND computer=? AND id=?").get(scope, computer, id) as unknown as SourceRow | undefined;
+		const row = this.sql(sourcesWithHeads + " WHERE s.scope=? AND s.computer=? AND s.id=?").get(scope, computer, id) as unknown as SourceRow | undefined;
 		return row && this.sourceValue(row);
 	}
 	private sourceValue(row: SourceRow): SearchSource {
 		return { id: row.id, session: row.session, ...(row.root ? { root: row.root } : {}), project: row.project, title: row.title, kind: row.kind,
-			generation: row.generation, version: row.version, cursor: row.cursor, updated: row.updated, complete: !!row.complete,
+			generation: row.generation, ...(row.head == null ? {} : { head: row.head }), version: row.version, cursor: row.cursor, updated: row.updated, complete: !!row.complete,
 			...(row.expires === null ? {} : { expires: row.expires }), ...(row.warning ? { warning: row.warning } : {}) };
 	}
-	localSources(): SearchSource[] { return (this.sql("SELECT * FROM sources WHERE scope=? AND computer=? AND (expires IS NULL OR expires>?) ORDER BY id").all(LOCAL, LOCAL, Date.now()) as unknown as SourceRow[]).map(row => this.sourceValue(row)); }
+	localSources(): SearchSource[] { return (this.sql(sourcesWithHeads + " WHERE s.scope=? AND s.computer=? AND (expires IS NULL OR expires>?) ORDER BY s.id").all(LOCAL, LOCAL, Date.now()) as unknown as SourceRow[]).map(row => this.sourceValue(row)); }
+	private tail(scope: string, computer: string, source: string): string {
+		return String(this.sql("SELECT entry FROM passages WHERE scope=? AND computer=? AND source=? ORDER BY seq DESC LIMIT 1")
+			.get(scope, computer, source)?.entry ?? "");
+	}
+
+	/** Rebuild visibility after a branch change. True if the title also came from a discarded opening message. */
+	private project(scope: string, computer: string, source: SearchSource): boolean {
+		const id = source.id, head = source.head ?? this.tail(scope, computer, id);
+		this.sql(`DELETE FROM off_branch WHERE id IN (SELECT id FROM passages WHERE scope=? AND computer=? AND source=?)`)
+			.run(scope, computer, id);
+		// CROSS JOIN keeps the path first: otherwise SQLite can scan the entire conversation once per ancestor.
+		// UNION visits each parent once even when a message spans many passages.
+		this.sql(`WITH RECURSIVE path(entry) AS (
+				SELECT ? UNION SELECT p.parent FROM path CROSS JOIN passages p INDEXED BY passages_entry
+				ON p.scope=? AND p.computer=? AND p.source=? AND p.entry=path.entry WHERE p.parent IS NOT NULL
+			) INSERT INTO off_branch SELECT id FROM passages WHERE scope=? AND computer=? AND source=? AND entry NOT IN path`)
+			.run(head, scope, computer, id, scope, computer, id);
+
+		// An unnamed conversation takes its title from the first user message. Don't quote that message on a different branch.
+		const openings = this.sql(`SELECT c.text, p.id IN off_branch AS hidden FROM passages p JOIN chunks c ON c.id=p.chunk
+			WHERE p.scope=? AND p.computer=? AND p.source=? AND p.role='user' AND p.start=0 AND p.parent IS NULL ORDER BY p.seq`)
+			.all(scope, computer, id);
+		const title = (text: unknown) => String(text ?? "").replace(/\s+/g, " ").slice(0, 160);
+		if (!openings.some(row => row.hidden && title(row.text) === source.title)) return false;
+		source.title = title(openings.find(row => !row.hidden)?.text);
+		return true;
+	}
+
+	/** Desk can move the leaf without writing a message. A non-text leaf resolves to its closest searchable ancestor. */
+	selectBranch(path: string, leaf: string | null): SearchSource | undefined {
+		const file = this.file(path);
+		if (!file) return;
+		const link = leaf === null ? { nearest: null } : this.sql("SELECT nearest FROM links WHERE source=? AND entry=?").get(file.id, leaf);
+		if (!link) return; // An append the scanner has not yet reached.
+		const source = this.source(LOCAL, LOCAL, file.id);
+		if (!source) return;
+		const tip = String(link.nearest ?? ""), head = tip === this.tail(LOCAL, LOCAL, file.id) ? undefined : tip;
+		if (source.head === head) return;
+		return this.transaction(() => {
+			source.head = head;
+			source.updated = Math.max(source.updated, Date.now());
+			source.version = this.nextVersion();
+			this.project(LOCAL, LOCAL, source);
+			this.saveSource(LOCAL, LOCAL, source);
+			return source;
+		});
+	}
+
 	private saveSource(scope: string, computer: string, source: SearchSource): void {
 		this.sql(`INSERT INTO sources VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(scope,computer,id) DO UPDATE SET
 			session=excluded.session,root=excluded.root,project=excluded.project,title=excluded.title,kind=excluded.kind,generation=excluded.generation,
 			version=excluded.version,cursor=excluded.cursor,updated=excluded.updated,expires=excluded.expires,complete=excluded.complete,warning=excluded.warning`)
 			.run(scope, computer, source.id, source.session, source.root ?? null, source.project, source.title, source.kind, source.generation,
 				source.version, source.cursor, source.updated, source.expires ?? null, Number(source.complete), source.warning ?? null);
+		if (source.head === undefined) this.sql("DELETE FROM branch_heads WHERE scope=? AND computer=? AND id=?").run(scope, computer, source.id);
+		else this.sql("INSERT OR REPLACE INTO branch_heads VALUES(?,?,?,?)").run(scope, computer, source.id, source.head);
 	}
 	/** Register an append-only source or discard its old generation after a rewrite. No old passage survives a reset. */
 	registerFile(state: SearchFileState, metadata: Omit<SearchSource, "generation" | "version" | "cursor" | "complete">, reset: boolean): SearchSource {
@@ -127,6 +200,7 @@ export class SearchStore {
 				stamp=excluded.stamp,offset=excluded.offset,ordinal=excluded.ordinal,anchor=excluded.anchor,seen=excluded.seen`)
 				.run(state.file, state.id, state.stamp, state.offset, state.ordinal, state.anchor, state.seen);
 			const next: SearchSource = { ...metadata, generation: !reset && previous ? previous.generation : randomUUID(),
+				...(!reset && previous?.head !== undefined ? { head: previous.head } : {}),
 				version: this.nextVersion(), cursor: !reset && previous ? previous.cursor : 0, complete: false };
 			this.saveSource(LOCAL, LOCAL, next); return next;
 		});
@@ -162,14 +236,24 @@ export class SearchStore {
 		return this.transaction(() => {
 			const source = this.source(LOCAL, LOCAL, file.id);
 			if (!source || source.generation !== generation || !this.file(file.file)) throw Error("The indexed source was replaced.");
+			const tail = this.tail(LOCAL, LOCAL, file.id);
+			let tip = source.head ?? tail, changed = false;
 			for (const entry of entries) {
 				const linked = entry.parent ? this.sql("SELECT nearest FROM links WHERE source=? AND entry=?").get(file.id, entry.parent) as { nearest?: string } | undefined : undefined;
-				const parent = linked?.nearest;
+				// Old linear logs omit parentId; an explicit null starts a new branch at the root.
+				const parent = entry.parent === undefined ? tip || undefined : linked?.nearest;
+				if ((parent ?? "") !== tip) changed = true;
+				tip = entry.passages.length ? entry.id : parent ?? "";
 				for (const passage of entry.passages) this.insert(LOCAL, LOCAL, source, { ...passage, sequence: ++source.cursor,
 					entry: entry.id, ...(parent ? { parent } : {}), ordinal: entry.ordinal });
 				this.sql("INSERT OR REPLACE INTO links VALUES(?,?,?)").run(file.id, entry.id, entry.passages.length ? entry.id : parent ?? null);
 			}
+			if (entries.length) {
+				const end = this.tail(LOCAL, LOCAL, file.id);
+				source.head = tip === end ? undefined : tip;
+			}
 			if (update.title !== undefined) source.title = update.title.slice(0, 300);
+			if (changed) this.project(LOCAL, LOCAL, source);
 			if (update.root !== undefined) source.root = update.root;
 			if (update.kind !== undefined) source.kind = update.kind;
 			source.complete = update.complete; source.warning = update.warning; source.version = this.nextVersion();
@@ -211,7 +295,10 @@ export class SearchStore {
 		if (cursor > source.cursor) throw Error("The remote source cursor moved backwards without a new generation.");
 		this.transaction(() => {
 			if (reset) this.sql("DELETE FROM sources WHERE scope=? AND computer=? AND id=?").run(scope, computer, source.id);
-			this.saveSource(scope, computer, { ...source, cursor, complete: source.complete && cursor === source.cursor });
+			const next = { ...source, cursor, complete: source.complete && cursor === source.cursor };
+			if (!reset && previous && previous.head !== source.head && (source.head !== undefined || cursor === source.cursor))
+				this.project(scope, computer, next);
+			this.saveSource(scope, computer, next);
 		});
 		if (reset) this.collect();
 		return cursor;
@@ -224,10 +311,17 @@ export class SearchStore {
 				|| !this.sql("SELECT 1 FROM inventory_sources WHERE scope=? AND computer=? AND source=?").get(scope, computer, source.id))
 				throw Error("The remote source is no longer retained.");
 			if (after !== source.cursor) { if (after + rows.length <= source.cursor) return source.cursor; throw Error("The search range does not continue its source."); }
+			let tail = this.tail(scope, computer, source.id);
+			// A newer offer can clear an explicit selection before the next range arrives.
+			let changed = !!this.sql(`SELECT 1 FROM passages p WHERE scope=? AND computer=? AND source=? AND seq=? AND p.id IN off_branch`)
+				.get(scope, computer, source.id, source.cursor);
 			for (const row of rows) {
+				if (row.entry !== tail && (row.parent ?? "") !== tail) changed = true;
+				tail = row.entry;
 				if (row.sequence !== source.cursor + 1 || row.sequence > metadata.cursor) throw Error("The search range is not contiguous.");
 				this.insert(scope, computer, source, row); source.cursor++;
 			}
+			if (changed || source.head !== undefined) this.project(scope, computer, source);
 			source.complete = metadata.complete && source.cursor === metadata.cursor && source.version === metadata.version;
 			this.saveSource(scope, computer, source); return source.cursor;
 		});
@@ -247,14 +341,20 @@ export class SearchStore {
 		}
 		return result;
 	}
-	private scopeWhere(scope: QueryScope, alias = "s"): { sql: string; parameters: SQLInputValue[] } {
+	private scopeWhere(scope: QueryScope, alias: string): { sql: string; parameters: SQLInputValue[] } {
 		const parts: string[] = [], parameters: SQLInputValue[] = [];
 		if (scope.local) { parts.push(`(${alias}.scope=? AND ${alias}.computer=?)`); parameters.push(LOCAL, LOCAL); }
 		if (scope.remote) { parts.push(`${alias}.scope=?`); parameters.push(scope.remote); }
 		return { sql: `(${parts.join(" OR ") || "0"}) AND (${alias}.expires IS NULL OR ${alias}.expires>?)`, parameters: [...parameters, Date.now()] };
 	}
+	/** A previous computer can hold the same session on a branch its owner has since left. */
+	private current(scope: QueryScope) {
+		const here = this.scopeWhere(scope, "s"), other = this.scopeWhere(scope, "other");
+		return { sql: `${here.sql} AND s.rowid=(SELECT other.rowid FROM sources other WHERE other.session=s.session
+			AND ${other.sql} ORDER BY other.updated DESC,other.rowid DESC LIMIT 1)`, parameters: [...here.parameters, ...other.parameters] };
+	}
 	private filter(scope: QueryScope, filters?: SearchFilters, role?: "conversation" | "tool") {
-		const where = this.scopeWhere(scope), parts = [where.sql], parameters = where.parameters;
+		const where = this.current(scope), parts = [where.sql, visible], parameters = where.parameters;
 		if (filters) {
 			for (const [column, value] of [["project", filters.project], ["title", filters.agent]] as const) if (value) { parts.push(`instr(lower(s.${column}),lower(?))>0`); parameters.push(value); }
 			if (filters.session) { parts.push("s.session=?"); parameters.push(filters.session); }
@@ -327,16 +427,23 @@ export class SearchStore {
 		return structuredClone(value);
 	}
 	private count(scope: QueryScope, semantic: SearchCoverage["semantic"], error?: string): SearchCoverage {
-		const where = this.scopeWhere(scope), filter = this.filter(scope, undefined, "conversation");
+		const where = this.current(scope), filter = this.filter(scope, undefined, "conversation");
 		const sources = this.sql(`SELECT count(*) AS sources,coalesce(sum(cursor),0) AS passages,coalesce(sum(complete=0),0) AS pending_sources,
 			coalesce(sum(warning IS NOT NULL),0) AS warnings FROM sources s WHERE ${where.sql}`).get(...where.parameters)!;
-		const vectors = this.sql(`SELECT count(DISTINCT CASE WHEN trim(c.text)<>'' THEN c.id END) AS semantic_passages,count(DISTINCT CASE WHEN c.model=? AND c.vector IS NOT NULL THEN c.id END) AS embedded_passages
-			${this.join} WHERE ${filter.sql}`).get(SEARCH_EMBEDDING_MODEL, ...filter.parameters)!;
+		// Choose the current copy once per source, then visit the text of each distinct chunk in rowid order.
+		const vectors = this.sql(`WITH eligible AS MATERIALIZED (
+			SELECT DISTINCT p.chunk FROM sources s CROSS JOIN passages p INDEXED BY passages_natural
+			ON s.scope=p.scope AND s.computer=p.computer AND s.id=p.source WHERE ${filter.sql} ORDER BY p.chunk
+		) SELECT count(*) FILTER (WHERE trim(c.text)<>'') AS semantic_passages,
+			count(*) FILTER (WHERE c.model=? AND c.vector IS NOT NULL) AS embedded_passages
+			FROM eligible e CROSS JOIN chunks c ON c.id=e.chunk`).get(...filter.parameters, SEARCH_EMBEDDING_MODEL)!;
+		const hidden = this.sql(`SELECT count(*) AS n FROM off_branch b CROSS JOIN passages p ON p.id=b.id
+			JOIN sources s ON s.scope=p.scope AND s.computer=p.computer AND s.id=p.source WHERE ${where.sql}`).get(...where.parameters)!;
 		const missing = scope.remote ? Number(this.sql(`SELECT count(*) AS count FROM inventory_sources i WHERE i.scope=? AND NOT EXISTS
 			(SELECT 1 FROM sources s WHERE s.scope=i.scope AND s.computer=i.computer AND s.id=i.source)`).get(scope.remote)!.count) : 0;
 		const scanned = this.lastScan(scope);
 		return { sources: Number(sources.sources) + missing, pending_sources: Number(sources.pending_sources) + missing, warnings: Number(sources.warnings),
-			passages: Number(sources.passages), semantic_passages: Number(vectors.semantic_passages), embedded_passages: Number(vectors.embedded_passages),
+			passages: Number(sources.passages) - Number(hidden.n), semantic_passages: Number(vectors.semantic_passages), embedded_passages: Number(vectors.embedded_passages),
 			...(scanned !== undefined ? { last_scan: scanned } : {}), semantic, ...(error ? { semantic_error: error.slice(0, 300) } : {}) };
 	}
 	private lexical(query: string, scope: QueryScope, filters: SearchFilters, role: "conversation" | "tool"): number[] {
@@ -416,9 +523,9 @@ export class SearchStore {
 	}
 	/** Expand along searchable parent links; at a branch split, stop instead of mixing mutually exclusive continuations. */
 	read(request: Extract<SearchRequest, { action: "read" }>, scope: QueryScope, coverage: SearchCoverage): SearchResponse {
-		const where = this.scopeWhere(scope);
+		const where = this.current(scope);
 		const focus = this.sql(`SELECT p.*,c.text,c.hash,s.session,s.title,s.project,s.kind FROM passages p INDEXED BY passages_ref JOIN chunks c ON c.id=p.chunk
-			JOIN sources s ON s.scope=p.scope AND s.computer=p.computer AND s.id=p.source WHERE p.ref>=? AND p.ref<? AND ${where.sql} ORDER BY s.updated DESC,p.id DESC LIMIT 1`)
+			JOIN sources s ON s.scope=p.scope AND s.computer=p.computer AND s.id=p.source WHERE p.ref>=? AND p.ref<? AND ${visible} AND ${where.sql} ORDER BY s.updated DESC,p.id DESC LIMIT 1`)
 			// Search shows the first 16 hex digits of a reference; any prefix of 12 or more is accepted, as is the whole.
 			.get(...refRange(request.reference), ...where.parameters) as unknown as Parameters<SearchStore["hit"]>[0] | undefined;
 		if (!focus) throw Error("That passage is no longer retained or is outside this search workspace.");
@@ -426,11 +533,11 @@ export class SearchStore {
 		for (let i = 0; parent && i < request.before; i++) {
 			if (parent === focus.entry || earlier.includes(parent)) break;
 			earlier.unshift(parent);
-			parent = (this.sql("SELECT parent FROM passages WHERE scope=? AND computer=? AND source=? AND entry=? LIMIT 1").get(focus.scope, focus.computer, focus.source, parent) as { parent: string | null } | undefined)?.parent ?? null;
+			parent = (this.sql(`SELECT parent FROM passages p WHERE scope=? AND computer=? AND source=? AND entry=? AND ${visible} LIMIT 1`).get(focus.scope, focus.computer, focus.source, parent) as { parent: string | null } | undefined)?.parent ?? null;
 		}
 		let child = focus.entry;
 		for (let i = 0; i < request.after; i++) {
-			const rows = this.sql("SELECT DISTINCT entry FROM passages WHERE scope=? AND computer=? AND source=? AND parent=? LIMIT 2")
+			const rows = this.sql(`SELECT DISTINCT entry FROM passages p WHERE scope=? AND computer=? AND source=? AND parent=? AND ${visible} LIMIT 2`)
 				.all(focus.scope, focus.computer, focus.source, child) as { entry: string }[];
 			if (rows.length > 1) { split = true; break; }
 			if (!rows.length) break;
@@ -441,7 +548,7 @@ export class SearchStore {
 		// Every passage but a message's last holds at least half of SEARCH_PASSAGE_CHARS, so no more than this fit.
 		type Row = Parameters<SearchStore["hit"]>[0];
 		const limit = Math.ceil(request.max_chars / (SEARCH_PASSAGE_CHARS / 2)) + 1;
-		const select = `SELECT p.*,c.text,c.hash,s.session,s.title,s.project,s.kind ${this.join} WHERE p.scope=? AND p.computer=? AND p.source=? AND p.entry=?`;
+		const select = `SELECT p.*,c.text,c.hash,s.session,s.title,s.project,s.kind ${this.join} WHERE p.scope=? AND p.computer=? AND p.source=? AND p.entry=? AND ${visible}`;
 		const message = (entry: string) => this.sql(`${select} ORDER BY p.start,p.seq LIMIT ?`).all(focus.scope, focus.computer, focus.source, entry, limit) as unknown as Row[];
 		const own = this.sql(`${select} AND (p.start,p.seq)<(?,?) ORDER BY p.start DESC,p.seq DESC LIMIT ?`)
 			.all(focus.scope, focus.computer, focus.source, focus.entry, focus.start, focus.seq, limit) as unknown as Row[];
@@ -459,7 +566,7 @@ export class SearchStore {
 		return result;
 	}
 	issues(scope: QueryScope): string[] {
-		const where = this.scopeWhere(scope);
+		const where = this.current(scope);
 		return (this.sql(`SELECT title,warning FROM sources s WHERE warning IS NOT NULL AND ${where.sql} LIMIT 10`).all(...where.parameters) as { title: string; warning: string }[])
 			.map(row => `${row.title || "Untitled conversation"}: ${row.warning}`.slice(0, 500));
 	}

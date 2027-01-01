@@ -10,6 +10,7 @@ export type SearchWorkerCommand =
 	| { action: "configure"; config: SearchWorkerConfig }
 	| { action: "state" }
 	| { action: "scan" }
+	| { action: "select"; branches: [string, string | null][] }
 	| { action: "inventory"; scope: string; computer: string; epoch: string; snapshot: string; sources: string[]; scanned: number }
 	| { action: "offer"; scope: string; computer: string; source: SearchSource }
 	| { action: "import"; scope: string; computer: string; source: SearchSource; after: number; passages: SearchPassage[] }
@@ -93,6 +94,7 @@ async function handle(command: SearchWorkerCommand): Promise<unknown> {
 			changed(true); kick(); return;
 		}
 		case "scan": await scanner.scan(); return;
+		case "select": return { epoch: store.epoch, sources: command.branches.flatMap(([file, leaf]) => scanner.select(file, leaf) ?? []) };
 		case "state": { const lastScan = store.lastScan(scope()); return { epoch: store.epoch, sources: store.localSources(), scanner: scanner.status, ...(lastScan !== undefined ? { lastScan } : {}) } satisfies SearchWorkerState; }
 		case "inventory": store.inventory(command.scope, command.computer, command.epoch, command.snapshot, command.sources, command.scanned); changed(); return;
 		case "offer": { const result = store.offer(command.scope, command.computer, command.source); changed(); return result; }

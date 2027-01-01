@@ -20,12 +20,21 @@ export class SearchScanner {
 	private readonly store: SearchStore;
 	private options: SearchScannerOptions;
 	private readonly changed: () => void;
+	private readonly selected = new Map<string, string | null>();
 	private abort = new AbortController();
 	private timer?: ReturnType<typeof setInterval>;
 	private work?: Promise<void>;
 	private revision = 0;
 	readonly status: SearchScanStatus = { ready: false, scanning: false, files: 0, bytes: 0, warnings: [] };
 	constructor(store: SearchStore, options: SearchScannerOptions, changed: () => void) { this.store = store; this.options = options; this.changed = changed; }
+	/** Rewinding can change Desk's leaf without changing a byte of the file. */
+	select(file: string, leaf: string | null) {
+		const path = normalize(file);
+		this.selected.set(path, leaf);
+		const source = this.store.selectBranch(path, leaf);
+		if (source) this.changed();
+		return source;
+	}
 	start(): void {
 		if (this.timer || this.abort.signal.aborted) return;
 		this.timer = setInterval(() => { void this.scan(); }, 15_000); this.timer.unref(); void this.scan();
@@ -178,7 +187,7 @@ export class SearchScanner {
 				check(); state.stamp = JSON.stringify(current);
 				source = this.store.append(state, source.generation, entries, { title, ...(root ? { root, kind: "secondary" } : {}), complete,
 					...(current.skipped ? { warning: `${current.skipped} invalid or larger-than-64-MiB native records were omitted.` } : {}) });
-				entries = []; batchBytes = 0; this.changed();
+				title = source.title; entries = []; batchBytes = 0; this.changed();
 			};
 			for await (const row of nativeSearchRecords(file, state.offset, info.size, this.abort.signal, bytes => { this.status.bytes += bytes; })) {
 				check();
@@ -204,6 +213,8 @@ export class SearchScanner {
 				this.store.removeFiles([id]); throw Error("The source was replaced during capture.");
 			}
 			flush(state.offset === info.size);
+			const selected = this.selected.get(path);
+			if (selected !== undefined) this.store.selectBranch(path, selected);
 		} finally { await file.close(); }
 	}
 	async close(): Promise<void> { this.abort.abort(); if (this.timer) clearInterval(this.timer); await this.work; }

@@ -3,7 +3,7 @@
 Two native tools search retained Pi histories through Desk:
 
 - `conversation_search` finds passages using full-text search and local embeddings.
-- `conversation_read` expands a returned reference along its conversation branch: the passage first, then in reading
+- `conversation_read` expands a returned reference along the selected branch: the passage first, then in reading
   order `before` messages before its own and its own up to it, and the rest of its own and `after` messages after it.
   When `max_chars` is reached, what came before goes first, so reading on through a long message never loses its rest.
 
@@ -74,6 +74,17 @@ profiles do not cause a search for another profile's credentials. No host is
 started or updated by a search request.
 
 ## What is indexed
+
+Only the branch selected in each conversation is searchable. A rewind hides later messages, tool results
+and summaries, including from existing references and the context around other hits. Choosing the old
+branch again makes it searchable again. The native history and the index keep the other branches for
+recovery. Another conversation that quotes a discarded message has a copy of its own.
+
+Desk sends the selected position to the index even when no new message has been written. Each source
+resolves that position to its nearest searchable ancestor and announces it to the search host. Like new
+messages, the change reaches other computers when they sync. When several copies of the same native
+session are available, search uses the newest in scope. Old indexes derive the current branch from
+the recorded parents and the last passage until the computer shares its saved selection.
 
 Capture covers native files in the profile's `sessions` and `subagents/sessions`
 roots, the configured session directory, and managed files outside those roots.

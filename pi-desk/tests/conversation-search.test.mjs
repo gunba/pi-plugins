@@ -9,9 +9,104 @@ import { SearchStore } from "../src/host/search-store.ts";
 import { SearchScanner } from "../src/host/search-scanner.ts";
 import { SEARCH_EMBEDDING_DIMENSIONS } from "../src/host/search-embedder.ts";
 import { ConversationSearch } from "../src/host/conversation-search.ts";
-import { SEARCH_SERVER, searchPassage } from "../src/shared/conversation-search.ts";
+import { SEARCH_SERVER, searchPassage, searchSource } from "../src/shared/conversation-search.ts";
 
 const hash = text => createHash("sha256").update(text).digest("hex");
+
+test("existing indexed forks follow the last branch, including its opening title, without rescanning the file", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "desk-search-existing-")), index = join(directory, "index.sqlite");
+	const file = join(directory, "chat.jsonl");
+	const message = (id, parentId, role, content) => ({ type: "message", id, parentId, message: { role, content } });
+	writeFileSync(file, [
+		{ type: "session", version: 3, id: "chat", cwd: directory },
+		message("old", null, "user", "discardedopening"),
+		message("a", "old", "assistant", "discardedanswer"),
+		message("new", null, "user", "retainedopening"),
+		message("b", "new", "assistant", "retainedanswer"),
+	].map(row => JSON.stringify(row) + "\n").join(""));
+	let store = new SearchStore(index);
+	const scanner = new SearchScanner(store, { roots: [directory], secondaryRoot: join(directory, "children"), files: [], exclude: [] }, () => {});
+	try {
+		await scanner.scan();
+		await scanner.close();
+		store.close();
+		// The previous release kept the whole tree searchable and used the first message in the file as its title.
+		const db = new DatabaseSync(index);
+		db.exec("DROP TABLE IF EXISTS off_branch; DROP TABLE IF EXISTS branch_heads; DELETE FROM metadata WHERE key='branches'; UPDATE sources SET title='discardedopening'");
+		db.close();
+		store = new SearchStore(index);
+		const scope = { local: true };
+		const { hits } = store.search({ action: "search", query: "discardedopening discardedanswer retainedanswer",
+			filters: { include_tools: true }, limit: 5, max_chars: 5000 }, scope, store.coverage(scope, "disabled"));
+		assert.deepEqual(hits.map(hit => [hit.entry, hit.conversation]), [["b", "retainedopening"]]);
+	} finally { await scanner.close(); store.close(); rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("rewinding hides the abandoned branch locally and on the search host, even before the next message", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "desk-search-rewind-")), file = join(directory, "chat.jsonl");
+	const line = (id, parentId, role, content) => JSON.stringify({ type: "message", id, parentId, message: { role, content } }) + "\n";
+	const history = JSON.stringify({ type: "session", version: 3, id: "chat", cwd: directory }) + "\n"
+		+ line("start", null, "user", "commonroot") + line("keep", "start", "assistant", "keptanswer")
+		+ JSON.stringify({ type: "custom", id: "mark", parentId: "keep" }) + "\n"
+		+ line("discard", "mark", "user", "abandonedquestion") + line("tool", "discard", "toolResult", "abandonedtool")
+		+ line("answer", "tool", "assistant", "abandonedanswer");
+	writeFileSync(file, history);
+	const local = new SearchStore(join(directory, "local.sqlite")), host = new SearchStore(join(directory, "host.sqlite"));
+	const scanner = new SearchScanner(local, { roots: [directory], secondaryRoot: join(directory, "children"), files: [], exclude: [] }, () => {});
+	const sync = () => {
+		const source = searchSource(local.localSources()[0]);
+		host.inventory("workspace", "pc", local.epoch, "scan", [source.id], 1);
+		const after = host.offer("workspace", "pc", source);
+		if (after < source.cursor) host.import("workspace", "pc", source, after, local.export(source.id, source.generation, after, source.cursor, 256, 512_000));
+	};
+	const vector = new Float32Array(SEARCH_EMBEDDING_DIMENSIONS); vector[0] = 1;
+	const checks = [local, host].map(store => {
+		const scope = store === host ? { remote: "workspace", local: false } : { local: true };
+		const find = (query, embedding) => store.search({ action: "search", query, filters: { include_tools: true }, limit: 20, max_chars: 5000 },
+			scope, store.coverage(scope, "ready"), embedding).hits;
+		const read = reference => store.read({ action: "read", reference, before: 4, after: 4, max_chars: 5000 }, scope, store.coverage(scope, "ready")).hits;
+		return { store, scope, find, read };
+	});
+	try {
+		await scanner.scan(); sync();
+		// An earlier installation can still have an identical copy when this one rewinds.
+		const [old] = local.localSources();
+		host.inventory("workspace", "old", "prior", "scan", [old.id], 1);
+		const copy = { ...old, updated: old.updated - 1 };
+		host.offer("workspace", "old", copy);
+		host.import("workspace", "old", copy, 0, local.export(old.id, old.generation, 0, old.cursor, 256, 512_000));
+		const reference = checks[0].find("abandonedanswer")[0].reference.slice(0, 16);
+		const kept = checks[0].find("keptanswer")[0].reference;
+		for (const { store, scope, read } of checks) {
+			assert.equal(read(reference)[0].text, "abandonedanswer");
+			const old = store.pending(scope).find(row => row.text === "abandonedanswer");
+			store.putVectors([{ ...old, vector }]);
+		}
+		local.selectBranch(file, "mark"); sync();
+		for (const { find, read } of checks) {
+			assert.deepEqual(find("abandonedanswer abandonedquestion abandonedtool", vector), []);
+			assert.throws(() => read(reference), /no longer retained/);
+			assert.deepEqual(read(kept).map(hit => hit.entry), ["keep", "start"]);
+		}
+		appendFileSync(file, line("replacement", "mark", "user", "newquestion"));
+		await scanner.scan(); sync();
+		for (const { find, read } of checks) {
+			assert.deepEqual(find("abandonedanswer abandonedquestion abandonedtool", vector), []);
+			assert.deepEqual(read(kept).map(hit => hit.entry), ["keep", "start", "replacement"]);
+		}
+		local.selectBranch(file, "answer"); sync();
+		for (const { find, read } of checks) {
+			assert.equal(read(reference)[0].text, "abandonedanswer");
+			assert.deepEqual(find("newquestion"), []);
+		}
+		local.selectBranch(file, null); sync();
+		for (const { find, read } of checks) {
+			assert.throws(() => read(kept), /no longer retained/);
+			assert.deepEqual(find("commonroot newquestion abandonedquestion"), []);
+		}
+		assert.equal(readFileSync(file, "utf8"), history + line("replacement", "mark", "user", "newquestion"));
+	} finally { await scanner.close(); local.close(); host.close(); rmSync(directory, { recursive: true, force: true }); }
+});
 
 test("recovery copies cannot become retention authorities under a broad custom session root", async () => {
 	const directory = mkdtempSync(join(tmpdir(), "desk-search-recovery-")), copies = join(directory, "desk", "teleport", "copies");

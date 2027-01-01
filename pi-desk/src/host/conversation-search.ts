@@ -29,6 +29,7 @@ export interface ConversationSearchOptions {
 	modelDirectory?: string;
 	proxy?: string;
 	scanner(): SearchScannerOptions;
+	branches?(): [string, string | null][];
 	settings(): { hold: boolean; send: boolean };
 	self(): string;
 }
@@ -45,6 +46,7 @@ export class ConversationSearch {
 	private localRequested = false;
 	private configSignature = "";
 	private configWork: Promise<void> = Promise.resolve();
+	private selection?: Promise<void>;
 	private snapshot?: Promise<SearchWorkerState>;
 	private closed = false;
 	private lastError?: string;
@@ -89,9 +91,29 @@ export class ConversationSearch {
 		}
 		const worker = this.worker;
 		this.configWork = this.configWork.catch(() => {}).then(async () => {
-			await worker.call({ action: "configure", config }); this.snapshot = undefined;
+			await worker.call({ action: "configure", config });
+			const branches = this.options.branches?.();
+			if (branches?.length) await worker.call({ action: "select", branches });
+			this.snapshot = undefined;
 		}).catch(error => { this.configSignature = ""; throw error; });
 		return this.configWork;
+	}
+	/** Keep the index on Desk's selected branch even while the user edits a rewound message. */
+	select(file: string, leaf: string | null): void {
+		if (!this.worker || this.closed) return;
+		const binding = this.binding;
+		const pending = this.selection = (this.selection ?? Promise.resolve()).then(async () => {
+			if (!this.worker || this.closed) return;
+			const { epoch, sources } = await this.worker.call<Pick<SearchWorkerState, "epoch" | "sources">>({ action: "select", branches: [[file, leaf]] });
+			const source = sources[0];
+			if (!source) return;
+			this.snapshot = undefined;
+			// Don't leave a search from the new branch racing the next periodic offer. A new peer still needs its inventory.
+			if (!binding || this.binding !== binding || !this.options.settings().send) return;
+			for (const [id, peer] of this.peers) if (peer.hosting && peer.advertised.has(source.id))
+				await binding.send(id, { type: "search-offer", epoch, sources });
+		}).catch(error => this.error(error));
+		void pending.then(() => { if (this.selection === pending) this.selection = undefined; });
 	}
 	private async state(): Promise<SearchWorkerState> {
 		await this.configure();
@@ -266,6 +288,7 @@ export class ConversationSearch {
 		if (result.mode === "status" && this.lastError) result.issues = [...result.issues ?? [], this.lastError].slice(-10);
 	}
 	async request(value: unknown, target?: string): Promise<SearchResponse> {
+		if (this.selection) await this.selection;
 		const request = searchRequest(value), binding = this.binding, computers = binding?.computers() ?? [];
 		const local = target === "local" || target === this.options.self() || target?.toLowerCase() === hostname().toLowerCase();
 		if (!target && this.options.settings().hold && computers.some(computer => computer.online && computer.operations.includes(SEARCH_SERVER)))

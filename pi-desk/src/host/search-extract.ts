@@ -62,7 +62,7 @@ export function extractSearchEntry(value: unknown, ordinal: number, offset: numb
 	const row = record(value);
 	if (!row || row.type === "session") return;
 	const id = bounded(row.id, 200) ?? `line:${offset}`, parent = bounded(row.parentId, 200);
-	const entry: IndexedEntry = { id, ...(parent ? { parent } : {}), ordinal, passages: [] };
+	const entry: IndexedEntry = { id, ...(parent ? { parent } : row.parentId === null ? { parent: null } : {}), ordinal, passages: [] };
 	const result: ExtractedSearchEntry = { entry };
 	if (row.type === "session_info" && typeof row.name === "string") result.title = redactSearchText(row.name).slice(0, 300);
 	if (row.type === "custom" && row.customType === "pi-subagents/descriptor-v1") {

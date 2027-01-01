@@ -253,6 +253,13 @@ export class DeskHost {
 			});
 			this.search = new ConversationSearch({ directory: join(directory, "search"), proxy: this.options.proxy,
 				settings: () => this.teleport!.settings, self: () => this.account.identity?.device.id ?? "",
+				branches: () => {
+					const branches = new Map<string, string | null>();
+					for (const { view, worker } of this.sessions.values()) {
+						if (view.file && view.leaf !== undefined && !view.moved && (worker || !branches.has(view.file))) branches.set(view.file, view.leaf);
+					}
+					return [...branches];
+				},
 				scanner: () => {
 					const secondaryRoot = join(this.options.agentDir, "subagents", "sessions");
 					const configured = configuredSessionDirectory(this.options.cwd, this.options.agentDir, this.options.sessionDir);
@@ -538,6 +545,8 @@ export class DeskHost {
 			return;
 		}
 		if (message.type === "snapshot") {
+			if (message.snapshot.file && message.snapshot.leaf !== undefined && (managed.view.leaf !== message.snapshot.leaf || managed.view.file !== message.snapshot.file))
+				this.search?.select(message.snapshot.file, message.snapshot.leaf);
 			if (managed.view.leaf !== message.snapshot.leaf || managed.view.name !== message.snapshot.name
 				|| managed.view.file !== message.snapshot.file) this.saved?.invalidate();
 			if (managed.view.name !== message.snapshot.name) this.pictures?.changed();

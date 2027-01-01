@@ -570,7 +570,7 @@ export function App({ account }: { account?: BrowserAccount }) {
     if (!await confirmation.request({
       title: user ? "Rewind to before this message?" : "Rewind to this reply?", context: confirmationContext, accept: "Rewind", cancel: "Cancel",
       body: <><p>{user ? "The conversation goes back to just before this message, and the message returns to the composer to edit or send again."
-        : "The conversation continues from this reply."} Everything after it stays in the conversation's history as another branch.</p>
+        : "The conversation continues from this reply."} Desk keeps the old branch for recovery but leaves its later messages out of conversation search.</p>
         {!canCompose && <p>Desk opens the conversation first.</p>}
         {user && draft.trim() && <p>Your unsent draft is replaced.</p>}</>,
     })) return;
