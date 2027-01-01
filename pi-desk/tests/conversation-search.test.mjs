@@ -82,24 +82,25 @@ test("rewinding hides the abandoned branch locally and on the search host, even 
 			const old = store.pending(scope).find(row => row.text === "abandonedanswer");
 			store.putVectors([{ ...old, vector }]);
 		}
-		local.selectBranch(file, "mark"); sync();
+		scanner.select(file, "mark"); sync();
 		for (const { find, read } of checks) {
 			assert.deepEqual(find("abandonedanswer abandonedquestion abandonedtool", vector), []);
 			assert.throws(() => read(reference), /no longer retained/);
 			assert.deepEqual(read(kept).map(hit => hit.entry), ["keep", "start"]);
 		}
 		appendFileSync(file, line("replacement", "mark", "user", "newquestion"));
+		scanner.select(file, "replacement");
 		await scanner.scan(); sync();
 		for (const { find, read } of checks) {
 			assert.deepEqual(find("abandonedanswer abandonedquestion abandonedtool", vector), []);
 			assert.deepEqual(read(kept).map(hit => hit.entry), ["keep", "start", "replacement"]);
 		}
-		local.selectBranch(file, "answer"); sync();
+		scanner.select(file, "answer"); sync();
 		for (const { find, read } of checks) {
 			assert.equal(read(reference)[0].text, "abandonedanswer");
 			assert.deepEqual(find("newquestion"), []);
 		}
-		local.selectBranch(file, null); sync();
+		scanner.select(file, null); sync();
 		for (const { find, read } of checks) {
 			assert.throws(() => read(kept), /no longer retained/);
 			assert.deepEqual(find("commonroot newquestion abandonedquestion"), []);
