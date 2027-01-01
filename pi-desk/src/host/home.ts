@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { dirname, join } from "node:path";
 import type { InputSubmission } from "../shared/inputs.ts";
 import type { SessionView } from "../shared/protocol.ts";
-import type { HomeApp, HomeSnapshot, HomeWatch, HomeWork, HomeRun } from "../shared/home.ts";
+import type { CallRecord, HomeApp, HomeSnapshot, HomeWatch, HomeWork, HomeRun } from "../shared/home.ts";
 import type { HostCore, ManagedSession } from "./host-core.ts";
 import { openQuestions, planStatus } from "../shared/attention.ts";
 import { HomeAppFiles } from "./home-app.ts";
@@ -127,10 +127,11 @@ export class Home {
 		finally { rmSync(temp, { force: true }); }
 		return this.snapshot();
 	}
-	async message(id: string, text: string, attachments?: string[]): Promise<HomeSnapshot> {
+	/** `steer` has a turn under way take the message in at its next step, rather than after the turn. */
+	async message(id: string, text: string, attachments?: string[], steer = false): Promise<HomeSnapshot> {
 		this.assertEnabled();
 		if (!/^[a-f0-9-]{36}$/.test(id) || typeof text !== "string" || text.length > 32_000 || (!text.trim() && !attachments?.length)) throw Error("Enter a message or attach a file.");
-		const command = { kind: "prompt" as const, text, ...(attachments?.length ? { attachments } : {}), behavior: "followUp" as const };
+		const command = { kind: "prompt" as const, text, ...(attachments?.length ? { attachments } : {}), behavior: steer ? "steer" as const : "followUp" as const };
 		let saved = this.store.get<{ session: string; input: InputSubmission }>(`input:${id}`);
 		if (saved) {
 			if (JSON.stringify(saved.input.command) !== JSON.stringify(command)) throw Error("This message receipt belongs to different contents.");
@@ -145,6 +146,24 @@ export class Home {
 		this.core.inputs.admit(saved.session, saved.input);
 		this.core.inputEvent(managed); this.core.drainInputs(managed);
 		this.store.message({ id, role: "user", text, at: Date.now(), ...(files.length ? { files } : {}) }); this.error = undefined;
+		return this.snapshot();
+	}
+	/**
+	 * Keeps a voice call in Home's log, and gives its conversation what was said that it wasn't told during the call, so
+	 * that Home knows it from then on. Reported twice, it is kept once.
+	 */
+	async called(call: CallRecord): Promise<HomeSnapshot> {
+		this.assertEnabled();
+		const spoken = (lines: CallRecord["lines"]) => lines.filter(line => line.text.trim()), lines = spoken(call.lines);
+		if (this.store.has(call.id) || !lines.length) return this.snapshot();
+		const untold = spoken(call.lines.slice(call.told)), clock = (at: number) => new Date(at).toLocaleTimeString("en-AU", { timeZone: "Australia/Perth", hour: "numeric", minute: "2-digit" });
+		if (untold.length) {
+			const managed = await this.ensure();
+			await managed.worker!.command({ kind: "note", text: `Jordan talked with you on a voice call from ${clock(call.started)} to ${clock(call.ended)}. Voice spoke for you there. This was said that you haven't seen; it needs no answer.\n\n${
+				untold.map(line => `${line.who === "jordan" ? "Jordan" : "Voice"}: ${line.text}`).join("\n").slice(-20_000)}` });
+		}
+		const minutes = Math.max(1, Math.round((call.ended - call.started) / 60_000));
+		this.store.message({ id: call.id, role: "user", text: `Voice call, ${minutes} min`, at: call.ended, call: { started: call.started, lines } });
 		return this.snapshot();
 	}
 	async tick(): Promise<void> {

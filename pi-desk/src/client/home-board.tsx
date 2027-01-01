@@ -2,13 +2,11 @@ import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "reac
 import { shownUrl } from "../../../pi-show/extensions/links.ts";
 import type { HomeApp, HomeWatch, HomeWork } from "../shared/home.ts";
 import { useConfirmation } from "./confirmation.tsx";
-import { applyChange, headingLevel, outline, shownText, subtreeEnd, type PageChange } from "./home-lines.ts";
+import { applyChange, headingLevel, outline, shownText, subtreeEnd, watchTitle, type PageChange } from "./home-lines.ts";
 import { useLines, type SavePage } from "./home-saving.ts";
 import { colours } from "./html-page.tsx";
 import { Modal } from "./surfaces.tsx";
 
-/** Home labels a job's watch with the job and the path of its instructions (home-extension.ts); people see the job. */
-export const watchTitle = (title: string) => title.replace(/\s*[—:-]\s*~?\/\S+$/, "") || title;
 /** Where the page leaves room for the conversation, from the top left of the area below Desk's bar. */
 export interface ChatPlace { x: number; y: number; width: number; height: number }
 /** How long a page may take to say it is ready before the last version that worked is shown instead. */

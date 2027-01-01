@@ -1,0 +1,32 @@
+/* A voice call: at the sidebar's foot on a computer, above the page on a phone. */
+.call-strip { flex:none; display:grid; grid-template-columns:auto auto auto minmax(0,1fr) auto auto; align-items:center; gap:0 7px; padding:7px 7px 7px 11px; border:1px solid color-mix(in srgb,var(--accent) 45%,var(--border)); border-radius:10px; background:color-mix(in srgb,var(--accent) 9%,var(--surface)); font-size:12.5px; }
+.call-strip > i { width:8px; height:8px; border-radius:50%; background:#66c17c; }
+.call-strip.voice > i { background:var(--accent); }
+.call-strip:is(.waiting, .away) > i { background:#dca84d; }
+.call-strip.muted > i { background:var(--muted); }
+.call-strip strong { font-weight:600; white-space:nowrap; }
+.call-strip time { color:var(--muted); font-variant-numeric:tabular-nums; }
+.call-strip select { field-sizing:content; justify-self:end; max-width:100%; min-width:0; height:26px; min-height:0; padding:0 2px; border:0; background:transparent; color:var(--muted); font-size:12px; }
+.call-strip .icon-button { width:30px; height:30px; min-height:0; }
+.call-strip .icon-button .ui-icon { width:16px; height:16px; }
+.call-strip .call-end { border-radius:8px; background:#c7463f; color:#fff; }
+.call-strip > p { grid-column:1/-1; margin:4px 0 1px; color:var(--muted); line-height:17px; max-height:51px; overflow:hidden; overflow-wrap:anywhere; }
+.call-strip .call-sound { grid-column:1/-1; margin-top:6px; min-height:32px; }
+.call-strip.over { grid-template-columns:minmax(0,1fr) auto; border-color:var(--border); background:var(--surface); }
+.call-strip.over p { grid-column:auto; margin:0; color:var(--text); max-height:none; }
+@media(max-width:760px) {
+ .sidebar .call-strip { display:none; }
+ .call-strip { margin:6px 8px 0; font-size:14px; }
+ .call-strip .icon-button { width:40px; height:40px; }
+ .call-strip select { height:40px; font-size:14px; }
+ .call-strip > p { font-size:13px; line-height:18px; max-height:54px; }
+}
+.call-lines { margin:0; font-size:12.5px; line-height:1.5; }
+.call-lines > div { display:grid; grid-template-columns:38px minmax(0,1fr); gap:6px; }
+.call-lines dt { color:var(--muted); }
+.call-lines dd { margin:0; }
+.call-lines .jordan dd { color:var(--muted); }
+.call-entry, .call-live { margin:0 0 14px; padding:7px 11px; border:1px solid var(--border); border-radius:10px; font-size:12.5px; }
+.call-entry summary { cursor:pointer; color:var(--muted); }
+.call-entry summary small { margin-left:8px; }
+.call-entry[open] summary { margin-bottom:6px; }

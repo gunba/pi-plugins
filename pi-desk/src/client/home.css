@@ -53,6 +53,7 @@
 /* On a phone the dashboard has the whole screen, drawn a little smaller, and this button opens the conversation over it. */
 .home-topbar .home-talk { position:relative; flex:none; display:flex; align-items:center; gap:6px; height:34px; min-height:0; margin-left:2px; padding:0 12px 0 10px; border:0; border-radius:17px; background:var(--accent); color:var(--bg); font-size:13px; font-weight:600; }
 .home-topbar .home-talk.needs { background:var(--input-needed); }
+.home-topbar .home-voice { flex:none; width:38px; height:34px; min-height:0; border-radius:17px; background:color-mix(in srgb,var(--accent) 16%,transparent); color:var(--accent); }
 .home-talk .ui-icon { width:16px; height:16px; stroke-width:2.2; }
 .home-talk i { position:absolute; top:-3px; right:-2px; width:12px; height:12px; border:2px solid var(--home-bg); border-radius:50%; background:#f07878; }
 @media(max-width:760px) {

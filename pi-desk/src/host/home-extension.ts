@@ -66,13 +66,17 @@ export function installHome(pi: ExtensionAPI, directory: string): void {
 			}
 			throw Error("Home notification delivery is unconfirmed. Check Home before repeating it.");
 		} });
+	// As Home writes it, not once the turn ends: on a voice call Jordan waits for an answer that a long job may carry.
+	pi.on("message_end", ({ message }) => {
+		if (message.role !== "assistant") return;
+		const text = message.content.filter(part => part.type === "text").map(part => part.text).join("\n").trim();
+		if (text) store.message({ id: `reply:${message.timestamp}`, role: "assistant", text, at: message.timestamp });
+	});
 	pi.on("agent_end", event => {
 		let cost = 0, input = 0, output = 0, cacheRead = 0;
 		for (const message of event.messages) {
 			if (message.role !== "assistant") continue;
 			cost += message.usage.cost.total; input += message.usage.input; output += message.usage.output; cacheRead += message.usage.cacheRead;
-			const text = message.content.filter(part => part.type === "text").map(part => part.text).join("\n").trim();
-			if (text) store.message({ id: `reply:${message.timestamp}`, role: "assistant", text, at: message.timestamp });
 		}
 		store.run({ at: Date.now(), cost, input, output, cacheRead });
 	});

@@ -61,6 +61,8 @@ import { ViewCard } from "./view-card.tsx";
 import { ViewPreviews } from "./view-previews.tsx";
 import { openView, panelViews } from "./work-views.ts";
 import { Banner } from "./picture.tsx";
+import { CallStrip } from "./call-strip.tsx";
+import { callLeft } from "./voice-call.ts";
 import { conversationTitle, folderName, sessionKey, type WorkspaceState as HostState } from "./workspace.ts";
 
 // Loaded when first opened; most visits never do.
@@ -112,7 +114,7 @@ export function App({ account }: { account?: BrowserAccount }) {
   const phone = useMedia("(max-width: 760px)");
   // Home stays open behind the other pages: opened afresh, it filled in piece by piece for half a second. On a computer
   // it opens by itself once Desk has loaded, so that its first visit shows it complete too.
-  const [homeOpen, setHomeOpen] = useState(homeSelected);
+  const [homeOpen, setHomeOpen] = useState(homeSelected || callLeft);
   if (homeSelected && !homeOpen) setHomeOpen(true);
   useEffect(() => { if (phone) return; const timer = setTimeout(() => setHomeOpen(true), 3000); return () => clearTimeout(timer); }, [phone]);
   const [panel, setPanel] = useState<
@@ -656,6 +658,7 @@ export function App({ account }: { account?: BrowserAccount }) {
         openSettings={openSettings}
         move={setMoving} moves={moves} report={setError} closed={key => { if (selectedRef.current === key) setPanel(undefined); }} />
       <main className="main" data-primary-focus tabIndex={-1} onInput={typed}>
+        {phone && <CallStrip />}
         {(homeSelected || homeOpen) && <Home shown={homeSelected} notified={homeNotified} host={host} connected={connected} openNavigation={() => setSidebar(true)} startConversation={text => new Promise(resolve => newConversation.open(undefined, undefined, undefined, "", text, resolve))}
           openConversation={(key, view) => { setSelected(key); setSidebar(false); setPanel(view ? "view" : undefined); if (view) setFocusedView(view); }}
           openDashboards={chosen => { setDashboardChosen(chosen); setSelected("dashboards"); setPanel(undefined); }} />}

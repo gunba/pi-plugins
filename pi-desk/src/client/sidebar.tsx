@@ -13,6 +13,7 @@ import type { MoveRequest } from "./move-conversation.tsx";
 import type { ModelChoice } from "./new-model.tsx";
 import { OsIcon } from "./os-icon.tsx";
 import { Banner } from "./picture.tsx";
+import { CallStrip } from "./call-strip.tsx";
 
 import type { SessionView } from "../shared/protocol.ts";
 import { unseen } from "../shared/attention.ts";
@@ -267,6 +268,7 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
     {handbook && chosen && <GroupHandbook group={chosen.name} computer={computers.find(computer => computer.connected)?.id}
       redrawn={() => setRedrawn(count => count + 1)} close={() => setHandbook(false)} />}
     <div className="sidebar-bottom">
+      <CallStrip />
       {appUpdate && <button className="sidebar-update" title="It loads by itself when this tab has been out of sight for a few minutes."
         onClick={() => location.reload()}><Icon name="update" /><span>New version of Desk: reload</span></button>}
       <button onClick={() => openSettings("index")}>

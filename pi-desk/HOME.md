@@ -81,6 +81,27 @@ Home is a normal Desk worker, not a side model call. Watches, approvals, native
 queueing, model credentials, MCP, agent messaging, compaction and host-update
 reattachment use the normal worker lifecycle.
 
+## Voice calls
+
+The button with sound waves starts a call: the message box's send button while the box is empty, and on a phone also
+the one beside **Chat**. OpenAI's live voice hears and speaks by itself. It starts with what the page shows (tasks,
+what is coming up, agents, two days of news, things to watch, email notices), the last messages and the end of the
+last call, and is told of changes, so it answers most questions within two seconds. What has to be done, looked up or
+checked it passes to Home as Jordan's message, marked **Spoken**. Home takes that in at its next step, even in the
+middle of other work, and the voice tells him what Home writes.
+
+A strip at the sidebar's foot, and above the page on a phone, shows the call on every page of Desk: what it is doing,
+the last words, the voice, mute and end. A goodbye ends the call, and so do 15 quiet minutes. It goes on after a
+dropped connection, for up to two minutes, and after the page is loaded again. The call stays in Home's log as **Voice
+call** with all that was said, and Home's conversation is given the part it wasn't told, without a turn.
+
+Calls use the ChatGPT sign-in on the workspace server and count towards its allowance. `src/host/voice.ts` answers the
+browser's offer with it; the sound then goes between the browser and OpenAI directly. Codex's own voice uses the same
+route. OpenAI doesn't describe it for other apps, so it can change or close without notice.
+
+`src/client/voice-call.ts` holds the call, for any agent a voice speaks for. `home-voice.tsx` is Home's side of it,
+and `home-call.ts` what the voice is told and how it is to behave.
+
 ## Email
 
 Every agent, Home included, emails Jordan with the `email` tool (pi-agents): a

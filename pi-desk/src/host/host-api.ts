@@ -30,6 +30,7 @@ import type { GitHubProxy } from "./github-proxy.ts";
 import type { RemoteDesktopHost } from "./remote-desktop.ts";
 import type { RemoteDesktopBridge } from "./remote-desktop-lan.ts";
 import type { Presence } from "./presence.ts";
+import { answerCall } from "./voice.ts";
 import type { RemoteAccess } from "./relay-connector.ts";
 import { CatalogChanged, type SavedSessionIndex } from "./saved-sessions.ts";
 import { sessionRoute } from "./session-routes.ts";
@@ -182,7 +183,13 @@ export class HostApi {
 		if (url.pathname === "/api/home" && request.method === "GET") return reply(home.snapshot(url.searchParams.get("known") ?? undefined));
 		if (url.pathname === "/api/home/open" && request.method === "POST") return reply(await home.open());
 		if (url.pathname === "/api/home/messages" && request.method === "POST") return reply(await home.message(
-			string(data.id, 36), string(data.text, 32_000), Array.isArray(data.attachments) ? data.attachments.map(file => string(file, 64)) : undefined));
+			string(data.id, 36), string(data.text, 32_000), Array.isArray(data.attachments) ? data.attachments.map(file => string(file, 64)) : undefined, data.steer === true));
+		if (url.pathname === "/api/home/call" && request.method === "POST") {
+			const { started, ended, told } = data, lines = Array.isArray(data.lines) ? data.lines.map(object) : [];
+			if (![started, ended, told].every(Number.isFinite) || !/^[a-f0-9-]{36}$/.test(string(data.id, 36))) return reply({ error: "Invalid call." }, 400);
+			return reply(await home.called({ id: data.id as string, started: started as number, ended: ended as number, told: told as number,
+				lines: lines.map(line => ({ who: line.who === "jordan" ? "jordan" as const : "voice" as const, text: string(line.text, 20_000).slice(0, 4_000), at: Number(line.at) || 0 })) }));
+		}
 		if (url.pathname === "/api/home/app" && request.method === "GET") return reply(home.dashboard());
 		if (url.pathname === "/api/home/app" && request.method === "POST") {
 			home.app.result(string(data.version, 64), data.error === undefined ? undefined : string(data.error, 4000));
@@ -259,6 +266,7 @@ export class HostApi {
 			if (data.key !== null && !key) throw new Error("Enter a Parallel API key.");
 			saveParallelKey(key, this.core.options.agentDir); return reply(parallelSettings(this.core.options.agentDir));
 		}
+		if (url.pathname === "/api/voice" && request.method === "POST") return reply(await answerCall(this.core.options.agentDir, string(data.sdp, 100_000), object(data.session)));
 		if (url.pathname === "/api/dictation" && request.method === "POST") {
 			const dictation = this.host.dictation();
 			if (!dictation?.available) return reply({ error: "Dictation is not set up on this computer." }, 409);

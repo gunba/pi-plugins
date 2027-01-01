@@ -1,7 +1,12 @@
 export const HOME_WORK = "home-work-v1";
 
-/** files: the names of files Jordan attached. */
-export interface HomeMessage { id: string; role: "user" | "assistant"; text: string; at: number; files?: string[]; state?: "queued" | "running" | "done" | "interrupted" }
+/** Something said on a voice call, by Jordan or by the voice that speaks for the agent. */
+export interface SpokenLine { who: "jordan" | "voice"; text: string; at: number }
+/** A voice call as its browser reports it. told: how many of the lines the agent had been given during it. */
+export interface CallRecord { id: string; started: number; ended: number; lines: SpokenLine[]; told: number }
+/** files: the names of files Jordan attached. call: what was said on a voice call, which text then names. */
+export interface HomeMessage { id: string; role: "user" | "assistant"; text: string; at: number; files?: string[]; state?: "queued" | "running" | "done" | "interrupted";
+	call?: Pick<CallRecord, "started" | "lines"> }
 /** A watch Home has set: a time watch has `at`; the others watch a command. */
 export interface HomeWatch { id: string; title: string; at?: number }
 export interface HomeRun { at: number; cost: number; input: number; output: number; cacheRead: number }

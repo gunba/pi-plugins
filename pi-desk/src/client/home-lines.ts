@@ -25,6 +25,9 @@ const itemLine = (indent: number, marker: string, task: string | undefined, text
 /** Where an item's subtasks and notes start: past its marker. */
 const childIndent = (item: Item) => item.indent + item.marker.length + 1;
 
+/** Home labels a job's watch with the job and the path of its instructions (home-extension.ts); people see the job. */
+export const watchTitle = (title: string) => title.replace(/\s*[—:-]\s*~?\/\S+$/, "") || title;
+
 /** How deep the heading on a line is (2 for ##), or 0 when the line isn't a heading. */
 export const headingLevel = (line: string | undefined): number => HEADING.exec(line ?? "")?.[1]!.length ?? 0;
 

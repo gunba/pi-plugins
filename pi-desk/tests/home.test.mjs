@@ -137,5 +137,5 @@ test("a message to Home through the API keeps the IDs of its attached files", as
 		{ access: () => ({ hasDevice: () => true }), account: {}, teleport: () => undefined, home: () => home });
 	const response = await api.handle("operator", { path: "/api/home/messages", method: "POST", body: { id, text: "What is this?", attachments: [file] } });
 	assert.equal(response.status, 200);
-	assert.deepEqual(received, [[id, "What is this?", [file]]]);
+	assert.deepEqual(received, [[id, "What is this?", [file], false]]);
 });

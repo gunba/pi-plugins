@@ -21,6 +21,7 @@ export class HomeStore {
 	}
 	set(key: string, value: unknown): void { this.db.prepare("INSERT OR REPLACE INTO home_values VALUES (?,?)").run(key, JSON.stringify(value)); }
 	message(message: HomeMessage): void { this.db.prepare("INSERT OR IGNORE INTO home_messages VALUES (?,?,?)").run(message.id, JSON.stringify(message), message.at); }
+	has(id: string): boolean { return !!this.db.prepare("SELECT 1 FROM home_messages WHERE id=?").get(id); }
 	messages(): HomeMessage[] { return (this.db.prepare("SELECT value FROM home_messages ORDER BY at DESC, rowid DESC LIMIT 80").all() as { value: string }[]).reverse().map(row => JSON.parse(row.value)); }
 	/** When Home last said something: its newest reply or update. */
 	latestReply(): number | undefined {

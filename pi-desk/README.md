@@ -145,7 +145,7 @@ columns below the live work. Agents add work for Jordan by messaging it.
 
 Live work opens its conversation. Compact replies sit
 above the composer, with attachments and dictation; History opens the complete
-native Pi conversation and its approvals. The header shows the last run's cost.
+native Pi conversation and its approvals. Jordan can also [talk with it](HOME.md#voice-calls). The header shows the last run's cost.
 
 Home uses Pi's normal tools for watches, Gmail, browser work, web research and
 agent messaging, and runs Jordan's scheduled jobs. See [Home](HOME.md).

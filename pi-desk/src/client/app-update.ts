@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { voiceCall } from "./voice-call.ts";
 
 /**
  * A tab left open keeps running the app it loaded, so new versions never reached it. The service worker is asked now and
@@ -34,7 +35,7 @@ async function check(): Promise<void> {
 }
 function schedule(): void {
 	clearTimeout(hiddenTimer);
-	hiddenTimer = setTimeout(() => { if (document.visibilityState === "hidden") location.reload(); }, HIDDEN_RELOAD_MS);
+	hiddenTimer = setTimeout(() => { if (document.visibilityState !== "hidden") return; if (voiceCall.read().call) schedule(); else location.reload(); }, HIDDEN_RELOAD_MS);
 }
 
 export function startUpdateChecks(): void {
