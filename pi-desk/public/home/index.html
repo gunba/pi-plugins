@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="en">
+<!--
+Home's dashboard. Desk runs this file in a frame that can load nothing; the Home conversation may change any of it.
+Files in this folder named as assets/NAME here are put inside the page (own ones in assets/).
+
+desk.input, kept current, with desk.oninput(changedKeys) called after each change:
+  tasks     the tasks file: { lead, sections: [{ name, line, original, groups: [{ name, line, original, items }] }] }; an item is
+            { line, original, text, task, done, fixed, items }, and fixed ones can't be changed here
+  work      conversations: { id, computer, title, status, detail, wakes, parent }; watches: Home's own { id, title, at }
+  data      data/NAME.json as data.NAME; pictures: the images that data names, as pictures["pictures/FILE"]
+  state     what desk.save({ key: value }) kept; editable: whether tasks can change now
+  chat      whether to leave room for the conversation; side: the width Jordan gave that column
+desk.act(name, details), a promise that rejects with a reason to show:
+  change    { kind: "tick", done } | { kind: "text", text } | { kind: "add", text, task, beneath } | { kind: "shift", inward } | { kind: "delete" },
+            each with the line and original it is for, or { kind: "heading", text }; resolves to { line, original } afterwards
+  undo, file (the tasks file as text), open { id, computer }, watches, place { x, y, width, height } (the room for the conversation)
+  ask { text } (to Home), send { to: { id, computer }, text }, start { text } (a new conversation; resolves to whether he created it): only after a click
+The frame blocks form submission, pop-ups and alerts: use buttons and keys.
+Call desk.ready() once the page is drawn. If it is never called, Desk shows the last version that worked and offers Jordan to have it fixed.
+-->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Home</title>
+<style>
+@font-face { font-family:Inter; src:url(assets/inter.woff2) format("woff2"); font-weight:100 900; }
+:root { color-scheme:var(--scheme, light); --bg:light-dark(#f3f2ef,#141518); --panel:light-dark(#fff,#1d1e23); --line:light-dark(#eceae5,#282a30); --edge:light-dark(#e2e0da,#2a2c33); --text:light-dark(#26272c,#ecebf0); --soft:light-dark(#55565e,#bdbcc6); --muted:light-dark(#7b7c84,#8a8994); --accent:light-dark(#6050cf,#a899f5); --hover:light-dark(#f5f4f1,#26272e); --amber:light-dark(#b2600f,#f0aa62); --blue:light-dark(#2673b8,#6cb4f2); --green:light-dark(#2f8157,#74c794); --red:light-dark(#bb4848,#f08a8a); --violet:light-dark(#7a45bd,#cda3ff); --teal:light-dark(#23807a,#66c5bd); --shadow:0 1px 2px light-dark(#0000000a,#0000); --side:346px; }
+html, body { height:100%; margin:0; }
+body { background:var(--bg); color:var(--text); font:13px/19px Inter, system-ui, sans-serif; font-feature-settings:"cv05","ss03"; letter-spacing:-.003em; -webkit-font-smoothing:antialiased; }
+* { box-sizing:border-box; }
+button, textarea, input, select { font:inherit; color:inherit; letter-spacing:inherit; } button { border:0; background:none; padding:0; cursor:pointer; text-align:left; }
+a { color:inherit; text-decoration:none; }
+ul, h1, h2, h3, p { margin:0; padding:0; list-style:none; font-size:inherit; font-weight:inherit; }
+svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; flex:none; }
+:focus-visible { outline:2px solid var(--accent); outline-offset:1px; border-radius:5px; }
+.num { font-variant-numeric:tabular-nums; }
+
+.panel { flex:none; min-height:0; display:flex; flex-direction:column; border:1px solid var(--edge); border-radius:11px; background:var(--panel); box-shadow:var(--shadow); } .panel.fill { flex:1 1 0; }
+.in { min-height:0; overflow:auto; padding:0 7px 8px; scrollbar-width:thin; scrollbar-color:var(--edge) transparent; }
+
+/* One row: a tick, perhaps a date, the words, and what trails them. */
+.row { display:grid; grid-template-columns:15px minmax(0,1fr) auto; gap:0 10px; padding:3.5px 6px; border-radius:6px; } .row:hover { background:var(--hover); } .dated .row { padding-top:2.5px; padding-bottom:2.5px; grid-template-columns:15px 75px minmax(0,1fr) auto; }
+.tick { width:15px; height:15px; margin-top:2px; border:1.5px solid color-mix(in srgb,var(--muted) 72%,var(--panel)); border-radius:4.5px; display:grid; place-items:center; } .tick svg { width:10px; height:10px; stroke-width:3.4; opacity:0; } .tick:hover { border-color:var(--accent); } .tick:hover svg { opacity:.6; color:var(--accent); } .tick[aria-checked="true"] { background:var(--accent); border-color:var(--accent); } .tick[aria-checked="true"] svg { opacity:1; color:var(--panel); }
+.day { display:grid; grid-template-columns:31px auto; white-space:nowrap; color:var(--muted); font-size:12px; } .day b { font-weight:550; color:var(--soft); } .near .day b { color:var(--amber); font-weight:650; }
+.trail { align-self:start; display:flex; gap:9px; color:var(--muted); font-size:12px; white-space:nowrap; } .trail button { display:flex; align-items:center; gap:3px; color:var(--muted); } .trail button:hover { color:var(--accent); } .trail svg { width:13px; height:13px; }
+.today .words { font-weight:550; } .today .trail { color:var(--amber); font-weight:600; }
+.agent { display:grid; grid-template-columns:15px minmax(0,1fr) auto; gap:0 10px; align-items:center; width:100%; padding:2.5px 6px; border-radius:6px; } .agent:hover { background:var(--hover); } .agent i { justify-self:center; width:7px; height:7px; border-radius:50%; border:1.5px solid var(--muted); } .agent span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .agent small { color:var(--muted); font-size:12px; }
+.agent.busy i { border:0; background:var(--blue); box-shadow:0 0 0 3px color-mix(in srgb,var(--blue) 25%,transparent); } .agent.busy small { color:var(--blue); } .agent.need, .agent.need small { color:var(--violet); font-weight:550; } .agent.need i { border:0; background:var(--violet); box-shadow:0 0 0 3px color-mix(in srgb,var(--violet) 25%,transparent); }
+.idle { padding:5px 6px 2px; color:var(--muted); font-size:12px; line-height:18px; } .idle button:hover { color:var(--text); }
+
+/* News is for deciding what to read and what to hand on. */
+.tabs { display:flex; gap:2px; margin-left:auto; padding:2px; border-radius:7px; background:var(--bg); } .tabs button { padding:1px 9px; border-radius:5px; color:var(--muted); font-size:12px; } .tabs button[aria-pressed="true"] { background:var(--hover); color:var(--text); font-weight:550; }
+.filters { flex:none; display:flex; flex-wrap:wrap; gap:6px; padding:0 13px 9px; border-bottom:1px solid var(--line); } .filters button { padding:1px 9px; border:1px solid var(--edge); border-radius:11px; color:var(--soft); font-size:12px; white-space:nowrap; } .filters button b { font-weight:500; color:var(--muted); margin-left:3px; } .filters button:hover { border-color:var(--muted); } .filters button[aria-pressed="true"] { color:var(--accent); border-color:color-mix(in srgb,var(--accent) 55%,transparent); background:color-mix(in srgb,var(--accent) 12%,transparent); }
+.news { flex:1; padding:0; }
+.item { display:grid; grid-template-columns:15px minmax(0,1fr); gap:0 11px; padding:10px 14px 10px 13px; } .item + .item { border-top:1px solid var(--line); } .item:hover { background:color-mix(in srgb,var(--hover) 55%,transparent); } .item.on { background:color-mix(in srgb,var(--accent) 9%,transparent); }
+.item h3 { display:flex; align-items:flex-start; gap:8px; } .item h3 a { font-size:13.5px; font-weight:620; letter-spacing:-.008em; } .item h3 a:hover { text-decoration:underline; text-underline-offset:3px; text-decoration-thickness:1px; } .item h3 span { flex:none; display:flex; align-items:center; gap:5px; margin-left:auto; padding-left:8px; color:var(--muted); font-size:12px; } .item h3 img { width:13px; height:13px; border-radius:3px; }
+.item p { margin-top:2px; color:var(--soft); line-height:19px; } .item p b { color:var(--text); font-weight:620; } .item .whole { color:var(--muted); font-size:12.5px; }
+.item footer { display:flex; align-items:center; gap:9px; margin-top:6px; color:var(--muted); font-size:12px; } .item footer > span { line-height:16px; } .signal { display:flex; align-items:flex-end; gap:1.5px; height:10px; margin-right:3px; } .signal i { width:3px; border-radius:1px; background:var(--edge); } .signal i:nth-child(1) { height:4px; } .signal i:nth-child(2) { height:7px; } .signal i:nth-child(3) { height:10px; } .signal i.lit { background:var(--accent); } .item footer .full { margin-left:auto; flex:none; } .item footer .full:hover { color:var(--text); }
+.give { flex:none; display:flex; align-items:center; gap:5px; height:21px; padding:0 8px 0 7px; border-radius:6px; color:var(--hue); background:color-mix(in srgb,var(--hue) 13%,transparent); font-weight:550; } .give:hover { background:color-mix(in srgb,var(--hue) 24%,transparent); } .give svg { width:12px; height:12px; }
+.send { flex:none; display:none; flex-wrap:wrap; align-items:center; gap:8px; padding:9px 12px 10px 13px; border-top:1px solid var(--edge); background:color-mix(in srgb,var(--accent) 7%,var(--panel)); border-radius:0 0 10px 10px; } .send.on { display:flex; } .send b { font-weight:600; white-space:nowrap; } .send select, .send input { height:28px; border:1px solid var(--edge); border-radius:7px; background:var(--panel); padding:0 8px; } .send select { flex:1; } .send input { flex:1 1 100%; order:5; } .send .go { height:28px; padding:0 13px; border-radius:7px; background:var(--accent); color:var(--panel); font-weight:600; } .send .clear { color:var(--muted); }
+.cols { height:100%; display:grid; gap:10px; padding:0 12px 12px; grid-template-columns:minmax(0,1.08fr) minmax(0,1fr) minmax(0,1.6fr) var(--side); }
+.col { min-width:0; min-height:0; display:flex; flex-direction:column; gap:10px; }
+#agents { max-height:54%; } .no-chat #agents { max-height:none; } #chat { flex:1; min-height:0; } .no-chat #chat { display:none; }
+.head { flex:none; position:relative; display:flex; align-items:center; gap:8px; height:36px; padding:0 9px 0 13px; } .head > svg { color:var(--hue); } .head h2 { font-size:13px; font-weight:650; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .head .count { color:var(--muted); font-size:12px; } .head .count button:hover { color:var(--text); }
+.head .right { margin-left:auto; display:flex; gap:2px; } .icon { width:24px; height:24px; border-radius:6px; display:grid; place-items:center; color:var(--muted); } .icon:hover { background:var(--hover); color:var(--text); } .head .more { opacity:0; } .panel:hover .head .more, .head .more:focus-visible, .head .more[aria-expanded="true"] { opacity:1; }
+.menu { position:absolute; z-index:4; top:32px; right:8px; min-width:168px; padding:4px; border:1px solid var(--edge); border-radius:9px; background:var(--panel); box-shadow:0 10px 30px light-dark(#0002,#0008); } .menu button { display:block; width:100%; padding:4px 9px; border-radius:6px; } .menu button:hover { background:var(--hover); } .menu .danger { color:var(--red); }
+.label { position:relative; display:flex; align-items:center; gap:8px; padding:7px 6px 3px; color:var(--muted); font-size:11.5px; font-weight:550; } .label::after { content:""; flex:1; order:1; border-top:1px solid var(--line); } .label .tools { order:2; position:static; } .in > .label:first-child { padding-top:0; } .label.changeable > span { cursor:text; }
+
+/* Everything can be changed where it stands; the controls for it show on the line pointed at. */
+.row { position:relative; } .row.done .words { color:var(--muted); text-decoration:line-through; }
+.words { min-width:0; overflow-wrap:break-word; } .editable .words, .editable .under .text { cursor:text; } .words a, .text a { text-decoration:underline; text-decoration-color:var(--muted); text-decoration-thickness:1px; text-underline-offset:2.5px; } .words a:hover { text-decoration-color:currentColor; }
+.later .row:not(.open) .words { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.under { grid-column:2/-1; color:var(--muted); font-size:12px; line-height:17.5px; padding:1px 0 3px; } .dated .under { padding-left:24px; } .row:not(.open) .under { display:none; }
+.under li { position:relative; padding:1.5px 0 1.5px 11px; border-radius:4px; } .under li:not(.task)::before { content:""; position:absolute; left:1px; top:9px; width:4px; height:4px; border-radius:50%; background:var(--muted); opacity:.6; } .under li.task { padding-left:20px; } .under li.task > .tick { position:absolute; left:0; top:3px; width:13px; height:13px; margin:0; } .under a { color:var(--accent); } .under li.done > .text { text-decoration:line-through; } .under li:hover:not(:has(li:hover)) { background:color-mix(in srgb,var(--text) 4%,transparent); }
+.under .text { display:block; } .under .detail { padding:1px 0; } .addnote { padding:1px 0 1px 11px; color:var(--muted); opacity:.8; } .addnote:hover { color:var(--accent); opacity:1; }
+.tools { position:absolute; top:1px; right:2px; display:flex; gap:1px; padding-left:14px; border-radius:6px; background:linear-gradient(90deg,transparent,var(--hover) 12px); opacity:0; pointer-events:none; } .tools .icon { width:22px; height:22px; } .tools .icon:hover { background:color-mix(in srgb,var(--text) 10%,transparent); } .tools .delete:hover { color:var(--red); } .tools svg { width:13px; height:13px; }
+.row:hover:not(:has(li:hover)) > .trail .tools, .under li:hover:not(:has(li:hover)) > .tools, .label:hover > .tools, .tools:focus-within { opacity:1; pointer-events:auto; } .under .tools { top:0; background:linear-gradient(90deg,transparent,var(--hover) 12px); } .under .tools .icon { width:20px; height:20px; } .label .tools { padding:0; background:none; } .slot { position:relative; min-height:19px; } .slot .tools { top:-1px; right:0; } .row:hover:not(:has(li:hover)) > .trail .time { visibility:hidden; }
+.field { display:flex; flex-wrap:wrap; gap:5px; min-width:0; padding:1px 0 3px; } .row > .field { grid-column:2/-1; } .field textarea, .field input { min-width:0; padding:3px 7px; border:1px solid var(--edge); border-radius:6px; outline:0; background:var(--bg); color:var(--text); font-weight:400; } .field :is(textarea, input):focus { border-color:var(--accent); } .field textarea { flex:1 1 100%; resize:none; field-sizing:content; line-height:19px; } .field input[type="date"] { width:132px; } .field .time { width:130px; } .field small { flex:1 1 100%; color:var(--muted); font-size:11px; line-height:15px; } .field.short { flex:1; flex-wrap:nowrap; } .field.short textarea { flex:1; } .editing > :not(.field, .tick, ul) { display:none !important; } .adds .row:hover { background:none; }
+@keyframes landed { from { background:color-mix(in srgb,var(--accent) 24%,transparent); } } .landed { animation:landed 1.6s ease-out; }
+.mail { border-top:1px solid var(--line); margin:5px 6px 0; padding-top:6px; } .gone { position:relative; } .mail a { display:flex; align-items:center; gap:9px; margin:0 -6px; padding:3px 6px; border-radius:6px; color:var(--soft); } .mail a:hover { background:var(--hover); color:var(--text); } .mail svg { color:var(--muted); } .mail span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.gone > .tools { top:50%; transform:translateY(-50%); } .gone:hover > .tools { opacity:1; pointer-events:auto; }
+.watch a { display:grid; grid-template-columns:58px minmax(0,1fr); gap:10px; align-items:center; padding:2.5px 6px; border-radius:7px; } .watch a:hover { background:var(--hover); } .watch img, .watch .none { width:58px; height:33px; object-fit:cover; border-radius:5px; display:grid; place-items:center; background:var(--hover); color:var(--muted); } .watch b { display:block; font-weight:550; line-height:17px; } .watch small { display:block; color:var(--muted); font-size:12px; line-height:16px; } .watch :is(b, small) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sent { flex:none; color:var(--green); } .item footer > .why { flex:0 1 auto; } .empty { padding:3px 6px 6px; color:var(--muted); } .lead { padding:0 14px 8px; color:var(--soft); }
+.toast { position:fixed; left:50%; bottom:22px; transform:translateX(-50%); display:flex; gap:16px; max-width:min(560px,92vw); padding:8px 14px; border-radius:9px; background:var(--text); color:var(--bg); box-shadow:0 8px 30px #0006; visibility:hidden; z-index:5; } .toast.on { visibility:visible; } .toast button { font-weight:650; } .toast button:empty { display:none; }
+.jump { display:none; }
+/* Without the conversation, Agents goes above the news. */
+@media (min-width:1241px) { .no-chat .cols { grid-template:auto minmax(0,1fr) / minmax(0,1fr) minmax(0,1fr) minmax(0,1.6fr); } .no-chat :is(.a, .b) { grid-row:1/3; } .no-chat .d { grid-area:1/3; } .no-chat .c { grid-area:2/3; } .no-chat #agents { max-height:34vh; } }
+@media (min-width:761px) and (max-width:1240px) {
+ body { overflow:auto; } .cols { height:auto; grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) var(--side); align-items:start; } .a { grid-area:1/1; } .b { grid-area:2/1; } .c { grid-area:1/2/3/3; } .d { grid-area:1/3/3/4; } .c, .d { position:sticky; top:0; height:calc(100vh - 12px); } .a .fill, .b .fill { flex:none; }
+ .no-chat .cols { grid-template-columns:minmax(0,1fr) minmax(0,1.25fr); } .no-chat .c { grid-row:1/4; } .no-chat .d { grid-area:3/1; position:static; height:auto; }
+}
+@media (max-width:760px) {
+ body { font-size:15px; line-height:22px; overflow:auto; } .cols { display:flex; flex-direction:column; height:auto; padding:8px 8px 12px; } .col { display:contents; } .panel, .panel.fill, #agents { flex:none; max-height:none; } .in { overflow:visible; } .panel { scroll-margin-top:46px; } #chat { display:none; } #news { order:1; } #coming { order:2; } .b > *, #lists > * { order:3; } #agents { order:4; } #watch { order:5; }
+ .row, .agent, .mail a { padding-top:6px; padding-bottom:6px; } .dated .row { padding-top:5px; padding-bottom:5px; } .head { height:42px; } .head h2 { font-size:15px; } .head .more { opacity:1; } .tick { width:18px; height:18px; } .row { grid-template-columns:18px minmax(0,1fr) auto; } .dated .row { grid-template-columns:18px 80px minmax(0,1fr) auto; } .agent { grid-template-columns:18px minmax(0,1fr) auto; } .under { font-size:13.5px; line-height:20px; } .later .row:not(.open) .words { white-space:normal; }
+ .item { grid-template-columns:18px minmax(0,1fr); gap:0 12px; padding:13px; } .item h3 a { font-size:15.5px; } .item p { line-height:22px; } .item footer { flex-wrap:wrap; gap:7px 10px; font-size:13px; } .item footer > .why { flex:1 1 100%; order:-1; line-height:19px; } .give { height:30px; padding:0 11px; }
+ .send { position:sticky; bottom:0; } .send :is(input, select) { height:36px; } .send .go { height:36px; } .field :is(textarea, input), .send input { font-size:16px; }
+ .jump { position:sticky; top:0; z-index:3; display:flex; gap:18px; padding:9px 14px; background:var(--bg); border-bottom:1px solid var(--edge); color:var(--muted); overflow-x:auto; scrollbar-width:none; white-space:nowrap; }
+}
+/* Without a pointer, an opened line shows its controls. */
+@media (hover:none) { .row.open > .trail .tools, .row.open .under .tools, .label > .tools, .gone > .tools { opacity:.75; pointer-events:auto; } .tools, .under .tools { background:none; } .row.open .under li { padding-right:66px; } .slot { display:flex; gap:8px; } .slot .tools { display:none; } .row.open .slot .tools { display:flex; position:static; padding:0; } .gone > a { padding-right:30px; } }
+</style>
+<nav class="jump"></nav>
+<div class="cols">
+ <div class="col a"><section class="panel" id="today"></section><section class="panel fill" id="coming"></section></div>
+ <div class="col b"><div id="lists" style="display:contents"></div><section class="panel fill" id="watch"></section></div>
+ <div class="col c"><section class="panel fill" id="news"></section></div>
+ <div class="col d"><section class="panel" id="agents"></section><div id="chat"></div></div>
+</div>
+<div class="toast" role="status"><span></span><button></button></div>
+<script>
+const $ = (selector, root = document) => root.querySelector(selector), input = desk.input;
+const ICONS = { plus:"M12 5v14M5 12h14", check:"M5 12.500 10 17 19 7", note:"M6 3h9l4 4v14H6ZM9 12h7M9 16h5", mail:"M3 6h18v12H3ZM3 7l9 7 9-7", go:"M5 12h14M13 6l6 6-6 6", play:"M8 5v14l11-7Z", more:"M6 12h.01M12 12h.01M18 12h.01", pencil:"M4 20h4L19 9l-4-4L4 16ZM13 7l4 4", cross:"M6 6l12 12M18 6 6 18",
+ sun:"M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.400 1.400M17.600 17.600 19 19M5 19l1.400-1.400M17.600 6.400 19 5", calendar:"M4 6h16v14H4ZM4 10h16M8 3v4M16 3v4", bag:"M3 8h18v12H3ZM9 8V5h6v3", compass:"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM15.500 8.500l-2 5-5 2 2-5Z", list:"M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01", bolt:"M13 3 5 13h6l-1 8 8-10h-6Z", news:"M4 5h13v14H6a2 2 0 0 1-2-2ZM17 9h3v8a2 2 0 0 1-2 2M7.500 9h6M7.500 13h6", film:"M4 5h16v14H4ZM10 9v6l5-3Z" };
+const icon = name => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + ICONS[name] + '"/></svg>';
+const button = (act, glyph, label, more = "") => '<button type="button" class="icon ' + act + '" data-do="' + act + '" aria-label="' + label + '" title="' + label + '"' + more + ">" + icon(glyph) + "</button>";
+const esc = text => String(text ?? "").replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" })[c]);
+/** Bold, emphasis, code and links; everything else shows as written. */
+const inline = text => esc(text).replace(/\x60([^\x60]+)\x60/g, "<code>$1</code>").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, "$1<i>$2</i>").replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2">$1</a>').replace(/(^|\s)(https?:\/\/[^\s<]+)/g, '$1<a href="$2">$2</a>');
+
+/* Dates */
+const MONTHS = "JanFebMarAprMayJunJulAugSepOctNovDec", start = () => { const day = new Date(); day.setHours(0, 0, 0, 0); return day; };
+const days = date => Math.round((new Date(date.getFullYear(), date.getMonth(), date.getDate()) - start()) / 864e5), short = (date, options) => date.toLocaleDateString("en-AU", options);
+const hour = date => date.toLocaleTimeString("en-AU", { hour:"numeric", ...date.getMinutes() ? { minute:"2-digit" } : {} });
+/** When something wakes: the time today, the weekday within a week, then the date. */
+const wake = at => { const date = new Date(at), away = days(date); return away <= 0 ? hour(date) : away < 7 ? short(date, { weekday:"short" }) + " " + hour(date) : short(date, { day:"numeric", month:"short" }); };
+/** "**Fri 22 Jan 2027, 12:30 pm:** Title · detail" in its parts. A lead that is neither a date nor a time stays in the title. */
+function parts(text) {
+	const lead = /^\*\*([^*]+):\*\*\s*/.exec(text); let rest = text, date, time = "";
+	if (lead) {
+		const found = /^(?:[A-Z][a-z]{2,8} )?(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*(?: (\d{4}))?(?:, (.+))?$/.exec(lead[1]);
+		if (found) { date = new Date(Number(found[3] ?? new Date().getFullYear()), MONTHS.indexOf(found[2]) / 3, Number(found[1])); if (!found[3] && days(date) < -180) date.setFullYear(date.getFullYear() + 1); time = found[4] ?? ""; }
+		else if (/^\d{1,2}([:.]\d\d)? ?(am|pm)\b|^(morning|noon|afternoon|evening|night)\b/i.test(lead[1])) time = lead[1];
+		if (date || time) rest = text.slice(lead[0].length);
+	}
+	const [title, ...detail] = rest.split(" · ");
+	return { date, time, rest, title, detail:detail.join(" · ") };
+}
+/** The same parts as a line: a date with its weekday and year, then the time. */
+function joined(date, time, rest) {
+	const day = date ? new Date(date + "T00:00") : undefined, lead = [day && short(day, { weekday:"short" }) + " " + day.getDate() + " " + MONTHS.slice(day.getMonth() * 3, day.getMonth() * 3 + 3) + " " + day.getFullYear(), time.trim()].filter(Boolean).join(", ");
+	return (lead ? "**" + lead + ":** " : "") + rest;
+}
+const isoDay = date => date ? date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-" + String(date.getDate()).padStart(2, "0") : "";
+
+/* Tasks */
+const opened = new Set(), showDone = new Set(); let known = new Map(), landed;
+/** Every line of the tasks file that the page shows, by its number. */
+function remember() {
+	known = new Map(); const walk = item => { known.set(item.line, item); item.items.forEach(walk); };
+	for (const section of input.tasks.sections) { known.set(section.line, section); for (const group of section.groups) { if (group.line) known.set(group.line, group); group.items.forEach(walk); } }
+}
+const can = item => input.editable && !item.fixed;
+const tick = item => '<button type="button" class="tick" role="checkbox" data-do="tick" aria-checked="' + !!item.done + '" aria-label="Done"' + (can(item) ? "" : " disabled") + ">" + icon("check") + "</button>";
+const tools = (item, words) => can(item) ? '<span class="tools">' + button("edit", "pencil", "Edit") + button("note", "plus", words) + button("delete", "cross", "Delete") + "</span>" : "";
+const note = item => '<li class="' + (item.task ? "task" : "") + (item.done ? " done" : "") + '" data-line="' + item.line + '">' + (item.task ? tick(item) : "") + '<span class="text">' + inline(item.text) + "</span>" + tools(item, "Add beneath") + (item.items.length ? "<ul>" + item.items.map(note).join("") + "</ul>" : "") + "</li>";
+/** A task: its words, then its detail and notes, which open beneath it. */
+function row(item, { dated = false, near = false, open = false } = {}) {
+	const { date, time, title, detail } = parts(item.text), notes = item.items, isOpen = opened.has(item.original) || open && !notes.length;
+	const lead = !dated ? "" : '<span class="day num">' + (date ? "<span>" + (date.getFullYear() === new Date().getFullYear() ? short(date, { weekday:"short" }) : date.getFullYear()) + "</span><b>" + date.getDate() + " " + short(date, { month:"short" }) + "</b>" : "") + "</span>";
+	const more = notes.length || detail && !open ? '<button type="button" class="num" data-do="toggle" aria-label="' + (isOpen ? "Hide" : "Show") + ' notes" title="' + (isOpen ? "Hide" : "Show") + ' notes">' + icon("note") + (notes.length || "") + "</button>" : "";
+	return '<div class="row' + (isOpen ? " open" : "") + (item.done ? " done" : "") + (near ? " near" : "") + (landed === item.original ? " landed" : "") + '" data-line="' + item.line + '">' + (item.task ? tick(item) : "<span></span>") + lead + '<span class="words">' + inline(title) + '</span><span class="trail num"><span class="slot">' + (time ? '<span class="time">' + esc(time.replace(" Sydney time", " Syd")) + "</span>" : "") + tools(item, "Add a note") + "</span>" + more + "</span>"
+		+ '<div class="under">' + (detail ? '<p class="detail">' + inline(detail) + "</p>" : "") + (notes.length ? "<ul>" + notes.map(note).join("") + "</ul>" : "") + (can(item) && (notes.length || opened.has(item.original)) ? '<button type="button" class="addnote" data-do="note">+ Add a note</button>' : "") + "</div></div>";
+}
+const visible = (items, section) => items.filter(item => !item.done || showDone.has(section.name));
+const head = (title, glyph, hue, count, right = "", line = "") => '<div class="head" style="--hue:var(--' + hue + ')"' + (line ? ' data-line="' + line + '"' : "") + ">" + icon(glyph) + "<h2>" + esc(title) + "</h2>" + (count === "" ? "" : '<span class="count num">' + count + "</span>") + '<span class="right">' + right + "</span></div>";
+/** A section's head: how many tasks are open, how many done ones are hidden, and what can be done with the section. */
+function sectionHead(section, glyph, hue) {
+	const all = section.groups.flatMap(group => group.items), done = all.filter(item => item.done).length;
+	return head(section.name, glyph, hue, all.length - done + (done ? ' · <button type="button" data-do="done" data-name="' + esc(section.name) + '">' + done + " done</button>" : ""),
+		input.editable ? button("menu", "more", "More", ' aria-haspopup="menu"').replace("icon menu", "icon more") + button("add", "plus", "Add a task") : "", section.line);
+}
+const label = group => '<div class="label' + (input.editable ? " changeable" : "") + '" data-line="' + group.line + '"><span data-do="edit">' + inline(group.name) + "</span>" + (input.editable ? '<span class="tools">' + button("edit", "pencil", "Rename") + button("addto", "plus", "Add a task here") + button("delete", "cross", "Delete") + "</span>" : "") + "</div>";
+const adds = (at, place) => '<div class="adds" data-at="' + at + '" data-place="' + place + '"></div>';
+/** Where a new task of a group goes: after its last item, or under its heading. */
+const after = (section, group) => group?.items.filter(item => !item.fixed).at(-1)?.line ?? group?.line ?? section.line;
+const isDated = section => { const items = section.groups.flatMap(group => group.items); return items.length > 1 && items.filter(item => parts(item.text).date).length * 2 >= items.length; };
+function listBody(section) {
+	return '<div class="in' + (input.editable ? " editable" : "") + '">' + section.groups.map((group, index) => (group.name && (section.groups.length > 1 || !group.items.length) && (section.name !== "Today" || group.items.length) ? label(group) : "") + visible(group.items, section).map(item => row(item, { open:section.name === "Today" })).join("") + adds(after(section, group), section.line + ":" + index)).join("") + (section.groups.length ? "" : adds(section.line, section.line + ":0")) + "</div>";
+}
+function datedBody(section) {
+	const items = visible(section.groups.flatMap(group => group.items), section).map(item => ({ item, date:parts(item.text).date })).sort((a, b) => (a.date ?? 0) - (b.date ?? 0));
+	const some = (title, test, near) => { const these = items.filter(each => test(each.date)); return these.length ? '<div class="label"><span>' + title + '</span></div><div class="' + (near ? "" : "later") + '">' + these.map(({ item }) => row(item, { dated:true, near })).join("") + "</div>" : ""; };
+	return '<div class="in dated' + (input.editable ? " editable" : "") + '">' + adds(after(section, section.groups.at(-1)), section.line + ":" + (section.groups.length - 1)) + some("No date", date => !date, true) + some("Overdue", date => date && days(date) < 0, true) + some("Next 7 days", date => date && days(date) >= 0 && days(date) <= 7, true) + some("Later", date => date && days(date) > 7, false) + "</div>";
+}
+
+/* Drawing. A panel is drawn again when what it shows changed, except while Jordan writes in it. */
+const drawn = new Map(), LOOKS = { Work:["bag", "blue"], Explore:["compass", "green"] }, SPARE = ["teal", "violet", "amber", "red"];
+let editor;
+function paint(panel, make) {
+	let html; try { html = make(); } catch (error) { html = '<p class="empty">This part couldn’t be shown: ' + esc(error.message) + "</p>"; }
+	if (editor?.form.isConnected && panel.contains(editor.form)) { editor.late = true; return; }
+	if (drawn.get(panel) === html) return;
+	const scroll = [...panel.querySelectorAll(".in")].map(each => each.scrollTop);
+	panel.innerHTML = html; panel.hidden = !html; drawn.set(panel, html);
+	panel.querySelectorAll(".in").forEach((each, index) => each.scrollTop = scroll[index] ?? 0);
+}
+const pictures = name => name && input.pictures[name], hidden = url => !!input.state["hide:" + url], recent = (item, limit) => !item.added || days(new Date(item.added + "T00:00")) > -limit;
+const dismiss = url => '<span class="tools">' + button("dismiss", "cross", "Dismiss", ' data-url="' + esc(url) + '"') + "</span>";
+function drawTasks() {
+	remember();
+	const sections = input.tasks.sections, today = sections.find(section => section.name === "Today") ?? sections[0], coming = sections.find(section => section !== today && (section.name === "Coming up" || isDated(section)));
+	const mail = (input.data.mail?.items ?? []).filter(item => !hidden(item.url) && recent(item, 7));
+	paint($("#today"), () => today ? sectionHead(today, "sun", "amber") + (input.tasks.lead ? '<div class="lead">' + inline(input.tasks.lead) + "</div>" : "") + listBody(today).replace('class="in', 'class="today in') + (mail.length ? '<div class="in"><div class="mail">' + mail.map(item => '<div class="gone"><a href="' + esc(item.url) + '" title="' + esc(item.detail) + '">' + icon("mail") + "<span>" + esc(item.title) + "</span></a>" + dismiss(item.url) + "</div>").join("") + "</div></div>" : "") : '<p class="empty">No tasks yet. Ask Home to add one.</p>');
+	paint($("#coming"), () => coming ? sectionHead(coming, "calendar", "red") + datedBody(coming) : "");
+	const rest = sections.filter(section => section !== today && section !== coming), lists = $("#lists");
+	while (lists.children.length > rest.length) lists.lastChild.remove();
+	rest.forEach((section, index) => { if (!lists.children[index]) { const panel = document.createElement("section"); panel.className = "panel"; lists.append(panel); } const [glyph, hue] = LOOKS[section.name] ?? ["list", SPARE[index % SPARE.length]]; lists.children[index].id = "list-" + index; paint(lists.children[index], () => sectionHead(section, glyph, hue) + listBody(section)); });
+	paint($(".jump"), () => [["today", "Today"], ["news", "News"], ["coming", coming?.name ?? ""], ...rest.map((section, index) => ["list-" + index, section.name]), ["agents", "Agents"], ["watch", "Watch"]].filter(([id, name]) => name && !$("#" + id)?.hidden).map(([id, name]) => '<button type="button" data-do="jump" data-to="' + id + '">' + esc(name) + "</button>").join(""));
+}
+const top_ = () => input.work.filter(item => !item.parent), key = item => (item.computer ?? "") + "|" + item.id;
+function drawAgents() {
+	paint($("#agents"), () => {
+		const all = top_(), helpers = item => input.work.filter(each => each.parent && key(each) === key(item)).length, needs = all.filter(item => /waiting|sign in|block|fail/i.test(item.status)), busy = all.filter(item => item.status === "Working" && !needs.includes(item));
+		const waking = all.filter(item => item.wakes && !needs.includes(item) && !busy.includes(item)).sort((a, b) => a.wakes - b.wakes), idle = all.filter(item => !item.wakes && !needs.includes(item) && !busy.includes(item) && item.status !== "Closed");
+		const line = (item, status, kind = "") => '<button type="button" class="agent ' + kind + '" data-do="open" data-key="' + esc(key(item)) + '" title="' + esc(item.detail || item.title) + '"><i></i><span>' + esc(item.title) + '</span><small class="num">' + esc(status) + "</small></button>";
+		const next = input.watches.filter(each => each.at > Date.now()).sort((a, b) => a.at - b.at)[0];
+		return head("Agents", "bolt", "violet", all.filter(item => item.status !== "Closed" || item.wakes).length) + '<div class="in">' + needs.map(item => line(item, item.status === "Waiting on you" ? "needs you" : item.status.toLowerCase(), "need")).join("") + busy.map(item => { const count = helpers(item); return line(item, "working" + (count ? " · " + count + (count > 1 ? " helpers" : " helper") : ""), "busy"); }).join("")
+			+ (next ? '<button type="button" class="agent" data-do="watches" title="' + esc(next.title) + '"><i></i><span>Home</span><small class="num">' + wake(next.at) + "</small></button>" : "") + waking.map(item => line(item, wake(item.wakes))).join("")
+			+ (idle.length ? '<p class="idle">Idle: ' + idle.map(item => '<button type="button" data-do="open" data-key="' + esc(key(item)) + '">' + esc(item.title) + "</button>").join(", ") + "</p>" : "") + "</div>";
+	});
+}
+function drawWatch() {
+	paint($("#watch"), () => { const items = (input.data.watch?.items ?? []).filter(item => !hidden(item.url) && recent(item, 5)); return items.length ? head("Watch", "film", "red", items.length) + '<div class="in watch">' + items.map(item => '<div class="gone"><a href="' + esc(item.url) + '" title="' + esc(item.title + (item.why ? "\n" + item.why : "")) + '">' + (pictures(item.picture) ? '<img alt="" src="' + pictures(item.picture) + '">' : '<span class="none">' + icon("play") + "</span>") + "<div><b>" + esc(item.title) + "</b><small>" + esc(item.detail) + "</small></div></a>" + dismiss(item.url) + "</div>").join("") + "</div>" : ""; });
+}
+
+/* News: what to read and what to hand on. */
+const chosen = new Set(), whole = new Set(), TINTS = ["violet", "amber", "green", "blue", "teal"]; let day = 0, only = "All";
+const reachable = name => name === "Home" || !!named(name), stories = () => (input.data.news?.days ?? []).slice(0, 3).map(each => ({ ...each, stories:each.stories.map(story => reachable(story.to) ? story : { ...story, to:"" }) })), named = name => top_().find(item => item.title === name), sent = url => input.state["sent:" + url];
+const dayName = date => { const away = days(new Date(date + "T00:00")); return away === 0 ? "Today" : away === -1 ? "Yesterday" : short(new Date(date + "T00:00"), { weekday:"short", day:"numeric" }); };
+function drawNews() {
+	paint($("#news"), () => {
+		const shown = stories(); if (!shown.length) return head("News", "news", "accent", "") + '<p class="empty">Nothing yet.</p>';
+		day = Math.min(day, shown.length - 1);
+		const all = [...shown[day].stories].sort((a, b) => (b.score ?? 0) - (a.score ?? 0)), of = to => all.filter(story => to === "All" || (story.to || "Other") === to), agents = [...new Set(all.map(story => story.to).filter(Boolean))].sort((a, b) => of(b).length - of(a).length), groups = ["All", ...agents, ...of("Other").length ? ["Other"] : []];
+		if (!groups.includes(only)) only = "All";
+		const hue = to => to === "Home" ? "red" : TINTS[agents.filter(name => name !== "Home").indexOf(to) % TINTS.length], picked = shown.flatMap(each => each.stories).filter(story => chosen.has(story.url)), likely = picked.find(story => story.url === [...chosen][0])?.to;
+		const targets = [...new Set([...agents, ...top_().map(item => item.title)])].filter(reachable);
+		return head("News", "news", "accent", all.length, '<span class="tabs">' + shown.map((each, index) => '<button type="button" data-do="day" data-day="' + index + '" aria-pressed="' + (index === day) + '">' + dayName(each.date) + "</button>").join("") + "</span>")
+			+ '<div class="filters">' + groups.map(to => '<button type="button" data-do="only" data-only="' + esc(to) + '" aria-pressed="' + (to === only) + '">' + esc(to) + '<b class="num">' + of(to).length + "</b></button>").join("") + "</div>"
+			+ '<div class="in news">' + of(only).map(story => {
+				const on = chosen.has(story.url), level = story.score === undefined ? "" : '<b class="signal">' + [.3, .5, .68].map(each => '<i class="' + (story.score >= each ? "lit" : "") + '"></i>').join("") + "</b>", given = sent(story.url);
+				return '<article class="item' + (on ? " on" : "") + '" data-url="' + esc(story.url) + '"><button type="button" class="tick" role="checkbox" data-do="choose" aria-label="Choose" aria-checked="' + on + '">' + icon("check") + '</button><div><h3><a href="' + esc(story.url) + '" data-do="read">' + esc(story.title) + '</a><span title="Interest, as the ranker judged it">' + level + (pictures(story.icon) ? '<img alt="" src="' + pictures(story.icon) + '">' : "") + esc(story.site ?? new URL(story.url).hostname.replace(/^www\./, "")) + "</span></h3><p>" + inline(story.gist ?? story.text) + "</p>" + (whole.has(story.url) ? '<p class="whole">' + inline(story.text) + "</p>" : "") + "<footer>"
+					+ (given ? '<span class="sent">Sent to ' + esc(given.to) + "</span>" : story.to ? '<button type="button" class="give" style="--hue:var(--' + hue(story.to) + ')" data-do="give" title="Send to ' + esc(story.to) + '">' + icon("go") + esc(story.to) + "</button>" : "") + '<span class="why">' + esc(story.why) + "</span>" + (story.gist && story.text ? '<button type="button" class="full" data-do="whole">' + (whole.has(story.url) ? "Less" : "Full summary") + "</button>" : "") + "</footer></div></article>";
+			}).join("") + "</div>"
+			+ '<div class="send' + (picked.length ? " on" : "") + '"><b class="num">' + picked.length + ' chosen</b><select aria-label="Agent">' + targets.map(name => "<option" + (name === (to_ ?? likely) ? " selected" : "") + ">" + esc(name) + "</option>").join("") + '<option value=""' + (targets.includes(to_ ?? likely) ? "" : " selected") + '>A new conversation</option></select><input aria-label="What to do" value="' + esc(asked ?? "Read " + (picked.length > 1 ? "these" : "this") + " and tell me whether we should act on " + (picked.length > 1 ? "them" : "it")) + '"><button type="button" class="go" data-do="send">Send</button><button type="button" class="clear" data-do="clear">Clear</button></div>';
+	});
+}
+let to_, asked;
+async function sendStories() {
+	const form = $(".send"), picked = stories().flatMap(each => each.stories).filter(story => chosen.has(story.url)), name = $("select", form).value, words = $("input", form).value.trim();
+	const text = words + "\n\n" + (picked.length > 1 ? "Stories" : "A story") + " from the news on Home:\n\n" + picked.map(story => "- [" + story.title + "](" + story.url + ")\n  " + (story.text || story.gist) + (story.why ? "\n  Why it may matter to you: " + story.why : "")).join("\n");
+	const noted = Object.fromEntries(picked.map(story => ["sent:" + story.url, { to:name || "a new conversation", at:Date.now(), title:story.title }])), note = changes => { desk.save(changes); input.state = desk.state; drawNews(); };
+	// Creating the conversation closes this page, so what was sent is noted first.
+	if (!name) { note(noted); if (!await desk.act("start", { text })) note(Object.fromEntries(Object.keys(noted).map(url => [url, null]))); return; }
+	if (name === "Home" && !named(name)) await desk.act("ask", { text }); else await desk.act("send", { to:named(name), text });
+	chosen.clear(); to_ = asked = undefined; note(noted); say("Sent to " + name);
+}
+
+/* Writing in place */
+const toast = $(".toast"); let hide;
+function say(text, action, run) { $("span", toast).textContent = text; const act = $("button", toast); act.textContent = action ?? ""; act.onclick = () => { toast.classList.remove("on"); run?.(); }; toast.classList.add("on"); clearTimeout(hide); hide = setTimeout(() => toast.classList.remove("on"), action ? 7000 : 4500); }
+const attempt = work => work().catch(error => say(error.message));
+const undo = () => attempt(async () => { await desk.act("undo"); });
+const change = (item, details) => desk.act("change", { ...details, line:item.line, original:item.original });
+/** A field in place of what it changes. Enter keeps it, Escape drops it, and leaving it keeps it. */
+function write(host, { text = "", date, dated = false, time, timed = false, short: single = false, placeholder = "", hint = "Enter saves · Esc cancels", save }) {
+	const form = document.createElement("form"); form.className = "field" + (single ? " short" : "");
+	form.innerHTML = (dated ? '<input type="date" aria-label="Date" value="' + isoDay(date) + '">' : "") + (dated || timed ? '<input class="time" aria-label="Time" placeholder="Time, e.g. 11 am" value="' + esc(time) + '">' : "") + '<textarea rows="1" aria-label="Text" placeholder="' + esc(placeholder) + '"></textarea>' + (single ? "" : "<small>" + esc(hint) + "</small>");
+	const area = $("textarea", form); area.value = text; host.classList.add("editing"); host.append(form); area.focus(); area.setSelectionRange(area.value.length, area.value.length); form.scrollIntoView({ block:"nearest" });
+	const mine = editor = { form, host, busy:false }, value = () => dated || timed ? joined($('input[type="date"]', form)?.value ?? "", $(".time", form).value, area.value.trim()) : area.value.trim(), before = value();
+	const close = () => { if (editor === mine) editor = undefined; form.remove(); host.classList.remove("editing"); };
+	mine.end = async (keep, how) => {
+		if (mine.busy || editor !== mine) return; mine.busy = true;
+		const now = value(), same = now === before;
+		if (!keep || !area.value.trim() || same && !how) { close(); drawAll(); return; }
+		try { const next = await save(now, same, how); close(); drawAll(); next?.(); } catch (error) { mine.busy = false; say(error.message); area.focus(); }
+	};
+	form.onkeydown = event => { if (event.isComposing) return; if (event.key === "Escape") { event.preventDefault(); mine.end(false); } else if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); mine.end(true, "next"); } else if (event.key === "Tab" && !dated && !timed && !single) { event.preventDefault(); mine.end(true, event.shiftKey ? "out" : "in"); } };
+	form.onfocusout = event => { if (!form.contains(event.relatedTarget)) setTimeout(() => { if (editor === mine && !form.contains(document.activeElement)) mine.end(true); }, 180); };
+}
+const settle = async () => { if (editor) await editor.end(true); return !editor; };
+const hostOf = item => $('[data-line="' + item.line + '"]:is(.row, li, .label, .head)');
+/** Changes an item, note or heading. Its date and time have fields of their own. */
+async function edit(line) {
+	if (!await settle()) return; const item = known.get(line); if (!item || !can(item)) return;
+	if (item.groups || item.items && item.name !== undefined) { const host = hostOf(item); return write(host, { text:item.name, short:true, save:async text => { await change(item, { kind:"text", text }); } }); }
+	const host = hostOf(item), { date, time, rest } = parts(item.text), dated = !!date || !!host.closest(".dated") && host.matches(".row"), timed = !dated && (!!time || !!host.closest(".today") && host.matches(".row"));
+	write(host, { ...dated || timed ? { text:rest, date, time, dated, timed } : { text:item.text }, hint:dated || timed ? "Enter saves · Esc cancels · text after “ · ” shows as detail" : "Enter saves · Esc cancels · Tab moves it in, Shift+Tab out", save:async (text, same, how) => {
+		let at = same ? item : await change(item, { kind:"text", text }); const wasOpen = opened.delete(item.original);
+		if (how === "in" || how === "out") at = await change(at, { kind:"shift", inward:how === "in" });
+		if (wasOpen) opened.add(at.original); landed = at.original; setTimeout(() => landed = undefined, 1700);
+		if (how === "in" || how === "out") return () => edit(at.line);
+	} });
+}
+/** Adds beside or beneath a line, and goes on to the next one after Enter. place finds where the field goes once the panel is drawn again. */
+async function add(anchor, { place, task = true, beneath = false, dated = false, timed = false }) {
+	if (!await settle()) return; const item = known.get(anchor), at = place(); if (!item || !at) return;
+	const host = document.createElement("div"); host.className = task ? "row" : "addrow"; if (task) host.innerHTML = "<span></span>"; at.append(host);
+	write(host, { dated, timed, placeholder:task ? "New task" : "Note", hint:"Enter adds it and starts the next · Esc stops", save:async (text, _, how) => {
+		const next = await change(item, { kind:"add", text, task, beneath }); landed = next.original; setTimeout(() => landed = undefined, 1700);
+		if (how === "next") return () => add(next.line, { place, task, dated, timed });
+	} });
+	const drop = editor.end; editor.end = async (...given) => { await drop(...given); if (!host.contains($(".field", host))) host.remove(); };
+}
+const addTask = (line, at, panel) => add(line, { place:() => $('.adds[data-place="' + at + '"]'), dated:!!$(".in.dated", panel), timed:panel.id === "today" });
+function addNote(line) {
+	const item = known.get(line); if (!item) return; const element = hostOf(item), row = element.closest(".row"), owner = known.get(Number(row.dataset.line)); opened.add(owner.original); row.classList.add("open");
+	add(line, { place:() => { const host = $('[data-line="' + line + '"]'); if (!host) return; if (host.matches("li")) return host; let under = $(".under", host); host.classList.add("open"); return under; }, task:false, beneath:true });
+}
+function menu(from) {
+	const head = from.closest(".head"), open = $(".menu"); open?.remove(); if (open && head.contains(from) && from.getAttribute("aria-expanded") === "true") { from.setAttribute("aria-expanded", "false"); return; }
+	from.setAttribute("aria-expanded", "true"); const box = document.createElement("div"); box.className = "menu"; box.setAttribute("role", "menu");
+	box.innerHTML = [["rename", "Rename"], ["heading", "Add a heading"], ["column", "Add a list"], ["file", "Edit as text"], ["remove", "Delete this list", "danger"]].filter(([act]) => head.closest("#lists") || act !== "rename" && act !== "remove").map(([act, text, kind]) => '<button type="button" role="menuitem" class="' + (kind ?? "") + '" data-do="' + act + '">' + text + "</button>").join(""); head.append(box);
+}
+const closeMenu = () => { $(".menu")?.remove(); document.querySelectorAll('.more[aria-expanded="true"]').forEach(each => each.setAttribute("aria-expanded", "false")); };
+async function newHeading(section) {
+	if (!await settle()) return; const at = section ? $('.head[data-line="' + section.line + '"]').parentElement.querySelector(".in") : $(".b"), host = document.createElement("div"); host.className = section ? "label" : "panel head"; section ? at.append(host) : $("#lists").after(host);
+	write(host, { short:true, placeholder:section ? "New heading" : "New list", save:async text => { await desk.act("change", { kind:"heading", text, ...section ? { line:section.line, original:section.original } : {} }); } });
+	const drop = editor.end; editor.end = async (...given) => { await drop(...given); if (!$(".field", host)) host.remove(); };
+}
+
+document.addEventListener("click", event => {
+	const link = event.target.closest("a[href]"), node = event.target.closest("[data-do]"), act = node?.dataset.do, holder = event.target.closest("[data-line]"), line = Number(holder?.dataset.line), item = known.get(line), url = event.target.closest("[data-url]")?.dataset.url;
+	if (!event.target.closest(".menu, .more")) closeMenu();
+	if (act === "read") { desk.save({ ["read:" + url]:Date.now() }); return; }
+	if (link || event.target.closest(".field")) return;
+	if (!act) { if (event.target.closest(".words, .text, .day, .detail") && input.editable && getSelection().isCollapsed) attempt(() => edit(line)); return; }
+	const panel = node.closest(".panel"), section = input.tasks.sections.find(each => each.line === Number(node.closest(".head")?.dataset.line));
+	const run = {
+		tick:() => attempt(async () => { const done = !item.done; await change(item, { kind:"tick", done }); if (done) say("Done: " + parts(item.text).title.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/\*\*/g, "").slice(0, 60), "Undo", undo); }),
+		toggle:() => { opened.has(item.original) ? opened.delete(item.original) : opened.add(item.original); drawTasks(); }, edit:() => attempt(() => edit(line)), note:() => addNote(line),
+		delete:() => attempt(async () => { await settle(); const gone = await change(item, { kind:"delete" }); if (gone) say("Deleted", "Undo", undo); }),
+		add:() => { const groups = section.groups, index = panel.id === "today" ? 0 : Math.max(0, groups.length - 1); addTask(after(section, groups[index]), section.line + ":" + index, panel); },
+		addto:() => { const owner = input.tasks.sections.find(each => each.groups.some(group => group.line === line)), index = owner.groups.findIndex(group => group.line === line); addTask(after(owner, owner.groups[index]), owner.line + ":" + index, panel); },
+		menu:() => menu(node), rename:() => { closeMenu(); attempt(() => edit(section.line)); }, heading:() => { closeMenu(); newHeading(section); }, column:() => { closeMenu(); newHeading(); }, file:() => { closeMenu(); desk.act("file"); }, remove:() => { closeMenu(); attempt(async () => { await change(section, { kind:"delete" }); }); },
+		done:() => { const name = node.dataset.name; showDone.has(name) ? showDone.delete(name) : showDone.add(name); drawTasks(); }, dismiss:() => { desk.save({ ["hide:" + url]:Date.now() }); input.state = desk.state; drawAll(); say("Dismissed", "Undo", () => { desk.save({ ["hide:" + url]:null }); input.state = desk.state; drawAll(); }); },
+		open:() => { const found = input.work.find(each => key(each) === node.dataset.key); if (found) desk.act("open", found); }, watches:() => desk.act("watches"), jump:() => $("#" + node.dataset.to).scrollIntoView({ behavior:"smooth" }),
+		day:() => { day = Number(node.dataset.day); drawNews(); $("#news .in").scrollTop = 0; }, only:() => { only = node.dataset.only; drawNews(); $("#news .in").scrollTop = 0; }, whole:() => { whole.has(url) ? whole.delete(url) : whole.add(url); drawNews(); },
+		choose:() => { chosen.has(url) ? chosen.delete(url) : chosen.add(url); if (!chosen.size) to_ = asked = undefined; drawNews(); }, send:() => attempt(sendStories), give:() => { chosen.add(url); to_ = stories().flatMap(each => each.stories).find(story => story.url === url)?.to; drawNews(); const field = $(".send input"); field.focus(); field.select(); }, clear:() => { chosen.clear(); to_ = asked = undefined; drawNews(); },
+	}[act];
+	run?.();
+});
+document.addEventListener("keydown", event => { if (event.key === "Enter" && !event.isComposing && event.target.matches(".send input")) attempt(sendStories); });
+document.addEventListener("input", event => { if (event.target.matches(".send select")) to_ = event.target.value; if (event.target.matches(".send input")) asked = event.target.value; });
+
+/* The room left for the conversation, which Desk draws there */
+const room = () => { const box = $("#chat").getBoundingClientRect(); desk.act("place", input.chat && innerWidth > 760 && box.width ? { x:box.x, y:box.y, width:box.width, height:box.height } : null); };
+function layout() { document.documentElement.style.setProperty("--side", input.side + "px"); document.body.classList.toggle("no-chat", !input.chat); room(); }
+new ResizeObserver(room).observe($("#chat")); addEventListener("resize", room);
+function drawAll() { drawTasks(); drawNews(); drawWatch(); drawAgents(); }
+desk.state = input.state;
+desk.oninput = keys => { if (keys.includes("state")) desk.state = input.state; if (keys.includes("side") || keys.includes("chat")) layout(); drawAll(); };
+// Desk keeps 256 KB of what the page saves, so marks on old stories go.
+const old = Object.keys(desk.state).filter(name => /^(read|hide|sent):/.test(name) && Date.now() - (desk.state[name].at ?? desk.state[name]) > (name.startsWith("sent:") ? 180 : 60) * 86_400_000);
+if (old.length) desk.save(Object.fromEntries(old.map(name => [name, null])));
+setInterval(drawAll, 60_000);
+drawAll(); layout(); document.fonts.ready.then(room); desk.ready();
+</script>
+</html>

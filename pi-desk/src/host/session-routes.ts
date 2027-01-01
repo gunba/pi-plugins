@@ -56,6 +56,19 @@ export async function sessionRoute(core: HostCore, saved: () => SavedSessionInde
 		const old = chooseConversation([...core.sessions.values()].filter(item => sameFile(item.view.snapshot?.file ?? item.view.file, file)));
 		return reply({ key: core.createSession(core.options.cwd, file, old, data.takeover === true) }, 202);
 	}
+	// Jordan's message from elsewhere in Desk, such as stories from Home's page: a sleeping conversation opens for it.
+	const messageRoute = /^\/api\/sessions\/([a-f0-9-]+)\/message$/.exec(url.pathname);
+	if (messageRoute && request.method === "POST") {
+		let managed = core.sessions.get(messageRoute[1]!);
+		if (!managed) return reply({ error: "This conversation is no longer in Desk." }, 404);
+		const id = string(data.id, 36), text = string(data.text, 32_000), key = managed.view.key;
+		if (!/^[a-f0-9-]{36}$/.test(id) || !text.trim()) throw Error("Enter a message.");
+		if (!managed.worker) core.createSession(managed.view.cwd, managed.view.snapshot?.file ?? managed.view.file, managed);
+		managed = await core.waitForSession(key);
+		core.inputs.admit(key, { id, activation: managed.view.activation!, generation: managed.worker!.generation, command: { kind: "prompt", text, behavior: "followUp" } });
+		core.inputEvent(managed); core.drainInputs(managed);
+		return reply({ key }, 202);
+	}
 	const inputRoute = /^\/api\/sessions\/([a-f0-9-]+)\/(inputs|uploads|restart)(?:\/([a-f0-9-]+)(?:\/(cancel|dismiss))?)?$/.exec(url.pathname);
 	if (inputRoute) {
 		const key = inputRoute[1]!, managed = core.sessions.get(key);

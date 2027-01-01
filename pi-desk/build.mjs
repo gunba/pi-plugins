@@ -80,6 +80,8 @@ if (existsSync(resolve(root, "index.html"))) {
   const { build: buildClient } = await import("vite");
   await buildClient({ root, build: { outDir: "dist/client", emptyOutDir: true },
     define: { __OFFICE_FRAMES__: JSON.stringify(Object.fromEntries(Object.entries(frames).map(([kind, frame]) => [kind, frame.hash]))) } });
+  // Home's page runs in a frame that loads nothing, so the host puts its typeface inside it (src/host/home-app.ts).
+  copyFileSync(resolve(root, "node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2"), resolve(root, "dist/client/home/inter.woff2"));
   for (const [kind, frame] of Object.entries(frames)) writeFileSync(resolve(root, `dist/client/assets/office-${kind}-${frame.hash}.js`), frame.contents);
 }
 // The account authority is a separate deployment from the opaque routing broker.

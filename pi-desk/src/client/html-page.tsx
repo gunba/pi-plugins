@@ -15,7 +15,7 @@ export const SendText = createContext<((text: string) => Promise<void>) | undefi
 const kept = new Map<string, PageSaving>();
 
 /** Desk's colours as the frame takes them (public/sandbox.html). */
-function colours(): string {
+export function colours(): string {
 	const style = getComputedStyle(document.documentElement);
 	return ["bg", "surface", "border", "text", "muted", "accent", "accent-soft", "hover", "danger"].map(name => `--${name}:${style.getPropertyValue(`--${name}`)};`).join("")
 		+ `--scheme:${document.documentElement.dataset.theme === "dark" ? "dark" : "light"};`;

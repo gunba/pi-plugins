@@ -4,9 +4,10 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { dirname, join } from "node:path";
 import type { InputSubmission } from "../shared/inputs.ts";
 import type { SessionView } from "../shared/protocol.ts";
-import type { HomeSnapshot, HomeWatch, HomeWork, HomeRun } from "../shared/home.ts";
+import type { HomeApp, HomeSnapshot, HomeWatch, HomeWork, HomeRun } from "../shared/home.ts";
 import type { HostCore, ManagedSession } from "./host-core.ts";
 import { openQuestions, planStatus } from "../shared/attention.ts";
+import { HomeAppFiles } from "./home-app.ts";
 import { HomeStore } from "./home-store.ts";
 
 /**
@@ -19,10 +20,10 @@ const PAGE_LIMIT = 200_000;
 const pageVersion = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
 
 export function homeWork(sessions: SessionView[]): HomeWork[] {
-	return sessions.filter(session => !session.home && (session.state !== "closed" || !!session.wakes || openQuestions(session).length > 0)).flatMap(session => {
+	return sessions.filter(session => !session.home && (session.state !== "closed" || session.kept === true || !!session.wakes || openQuestions(session).length > 0)).flatMap(session => {
 		const questions = openQuestions(session);
 		const blocked = session.ui?.views?.find(view => planStatus(view)?.phase === "blocked");
-		const status = questions.length ? "Waiting on you" : blocked ? "Blocked" : session.snapshot?.activity === "running" ? "Working"
+		const status = questions.length ? "Waiting on you" : session.signIn ? "Sign in needed" : blocked ? "Blocked" : session.snapshot?.activity === "running" ? "Working"
 			: session.state === "failed" ? "Failed" : session.watching ? "Watching" : session.state === "closed" ? "Closed" : "Idle";
 		const title = session.name ?? session.title ?? "Conversation";
 		const children = (session.ui?.views ?? []).filter(view => view.kind === "conversation").flatMap(view => {
@@ -33,7 +34,7 @@ export function homeWork(sessions: SessionView[]): HomeWork[] {
 			}] : [];
 		});
 		return [{ id: session.key, title, status,
-			detail: questions.map(item => item.form.title).join(" · ").slice(0, 1000) || (blocked ? JSON.stringify(blocked.data).slice(0, 1500) : ""),
+			detail: questions.map(item => item.form.title).join(" · ").slice(0, 1000) || (session.signIn ? `Sign in again to ${session.signIn.name}` : "") || (blocked ? JSON.stringify(blocked.data).slice(0, 1500) : ""),
 			...(blocked ? { view: blocked.id } : {}), ...(session.wakes ? { wakes: session.wakes } : {}) }, ...children];
 	}).slice(0, 200);
 }
@@ -47,6 +48,7 @@ export function homeWatches(view: SessionView | undefined): HomeWatch[] {
 /** Owns one normal Desk conversation; all browsers address the same workspace-server instance. */
 export class Home {
 	readonly store: HomeStore;
+	readonly app: HomeAppFiles;
 	readonly directory: string;
 	private timer: ReturnType<typeof setInterval>;
 	private starting?: Promise<ManagedSession>;
@@ -64,6 +66,7 @@ export class Home {
 		this.notify = notify;
 		this.core = core; this.enabled = enabled; this.remote = remote;
 		this.directory = join(core.directory, "home"); this.store = new HomeStore(this.directory); this.store.recover();
+		this.app = new HomeAppFiles(join(core.options.agentDir, "home", "page"));
 		this.timer = setInterval(() => void this.tick(), 1000); this.timer.unref();
 	}
 	private current(): ManagedSession | undefined { const key = this.store.get<string>("session"); return key ? this.core.sessions.get(key) : undefined; }
@@ -93,9 +96,16 @@ export class Home {
 		const snapshot: HomeSnapshot = { messages: this.store.messages(), busy: !!this.starting || managed?.view.snapshot?.activity === "running",
 			error: this.error || managed?.view.error || (managed?.view.snapshot?.activity === "error" ? "Home’s last turn failed. Open History to see the error and continue." : undefined),
 			run: this.store.get<HomeRun>("run"), session: managed?.view.key, activation: managed?.view.activation,
-			work: [...homeWork([...this.core.sessions.values()].map(item => item.view)), ...this.remote()], watches: homeWatches(managed?.view), ...this.page() };
+			work: [...homeWork([...this.core.sessions.values()].map(item => item.view)), ...this.remote()], watches: homeWatches(managed?.view), ...this.page(), app: this.dashboard().revision };
 		const revision = createHash("sha256").update(JSON.stringify(snapshot)).digest("hex").slice(0, 16);
 		return revision === known ? { messages: [], busy: false, revision, unchanged: true } : { ...snapshot, revision };
+	}
+	private prepared = false;
+	/** The dashboard, with Desk's own page put in place the first time it is asked for. */
+	dashboard(): HomeApp {
+		this.assertEnabled();
+		if (!this.prepared) { this.app.prepare(); this.prepared = true; }
+		return this.app.read();
 	}
 	private get pageFile(): string { return join(this.core.options.agentDir, "home", "tasks.md"); }
 	/**

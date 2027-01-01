@@ -8,6 +8,7 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 const panes = {
 	"--work-pane": { key: "pi-desk:work-pane-width", edge: "left", min: 320, max: 0.7, rest: 0 },
 	"--side-panel": { key: "pi-desk:side-panel-width", edge: "left", min: 320, max: 0.7, rest: 0 },
+	"--home-side": { key: "pi-desk:home-side-width", edge: "left", min: 300, max: 0.5, rest: 480 },
 	"--home-chat": { key: "pi-desk:home-chat-width", edge: "left", min: 320, max: 0.7, rest: 240 },
 	"--sidebar-width": { key: "pi-desk:sidebar-width", edge: "right", min: 200, max: 0.45, rest: 0 },
 } as const;
@@ -32,7 +33,10 @@ export function dragPaneWidth(event: ReactPointerEvent, pane: Element | null | u
 		const next = Math.min(Math.max(min, startWidth + sign * (moved.clientX - startX)), widest);
 		document.documentElement.style.setProperty(variable, `${Math.round(next)}px`);
 	};
+	// A page in a frame would take the pointer's moves while it is over the page (style.css).
+	const root = document.documentElement.classList; root.add("dragging-pane");
 	const up = () => {
+		root.remove("dragging-pane");
 		removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up);
 		const width = document.documentElement.style.getPropertyValue(variable);
 		if (width) localStorage.setItem(key, width);

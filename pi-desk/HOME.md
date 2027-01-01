@@ -15,34 +15,61 @@ section. It is the only task list. Jordan changes it on the page or by telling H
 agents add work for him by messaging Home with `agent_send`. A daily job at 05:00 Perth time
 brings the Today section up to date.
 
-## Page and conversation
+## The dashboard
 
-Home shows the tasks file as Jordan's page, styled like the rest of Desk, with the
-live work (questions, approvals, working agents, blocked plans) above it as chips
-that open their conversations. The agent keeps the page organised: each `##`
-section is a column, side by side on a wide screen and stacked on a phone, in the
-order written, with Today first; `###` groups things within a column; text before
-the first `##` spans the page; HTML comments hold the agent's own notes and are not
-shown. Live work comes from Desk directly, so it never needs an agent turn. Two
-timelines of next wakes follow the chips: Home's own watches, labelled with their
-job, which open its list of watches; and other conversations' watches.
+Home's page is a folder that the Home conversation owns, `~/.pi/agent/home/page/`:
 
-Jordan can change the page himself. A click on a task, a note or a heading writes it in
-place: Enter keeps it and starts the next line, Tab moves a line in or out, and Escape
-drops the change. Pointing at one shows its controls: **+** adds a line beneath an item,
-or a task under a heading, and **×** deletes it, asking first when tasks go with a
-heading. A heading with nothing under it shows **+ Task**; each column ends with
-**+ Task** and **+ Heading**; **+ Column** and **Edit page**, for the whole file, are at
-the top. Each change is saved over the version of the file he sees; if Home changed it meanwhile,
-nothing is written and he is told to make the change again. Home is told to re-read
-the file right before each change it makes, so it doesn't undo his.
+| File | What it is |
+| --- | --- |
+| `index.html` | The page: HTML, styles and script. Its first comment lists what Desk gives it and accepts from it |
+| `assets/` | Files the page names as `assets/NAME`, put inside it |
+| `data/NAME.json` | What the jobs found, given to the page as `data.NAME` |
+| `pictures/` | Images the data names as `pictures/FILE` |
+| `state.json` | What Jordan did that isn't a task: stories sent, opened and dismissed |
+| `versions/` | The last 20 versions that a browser showed without an error |
+| `problem.json` | Why the page Home wrote doesn't work |
+| `desk.html` | Desk's own newer page, once Home has changed `index.html` |
 
-The conversation sits beside the page on a wide screen. On a phone it shares the
+Desk puts its own page (`public/home/index.html`) there, and a newer one with each
+release while Home hasn't changed it. The page runs in the sandboxed frame that agents'
+pages use, without network, storage or Desk's own data, and gets everything from Desk:
+the tasks as an outline, the live work on every computer, Home's watches, the jobs' data
+and the state. `src/host/home-app.ts` reads the folder and `src/client/home-board.tsx`
+runs the page and carries out the few actions it may ask for. Those that send a message
+need a click of Jordan's. If a page throws an error before `desk.ready()`, or hasn't called it
+after 10 seconds, Desk shows the last version that worked, says why, and offers to ask
+Home to fix it. A new version waits while Jordan is typing in the page.
+
+Jordan changes his tasks in place. A click on a task, note or heading edits it, with
+fields for the date and time; Enter saves, Escape cancels, Tab moves a note in or out.
+Pointing at a line shows its pencil, **+** (a note beneath) and **×**; each list has
+**+** and a menu for renaming, headings, new lists and the whole file as text. Ticked
+tasks hide behind "N done". The page asks for a change to a line it names with its
+text, and Desk makes it only if that line is still so, and saves over the version of the file he
+sees; if Home changed it meanwhile, nothing is written and he is told to try again. Home is
+told to re-read the file right before each change it makes. When he moves the date of a
+task with a reminder, Desk asks Home to move the reminder.
+
+News stories can be sent to an open or closed conversation
+(`POST /api/sessions/<key>/message`, which opens a closed one), to Home, or to a new one.
+
+The data files, newest first:
+
+- `news.json`: `{ days: [{ date: "2027-01-01", stories: [{ url, title, site, icon, gist, text, to, why, score }] }] }`.
+  gist is two or three plain sentences with the result in bold, text the full summary, to the
+  title of the conversation it suits, why what it may change there, and score 0 to 1 from the
+  ranker. The page shows three days, most interesting first.
+- `watch.json`: `{ items: [{ title, detail, url, picture, added: "2027-01-01", why }] }`, shown for five days.
+- `mail.json`: `{ items: [{ title, detail, url, added }] }`, shown for seven days.
+
+The conversation is Desk's own. On a wide screen it sits where the page leaves room
+for it (`#chat`), or beside a page that leaves none. On a phone it shares the
 screen with the page, split by a bar Jordan drags. It follows new messages while
 it is scrolled to its end. The composer supports files, dictation and a saved
 delivery receipt, using normal Desk uploads and input admission. **History** opens the complete native
 conversation, including questions, approvals, tool activity and recovery
-controls. The header shows the model and the last turn's cost.
+controls. The header shows how many
+agents need Jordan and are working, Home's next jobs, the model and the last turn's cost.
 
 Home is a normal Desk worker, not a side model call. Watches, approvals, native
 queueing, model credentials, MCP, agent messaging, compaction and host-update

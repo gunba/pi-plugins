@@ -6,48 +6,30 @@
 const ITEM = /^(\s*)([-*+]|\d+[.)])[ \t]+(?:\[([ xX])\][ \t]+)?(.*)$/;
 /** A heading: ## titles a column and ### a category in it. */
 const HEADING = /^(#{1,6})[ \t]+(.*)$/;
-export interface Item { indent: number; marker: string; task?: string; text: string }
+interface Item { indent: number; marker: string; task?: string; text: string }
 
 /** A line's indentation in columns, a tab reaching the next multiple of 4 as Markdown counts it. Lines are rewritten with spaces. */
-export function indentOf(line: string): number {
+function indentOf(line: string): number {
 	let column = 0;
 	for (const char of line) { if (char === " ") column++; else if (char === "\t") column += 4 - column % 4; else break; }
 	return column;
 }
 const reindent = (line: string, indent: number) => " ".repeat(Math.max(0, indent)) + line.trimStart();
 
-export function parseItem(line: string | undefined): Item | undefined {
+function parseItem(line: string | undefined): Item | undefined {
 	const found = line === undefined ? null : ITEM.exec(line);
 	return found ? { indent: indentOf(found[1]!), marker: found[2]!, ...(found[3] === undefined ? {} : { task: found[3] }), text: found[4]! } : undefined;
 }
 const itemLine = (indent: number, marker: string, task: string | undefined, text: string) =>
 	" ".repeat(indent) + marker + " " + (task === undefined ? "" : `[${task}] `) + text;
 /** Where an item's subtasks and notes start: past its marker. */
-export const childIndent = (item: Item) => item.indent + item.marker.length + 1;
+const childIndent = (item: Item) => item.indent + item.marker.length + 1;
 
 /** How deep the heading on a line is (2 for ##), or 0 when the line isn't a heading. */
 export const headingLevel = (line: string | undefined): number => HEADING.exec(line ?? "")?.[1]!.length ?? 0;
 
 /** The page without the notes Home keeps in HTML comments, which it doesn't show; every line keeps its number. */
-export const withoutNotes = (page: string): string => page.replace(/<!--[\s\S]*?-->/g, comment => "\n".repeat(comment.split("\n").length - 1));
-
-/**
- * The line that the next line written under the heading on line `heading` follows: its last outermost item, or its last
- * heading when no item comes after that. The heading's part ends at the next one of its level or above.
- */
-export function lastUnder(lines: readonly string[], heading: number): number {
-	const shown = withoutNotes(lines.join("\n")).split("\n"), level = headingLevel(shown[heading - 1]);
-	let last = heading, fence = false;
-	for (let index = heading; index < shown.length; index++) {
-		const text = shown[index]!, deeper = headingLevel(text);
-		if (/^\s*(```|~~~)/.test(text)) fence = !fence;
-		if (fence) continue;
-		if (deeper && deeper <= level) break;
-		// An item whose comment runs on past its line can't be written beside (shownText).
-		if (deeper || (parseItem(text) && shownText(lines[index]!) && (headingLevel(shown[last - 1]) || indentOf(text) <= indentOf(shown[last - 1]!)))) last = index + 1;
-	}
-	return last;
-}
+const withoutNotes = (page: string): string => page.replace(/<!--[\s\S]*?-->/g, comment => "\n".repeat(comment.split("\n").length - 1));
 
 /** The last line of the item on line `first` and of everything indented beneath it. */
 export function subtreeEnd(lines: readonly string[], first: number): number {
@@ -63,7 +45,7 @@ export function subtreeEnd(lines: readonly string[], first: number): number {
 }
 
 /** The last line with text in the column whose ## heading is on line `heading`, or the heading when it has none. */
-export function columnEnd(lines: readonly string[], heading: number): number {
+function columnEnd(lines: readonly string[], heading: number): number {
 	let last = heading, fence = false;
 	for (let index = heading; index < lines.length; index++) {
 		const text = lines[index]!;
@@ -112,7 +94,7 @@ export function withText(lines: readonly string[], at: number, text: string): st
  * A new item after the subtree of the item on line `anchor`, beneath it when `child`, else beside it; or right under the
  * heading there.
  */
-export function withAdded(lines: readonly string[], anchor: number, child: boolean, task: boolean, text: string): { lines: string[]; at: number } | undefined {
+function withAdded(lines: readonly string[], anchor: number, child: boolean, task: boolean, text: string): { lines: string[]; at: number } | undefined {
 	const heading = headingLevel(lines[anchor - 1]) > 0, item = heading ? { indent: 0, marker: "-", text: "" } : parseItem(lines[anchor - 1]), clean = oneLine(text);
 	if (!item || !clean) return undefined;
 	const at = (heading ? anchor : subtreeEnd(lines, anchor)) + 1, beneath = child && !heading;
@@ -121,7 +103,7 @@ export function withAdded(lines: readonly string[], anchor: number, child: boole
 }
 
 /** A new category at the end of the column whose heading is on line `column`, or without one a new column at the end of the page. */
-export function withHeading(lines: readonly string[], text: string, column?: number): { lines: string[]; at: number } | undefined {
+function withHeading(lines: readonly string[], text: string, column?: number): { lines: string[]; at: number } | undefined {
 	const clean = oneLine(text);
 	if (!clean) return undefined;
 	let after = column === undefined ? lines.length : columnEnd(lines, column);
@@ -135,7 +117,7 @@ export function withHeading(lines: readonly string[], text: string, column?: num
  * rest of its parent's subtree so that the items after it stay where they were; unchanged when there is no such item.
  * at is where the item is then.
  */
-export function withShift(lines: readonly string[], at: number, inward: boolean): { lines: string[]; at: number } {
+function withShift(lines: readonly string[], at: number, inward: boolean): { lines: string[]; at: number } {
 	const item = parseItem(lines[at - 1]), same = { lines: [...lines], at };
 	if (!item) return same;
 	let target: number | undefined, parent = 0;
@@ -154,4 +136,85 @@ export function withShift(lines: readonly string[], at: number, inward: boolean)
 	if (inward) return { lines: [...lines.slice(0, at - 1), ...block, ...lines.slice(end)], at };
 	const rest = [...lines.slice(0, at - 1), ...lines.slice(end)], after = subtreeEnd(lines, parent) - block.length;
 	return { lines: [...rest.slice(0, after), ...block, ...rest.slice(after)], at: after + 1 };
+}
+
+/**
+ * The page's lines without the category or column whose heading is on file line `first`: the heading and the lines under
+ * it, up to the next heading of its level or above, apart from the notes Home keeps in HTML comments. Also how many list
+ * items went with it.
+ */
+function withoutCategory(lines: readonly string[], first: number): { lines: string[]; items: number } {
+	const level = headingLevel(lines[first - 1]);
+	let end = first, fence = false;
+	for (; end < lines.length; end++) {
+		if (/^\s*(```|~~~)/.test(lines[end]!)) fence = !fence;
+		const next = fence ? 0 : headingLevel(lines[end]);
+		if (next && next <= level) break;
+	}
+	const kept: string[] = [];
+	let items = 0, comment = false;
+	lines.forEach((text, index) => {
+		const note = comment || text.includes("<!--");
+		if (text.includes("<!--")) comment = !text.slice(text.lastIndexOf("<!--")).includes("-->");
+		else if (comment && text.includes("-->")) comment = false;
+		if (index < first - 1 || index >= end || note) { kept.push(text); return; }
+		if (/^\s*(?:[-*+]|\d+[.)])\s/.test(text)) items++;
+	});
+	return { lines: kept, items };
+}
+
+/** An item, note or paragraph as the dashboard gets it. A paragraph, and an item whose comment runs on, can't be changed there. */
+export interface PageItem { line: number; original: string; text: string; task?: boolean; done?: boolean; fixed?: boolean; items: PageItem[] }
+/** What stands under a ### heading, or before the first one, which has no name. */
+export interface PageGroup { name: string; line?: number; original?: string; items: PageItem[] }
+export interface PageSection { name: string; line: number; original: string; groups: PageGroup[] }
+export interface PageOutline { lead: string; sections: PageSection[] }
+
+/** The tasks file as the dashboard gets it: its ## sections, their ### groups and the items in them, without Home's own comments. */
+export function outline(lines: readonly string[]): PageOutline {
+	const shown = withoutNotes(lines.join("\n")).split("\n"), sections: PageSection[] = [], lead: string[] = [];
+	let group: PageGroup | undefined, parents: { indent: number; item: PageItem }[] = [], fence = false;
+	shown.forEach((text, index) => {
+		const line = index + 1, original = lines[index]!, level = fence ? 0 : headingLevel(text);
+		if (/^\s*(```|~~~)/.test(text)) fence = !fence;
+		if (!text.trim()) return;
+		const title = text.replace(/^#+\s*/, "").trim();
+		if (level === 2) { group = { name: "", items: [] }; parents = []; sections.push({ name: title, line, original, groups: [group] }); return; }
+		if (!sections.length) { if (level !== 1) lead.push(text); return; }
+		if (level) { group = { name: title, line, original, items: [] }; parents = []; sections.at(-1)!.groups.push(group); return; }
+		const item = fence ? undefined : parseItem(text), own = item && shownText(parseItem(original)?.text ?? original);
+		const next: PageItem = item ? { line, original, text: own?.shown ?? item.text.trim(), ...(item.task === undefined ? {} : { task: true, done: item.task !== " " }), ...(own ? {} : { fixed: true }), items: [] }
+			: { line, original, text: text.trim(), fixed: true, items: [] };
+		const indent = indentOf(text);
+		while (parents.length && parents.at(-1)!.indent >= indent) parents.pop();
+		(parents.at(-1)?.item.items ?? group!.items).push(next);
+		if (item) parents.push({ indent, item: next });
+	});
+	return { lead: lead.join("\n"), sections: sections.map(section => ({ ...section, groups: section.groups.filter(each => each.name || each.items.length) })) };
+}
+
+/**
+ * A change the dashboard asks for. line and original name the line it was made on, as the page showed it: original finds
+ * the line again when others moved it. add puts a line beside or beneath an item, or right under a heading; heading adds a
+ * category to the column on that line, or without one a column.
+ */
+export type PageChange = { line: number; original: string } & ({ kind: "tick"; done: boolean } | { kind: "text"; text: string } | { kind: "shift"; inward: boolean }
+	| { kind: "add"; text: string; task: boolean; beneath: boolean } | { kind: "delete" }) | { kind: "heading"; text: string; line?: number; original?: string };
+
+/** The lines after a change and the line it is on then; undefined when the line it was made on was changed or removed meanwhile. */
+export function applyChange(lines: readonly string[], change: PageChange): { lines: string[]; at?: number; items?: number } | undefined {
+	const at = change.original === undefined ? undefined : locate(lines, change.original, change.line ?? 0);
+	if (change.kind === "heading") return change.original !== undefined && at === undefined ? undefined : withHeading(lines, change.text, at);
+	if (at === undefined) return undefined;
+	if (change.kind === "add") return withAdded(lines, at, change.beneath, change.task, change.text);
+	if (change.kind === "shift") return withShift(lines, at, change.inward);
+	if (change.kind === "text") return { lines: withText(lines, at, change.text), at };
+	if (change.kind === "delete") {
+		if (headingLevel(lines[at - 1])) return withoutCategory(lines, at);
+		const last = subtreeEnd(lines, at);
+		return { lines: lines.filter((_, index) => index < at - 1 || index >= last) };
+	}
+	const item = parseItem(lines[at - 1]);
+	if (item?.task === undefined) return undefined;
+	return { lines: lines.map((text, index) => index === at - 1 ? itemLine(item.indent, item.marker, change.done ? "x" : " ", item.text) : text), at };
 }

@@ -1,115 +1,32 @@
+/* The dashboard draws its own panels in these colours (public/home/index.html); the bar and the conversation match them. */
+.main-home { --home-bg:#f3f2ef; --home-panel:#fff; --home-edge:#e2e0da; }
+:root[data-theme="dark"] .main-home { --home-bg:#141518; --home-panel:#1d1e23; --home-edge:#2a2c33; }
 .main-home { position:relative; min-width:0; overflow:hidden; }
-.home-topbar { flex:none; background:var(--bg); }
-.home-topbar .conversation-heading { display:flex; align-items:baseline; gap:14px; }
-.home-topbar .conversation-heading strong { font-size:17px; }
-.home-topbar .conversation-heading span { color:var(--muted); font-size:12px; }
+.home-topbar { flex:none; background:var(--home-bg); border-bottom:0; }
+.home-topbar .conversation-heading { flex:none; display:flex; align-items:center; gap:8px; }
+.home-topbar .conversation-heading strong { margin-right:6px; font-size:17px; font-weight:650; letter-spacing:-.017em; }
+.home-pill { display:inline-flex; align-items:center; gap:6px; height:23px; padding:0 9px; border-radius:12px; color:var(--accent); background:color-mix(in srgb,currentColor 14%,transparent); font-size:12px; font-weight:550; white-space:nowrap; }
+.home-pill::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; }
+.home-pill.needs { color:var(--input-needed); }
+.home-next { flex:1; min-width:0; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:0 16px; height:20px; overflow:hidden; }
+.home-next button { max-width:210px; min-height:0; height:20px; padding:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); font-size:12px; line-height:20px; }
+.home-next b { margin-right:5px; color:var(--text); font-weight:550; }
 .home-run { color:var(--muted); font-size:11px; white-space:nowrap; }
-.home-canvas { flex:1; min-height:160px; position:relative; overflow:auto; background:var(--bg); scrollbar-width:thin; }
-/* Jordan's page: live work, then the tasks file's sections as columns, each with its own hue. */
-.home-page { max-width:1680px; margin:0 auto; padding:30px 40px 48px; --home-sage:#5f8f6b; --home-teal:#2f8a87; --home-lilac:#8a6fc4; --home-amber:#b07a1f; --home-rose:#b55a6a; }
-:root[data-theme="dark"] .home-page { --home-sage:#8dbb97; --home-teal:#62bdb7; --home-lilac:#b59cf0; --home-amber:#d9a54a; --home-rose:#e08a98; }
-.home-live { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:26px; }
-.home-live-item { display:flex; align-items:baseline; gap:8px; max-width:100%; padding:7px 12px; border:1px solid var(--border); border-radius:999px; background:var(--surface); color:var(--text); font-size:12.5px; }
-.home-live-item strong { font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.home-live-item span:last-child { color:var(--muted); white-space:nowrap; }
-.home-live-dot { flex:none; width:7px; height:7px; border-radius:50%; background:var(--accent); align-self:center; }
-.home-live-item.waiting .home-live-dot { background:var(--input-needed); }
-.home-live-item.blocked .home-live-dot { background:var(--danger); }
-.home-live-item.quiet { background:transparent; }
-.home-live-item.child { padding:5px 10px; border-style:dashed; background:transparent; font-size:11.5px; align-self:center; }
-.home-live-item.child .home-live-dot { width:6px; height:6px; }
-.home-live-item.quiet .home-live-dot { background:transparent; box-shadow:inset 0 0 0 1.5px var(--muted); }
-.home-wake-rows { display:flex; flex-wrap:wrap; gap:6px 40px; margin:-12px 0 26px; }
-.home-wakes { min-width:0; max-width:100%; }
-.home-wakes h3 { margin:0 0 8px; color:var(--muted); font-size:11.5px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; }
-.home-wakes ol { display:flex; margin:0; padding:0 0 4px; list-style:none; overflow-x:auto; scrollbar-width:none; }
-.home-wakes li { flex:none; position:relative; padding:0 24px 0 0; }
-.home-wakes li::before { content:""; position:absolute; left:0; right:0; top:5px; border-top:1px solid var(--border); }
-.home-wakes li:last-child::before { right:24px; }
-.home-wakes li:only-child::before { display:none; }
-.home-wakes button { position:relative; display:flex; flex-direction:column; align-items:flex-start; gap:2px; padding:16px 0 0; border:0; background:none; color:var(--text); font-size:12.5px; text-align:left; }
-.home-wakes button::before { content:""; position:absolute; left:0; top:1px; width:9px; height:9px; border-radius:50%; background:var(--bg); box-shadow:inset 0 0 0 1.5px var(--accent); }
-.home-wakes time { color:var(--muted); font-size:11.5px; white-space:nowrap; }
-.home-wakes span { max-width:180px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.home-wakes button:hover span { text-decoration:underline; }
-.home-wakes li.home button::before { box-shadow:inset 0 0 0 1.5px var(--muted); }
-.home-wakes li.home span { color:var(--muted); }
-.home-lead { margin-bottom:22px; font-size:15px; }
-/* Columns share a row by how much each holds (--weight, set from its text), and wrap when they no longer fit. */
-.home-columns { display:flex; flex-wrap:wrap; gap:28px 32px; align-items:flex-start; }
-.home-column { --home-hue:var(--accent); flex:var(--weight,1) 1 calc(var(--weight,1) * 210px); min-width:min(200px, 100%); }
-.home-column:nth-child(5n+2) { --home-hue:var(--home-teal); }
-.home-column:nth-child(5n+3) { --home-hue:var(--home-lilac); }
-.home-column:nth-child(5n+4) { --home-hue:var(--home-sage); }
-.home-column:nth-child(5n+5) { --home-hue:var(--home-amber); }
-.home-column h2 { margin:0 0 12px; padding-top:10px; border-top:2px solid color-mix(in srgb,var(--home-hue) 70%,transparent); color:var(--home-hue); font-size:17px; font-weight:600; letter-spacing:-.01em; }
-.home-column:first-child h2 { font-size:26px; }
-.home-column .markdown { font-size:14px; line-height:1.55; }
-.home-column .markdown h3 { margin:16px 0 6px; color:var(--muted); font-size:11.5px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; }
-.home-column .markdown p { margin:0 0 10px; }
-.home-column .markdown ul { margin:0 0 12px; padding-left:0; list-style:none; }
-.home-column .markdown :is(ul, ol) :is(ul, ol) { margin:3px 0 4px; padding-left:20px; }
-.home-column .markdown li { position:relative; margin:3px 0; }
-/*
- * Jordan's own controls on the page stay out of the way until he points at a line; then they cover its end, so the text
- * has the column's whole width. Hidden, they take no clicks.
- */
-.home-item-delete, .home-item-add { position:absolute; top:0; right:0; z-index:1; width:20px; height:20px; min-height:0; padding:0; border:0; border-radius:4px; background:var(--bg); color:var(--muted); font-size:15px; line-height:20px; text-indent:0; opacity:0; pointer-events:none; }
-.home-item-add, .home-column h2 > .home-item-delete, li:not(:has(> .home-item-add)) > .home-item-delete { box-shadow:-6px 0 6px var(--bg); }
-.home-column h2 { position:relative; padding-right:24px; }
-.home-column h2 > .home-item-delete { top:calc(50% - 5px); }
-.home-column .markdown h3 { position:relative; padding-right:42px; }
-.home-column .markdown h3 > :is(.home-item-delete, .home-item-add) { top:-3px; letter-spacing:0; }
-.home-item-add { right:20px; }
-.home-column :is(.markdown li, .markdown h3, h2):hover > :is(.home-item-delete, .home-item-add), :is(.home-item-delete, .home-item-add):focus-visible { opacity:1; pointer-events:auto; }
-.home-item-delete:hover { color:var(--danger); background:var(--surface); }
-.home-item-add:hover { color:var(--home-hue); background:var(--surface); }
-/* Without a pointer they always show, beside the text. */
-@media (hover:none) {
- .home-item-delete, .home-item-add { opacity:.35; pointer-events:auto; box-shadow:none; background:none; }
- .home-column .markdown li { padding-right:42px; }
- .home-column .markdown :is(ul, ol) :is(ul, ol) { margin-right:-42px; }
-}
-/* Jordan writes a line in place: its text becomes a field of the same size, and a new line takes the next row. */
-.home-column .home-editable { cursor:text; }
-.home-line-editor { display:block; width:calc(100% + 8px); min-height:0; margin:-2px -4px; padding:1px 4px; border:1px solid color-mix(in srgb,var(--home-hue) 55%,var(--border)); border-radius:5px; background:var(--surface); color:var(--text); font:inherit; line-height:inherit; resize:none; overflow:hidden; box-shadow:none; }
-.home-line-editor:focus { outline:none; border-color:var(--home-hue); }
-.home-line-kind { position:absolute; left:0; top:0; width:14px; height:22px; min-height:0; padding:0; border:0; border-radius:0; background:none; cursor:pointer; }
-.home-line-kind.task { top:4px; width:13px; height:13px; border:1.5px solid color-mix(in srgb,var(--home-hue) 75%,var(--bg)); border-radius:4px; }
-.home-line { display:block; }
-.home-notice { margin:0 0 22px; padding:10px 14px; border:1px solid color-mix(in srgb,var(--danger) 45%,var(--border)); border-radius:8px; font-size:13px; }
-.home-notice p { margin:0 0 6px; }
-.home-notice blockquote { margin:0 0 6px; padding-left:10px; border-left:2px solid var(--border); white-space:pre-wrap; user-select:text; }
-.home-add { margin:2px 0 0; padding:2px 0; border:0; background:none; color:var(--muted); font-size:12.5px; opacity:.7; }
-.home-add:hover, .home-add:focus-visible { opacity:1; color:var(--home-hue); }
-.home-adds { display:flex; gap:14px; }
-.home-page { position:relative; }
-/* In the gap above the columns, so it takes no room and covers nothing. */
-.home-page-actions { display:flex; justify-content:flex-end; gap:4px; height:24px; margin:-26px 0 2px; }
-.home-page-actions button { height:24px; min-height:0; padding:0 6px; font-size:12px; }
-.home-edit { display:flex; flex-direction:column; gap:8px; }
-.home-edit textarea { min-height:60vh; width:100%; font:13px/1.5 ui-monospace,monospace; resize:vertical; }
-.home-edit-actions { display:flex; gap:10px; align-items:center; }
-.home-column .markdown li::marker { content:""; }
-/* The checkbox or dot hangs in the item's left padding, placed there rather than pulled out with a negative text-indent:
-   Chrome 138 ignores text-indent on an item that holds a nested list, so its checkbox sat 25px to the right. */
-.home-column .markdown li.task-list-item { list-style:none; padding-left:25px; }
-.home-column .markdown li:not(.task-list-item) { padding-left:14px; }
-.home-column .markdown li:not(.task-list-item)::before { content:"·"; position:absolute; left:0; top:0; width:14px; color:var(--home-hue); font-weight:700; }
-.home-column .markdown li.task-list-item > input[type=checkbox], .home-column .markdown li.task-list-item > p:first-child > input[type=checkbox] { position:absolute; left:0; top:3px; }
-.home-column .markdown input[type=checkbox] { appearance:none; flex:none; width:13px; height:13px; min-width:0; min-height:0; padding:0; margin:0 8px 0 0; box-shadow:none; vertical-align:-1px; border:1.5px solid color-mix(in srgb,var(--home-hue) 75%,var(--bg)); border-radius:4px; background:transparent; }
-.home-column .markdown input[type=checkbox]:checked { background:color-mix(in srgb,var(--home-hue) 45%,var(--bg)); border-color:transparent; }
-.home-column .markdown li:has(> input:checked) { color:var(--muted); }
-.home-column .markdown li:has(> input:checked) > input + * , .home-column .markdown li:has(> p > input:checked) { color:var(--muted); }
-.home-column .markdown strong { color:var(--text); font-weight:600; }
-.home-empty { margin:12vh 0 0; text-align:center; font-size:13px; }
+.home-canvas { flex:1; min-height:160px; min-width:0; position:relative; display:flex; flex-direction:column; background:var(--home-bg); }
+.home-frame { flex:1; display:block; width:100%; min-height:0; border:0; background:var(--home-bg); }
+.home-notice { flex:none; display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; margin:0 12px 10px; padding:8px 12px; border:1px solid color-mix(in srgb,var(--danger) 45%,var(--border)); border-radius:8px; font-size:13px; }
+.home-notice small { color:var(--muted); }
+.home-file { width:min(980px,94vw); max-width:none; }
+.home-file textarea { width:100%; height:66vh; font:13px/1.5 ui-monospace,monospace; resize:none; }
 .home-body { flex:1; min-height:0; display:flex; flex-direction:column; position:relative; }
 .home-chat { flex:none; width:min(760px,100%); margin:0 auto; padding:8px 22px 18px; }
 /* Open, the conversation is a pane beside the canvas, the box at its foot. */
 .home-body.chat-open { flex-direction:row; }
 .home-body.chat-open .home-canvas { flex:1; min-width:0; }
-:root { --home-chat:clamp(380px,40vw,760px); }
+:root { --home-chat:clamp(380px,40vw,760px); --home-side:346px; }
 .home-body.chat-open .home-chat { position:relative; width:var(--home-chat); max-width:calc(100% - 240px); margin:0; padding:0 0 14px; display:flex; flex-direction:column; border-left:1px solid var(--border); background:var(--bg); }
+.home-body.chat-placed .home-chat { position:absolute; max-width:none; min-height:0; padding-bottom:10px; border:1px solid var(--home-edge); border-radius:11px; background:var(--home-panel); box-shadow:0 1px 2px #0000000a; }
+.home-body.chat-placed .home-compose { margin:0 10px; border-radius:10px; background:var(--home-bg); box-shadow:none; }
 .home-log { flex:1; min-height:0; overflow:auto; padding:12px 16px 4px; scrollbar-width:thin; }
 /* On a phone, the bar Jordan drags to share the screen between the page and the conversation. */
 .home-split { display:none; flex:none; position:relative; height:20px; margin-bottom:-6px; cursor:row-resize; touch-action:none; }
@@ -131,16 +48,8 @@
 .home-pending { display:flex; align-items:center; justify-content:space-between; padding:4px 12px 8px; color:var(--muted); font-size:12px; }
 .home-outgoing { opacity:.6; }
 @media(max-width:760px) {
- .home-live { display:grid; grid-auto-flow:column; grid-template-rows:repeat(2, auto); grid-auto-columns:max-content; overflow-x:auto; scrollbar-width:none; margin-left:-16px; margin-right:-16px; padding:0 16px; }
- .home-wakes ol { margin:0 -16px; padding:0 16px 4px; }
- .home-wake-rows { flex-direction:column; }
- .home-page-actions { margin:-14px 0 6px; }
- .home-edit textarea, .home-line-editor { font-size:16px; }
- .home-page { padding:18px 16px 32px; }
- .home-columns { gap:26px; }
- .home-column { flex-basis:100%; }
- .home-topbar .conversation-heading { display:block; }
- .home-topbar .conversation-heading span { display:none; }
+ .home-file textarea { font-size:16px; }
+ .home-next { display:none; }
  .home-run { display:none; }
  .home-chat { padding:7px 10px max(10px,env(safe-area-inset-bottom)); }
  .home-compose textarea { font-size:16px; }

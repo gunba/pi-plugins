@@ -5,7 +5,8 @@
 // Desk's frame for an HTML page an agent shows. Its server sets a Content-Security-Policy that allows inline scripts and
 // styles but no network, and sandboxes it to an opaque origin, so the page cannot reach Desk, its storage or the
 // internet. Desk sends the page once the frame has loaded; the frame reports its height so Desk can size it, and gives
-// the page `desk`, which asks Desk to keep what Jordan did and to offer his answer (client/html-page.tsx).
+// the page `desk`, which asks Desk to keep what Jordan did and to offer his answer (client/html-page.tsx). Home's page
+// also gets live data and asks Desk for the few actions it allows (client/home-board.tsx).
 addEventListener("message", function render(event) {
   if (event.source !== parent || !event.data || event.data.type !== "render" || typeof event.data.html !== "string") return;
   removeEventListener("message", render);
@@ -34,8 +35,36 @@ addEventListener("message", function render(event) {
     },
     answer: function (text) { tell({ type: "answer", text: text == null ? "" : String(text) }); },
   };
+  var waiting = {}, asked = 0;
+  if (given.input) {
+    window.desk.input = given.input; window.desk.oninput = null;
+    window.desk.act = function (name, details) {
+      return new Promise(function (resolve, reject) {
+        waiting[++asked] = { resolve: resolve, reject: reject };
+        tell({ type: "act", id: asked, name: name, details: details === undefined ? null : JSON.parse(JSON.stringify(details)) });
+      });
+    };
+    window.desk.ready = function () { tell({ type: "ready" }); };
+    addEventListener("error", function (event) { tell({ type: "failed", error: event.message + (event.lineno ? " (line " + event.lineno + ")" : "") }); });
+    // A new version of the page waits until Jordan has finished typing in this one.
+    var typing = function (event) { tell({ type: "typing", on: event.type === "focusin" && event.target.matches("input:not([type=checkbox]),textarea,select,[contenteditable]") }); };
+    addEventListener("focusin", typing); addEventListener("focusout", typing);
+    // Desk's own shortcuts work while the page has the focus.
+    addEventListener("keydown", function (event) {
+      if (!event.defaultPrevented && (event.ctrlKey || event.metaKey) && event.key.length === 1)
+        tell({ type: "key", key: event.key, code: event.code, ctrlKey: event.ctrlKey, metaKey: event.metaKey, altKey: event.altKey, shiftKey: event.shiftKey });
+    });
+  }
   addEventListener("message", function (event) {
     if (event.source !== parent || !event.data) return;
+    if (event.data.type === "input" && window.desk.input) {
+      Object.assign(window.desk.input, event.data.input);
+      if (window.desk.oninput) window.desk.oninput(Object.keys(event.data.input));
+    }
+    if (event.data.type === "acted" && waiting[event.data.id]) {
+      var asker = waiting[event.data.id]; delete waiting[event.data.id];
+      if (event.data.error === undefined) asker.resolve(event.data.value); else asker.reject(new Error(event.data.error));
+    }
     if (event.data.type === "colours") dress(event.data.colours);
     if (event.data.type === "state") { window.desk.state = event.data.state; if (window.desk.onstate) window.desk.onstate(event.data.state); }
   });

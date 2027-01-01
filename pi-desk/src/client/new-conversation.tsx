@@ -14,14 +14,17 @@ import type { Computer, WorkspaceSession, WorkspaceState } from "./workspace.ts"
  */
 export function useNewConversation({ host, session, current, created }: {
   host?: WorkspaceState; session?: WorkspaceSession; current?: Computer;
-  /** The conversation was created: show it. */
-  created: (key: string) => void;
+  /** The conversation was created: show it, with the text it was opened with in its message box. */
+  created: (key: string, text: string) => void;
 }) {
   const [shown, setShown] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
   const createRequest = useRef(0);
-  const [cwd, setCwd] = useState(""), [name, setName] = useState(""), [group, setGroup] = useState("");
+  /** Told once whether the conversation the dialog was opened for was created. */
+  const waiting = useRef<(created: boolean) => void>(undefined);
+  const settle = (made: boolean) => { waiting.current?.(made); waiting.current = undefined; };
+  const [cwd, setCwd] = useState(""), [name, setName] = useState(""), [group, setGroup] = useState(""), [text, setText] = useState("");
   const [newComputer, setNewComputer] = useState<string>();
   const [newModel, setNewModel] = useState<ModelChoice>({ model: "", reasoning: "" });
   async function create(event: FormEvent) {
@@ -35,22 +38,24 @@ export function useNewConversation({ host, session, current, created }: {
         ...(newModel.reasoning ? { reasoning: newModel.reasoning } : {}) }, newComputer);
       if (request !== createRequest.current) return;
       setShown(false);
-      created(result.key);
+      settle(true);
+      created(result.key, text);
     } catch (error) {
       if (request === createRequest.current) setCreateError(error instanceof Error ? error.message : String(error));
     } finally { if (request === createRequest.current) setCreating(false); }
   }
-  function open(computerId?: string, folder?: string, model?: ModelChoice, inGroup = "") {
+  function open(computerId?: string, folder?: string, model?: ModelChoice, inGroup = "", withText = "", done?: (created: boolean) => void) {
     const computer = computerId ? host?.computers?.find(computer => computer.id === computerId)
       : current?.connected ? current : host?.computers?.find(computer => computer.connected);
     createRequest.current++; setCreateError(""); setCreating(false);
+    settle(false); waiting.current = done;
     setNewComputer(computer?.id);
     setNewModel(model ?? rememberedModel(computer?.id));
     setCwd(folder ?? (session && session.computer === computer?.id ? session.cwd : computer?.cwd ?? host?.cwd ?? ""));
-    setName(""); setGroup(inGroup);
+    setName(""); setGroup(inGroup); setText(withText);
     setShown(true);
   }
-  function close() { createRequest.current++; setShown(false); setCreating(false); }
+  function close() { createRequest.current++; setShown(false); setCreating(false); settle(false); }
   // Ctrl+T starts a new conversation. Chrome passes it to pages in app windows (--app); in a tab it keeps it for itself.
   const latest = useRef(open);
   latest.current = open;

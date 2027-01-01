@@ -2295,6 +2295,7 @@ details[open] > summary:before {
 @media (min-width: 1181px) { .detail-panel { max-width:var(--beside-conversation); } }
 @media (min-width: 1280px) { .work-pane { max-width:var(--beside-conversation); } }
 .pane-resize { position:absolute; left:-3px; top:0; bottom:0; width:6px; cursor:col-resize; z-index:3; touch-action:none; }
+.dragging-pane iframe { pointer-events:none; }
 .pane-resize:hover { background:color-mix(in srgb, var(--accent) 35%, transparent); }
 .sidebar-resize { left:auto; right:-3px; }
 .pane-edge { position:relative; flex:none; width:0; }

@@ -1,12 +1,13 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { HomeMessage, HomeSnapshot, HomeWork } from "../shared/home.ts";
+import type { HomeApp, HomeMessage, HomeSnapshot, HomeWork } from "../shared/home.ts";
 import type { ChatMessage } from "../shared/protocol.ts";
 import { MessageView } from "./message-view.tsx";
 import { api } from "./connection.ts";
 import { sessionKey, type WorkspaceState } from "./workspace.ts";
-import { HomePage } from "./home-page.tsx";
+import { HomeBoard, watchTitle, type ChatPlace } from "./home-board.tsx";
+import { HOUR_MINUTE, localDateTime, localTime } from "./local-format.ts";
 import { Icon } from "./icons.tsx";
 import { Modal } from "./surfaces.tsx";
 import { dragPaneWidth, resetPaneWidth } from "./pane-width.ts";
@@ -32,8 +33,10 @@ function shared(previous: HomeSnapshot, next: HomeSnapshot): HomeSnapshot {
 		work: same(previous.work, next.work) ? previous.work : next.work, watches: same(previous.watches, next.watches) ? previous.watches : next.watches };
 }
 
-export function Home({ host, connected, openConversation, openNavigation }: {
+export function Home({ host, connected, openConversation, openNavigation, startConversation }: {
 	host: WorkspaceState; connected: boolean; openConversation: (key: string, view?: string) => void; openNavigation: () => void;
+	/** Opens the dialog for a new conversation, whose message box then holds this text. */
+	startConversation: (text: string) => Promise<boolean>;
 }) {
 	const server = host.computers?.find(computer => computer.teleport?.hold), computer = server?.id;
 	const online = host.computers ? !!server?.connected : connected;
@@ -56,6 +59,15 @@ export function Home({ host, connected, openConversation, openNavigation }: {
 	const attachments = useAttachments(storageKey, setError, online && key && session?.state === "ready" && session.activation
 		? { session: key, send: command => api(`/sessions/${key}/uploads`, { activation: session.activation, command }) } : undefined);
 	const latest = snapshot.messages.filter(message => message.role === "assistant").at(-1);
+	const [app, setApp] = useState<HomeApp>();
+	const appRevision = snapshot.app;
+	useEffect(() => {
+		if (!online || !appRevision) return;
+		const generation = epoch.current;
+		api<HomeApp>("/home/app", undefined, computer).then(next => { if (epoch.current === generation) setApp(next); }, error => { if (epoch.current === generation) setError(failure(error)); });
+	}, [appRevision, online, computer]);
+	// The dashboard says where it leaves room for the conversation; on a phone, or without that, it has a place of its own.
+	const [place, setPlace] = useState<ChatPlace>();
 	// The conversation with Home sits beside the canvas; closed, only its latest reply shows above the box.
 	const [chatOpen, setChatOpen] = useState(() => { try { return (localStorage.getItem("pi-desk:home:chat") ?? (innerWidth > 760 ? "open" : "closed")) === "open"; } catch { return true; } });
 	const toggleChat = () => setChatOpen(open => { try { localStorage.setItem("pi-desk:home:chat", open ? "closed" : "open"); } catch { /* Kept for this visit. */ } return !open; });
@@ -79,7 +91,7 @@ export function Home({ host, connected, openConversation, openNavigation }: {
 	};
 	useEffect(() => {
 		const generation = ++epoch.current;
-		setSnapshot(EMPTY); revision.current = undefined; setError(""); setBusy(false);
+		setSnapshot(EMPTY); setApp(undefined); revision.current = undefined; setError(""); setBusy(false);
 		setOutboxReady(false); pendingRef.current = undefined; setPending(undefined);
 		try {
 			const restored = JSON.parse(localStorage.getItem(`${storageKey}:pending`) ?? "null") ?? undefined;
@@ -158,7 +170,18 @@ export function Home({ host, connected, openConversation, openNavigation }: {
 	};
 	// Stable, so the page and the log don't render again while Jordan types.
 	const current = useRef({ openConversation, computer, key }); current.current = { openConversation, computer, key };
-	const openWork = useCallback((work: HomeWork) => current.current.openConversation(referenceKey(work.computer ?? current.current.computer, work.id), work.view), []);
+	const openWork = useCallback((work: Pick<HomeWork, "id" | "computer" | "view">) => current.current.openConversation(referenceKey(work.computer ?? current.current.computer, work.id), work.view), []);
+	const startWith = useRef(startConversation); startWith.current = startConversation;
+	const start = useCallback((text: string) => startWith.current(text), []);
+	const ask = useCallback(async (text: string) => {
+		const next = await api<HomeSnapshot>("/home/messages", { id: crypto.randomUUID(), text }, current.current.computer);
+		follow.current = true; accept(next);
+	}, []);
+	const sendTo = useCallback(async (to: Pick<HomeWork, "id" | "computer">, text: string) => {
+		await api("/sessions/" + referenceKey(to.computer ?? current.current.computer, to.id) + "/message", { id: crypto.randomUUID(), text });
+	}, []);
+	const keep = useCallback(async (changes: Record<string, unknown>) => { await api("/home/state", { changes }, current.current.computer); }, []);
+	const reportPage = useCallback((version: string, error?: string) => { void api("/home/app", { version, ...(error === undefined ? {} : { error }) }, current.current.computer).catch(() => {}); }, []);
 	const openWatches = useCallback(() => { const { key, openConversation } = current.current; if (key) openConversation(key, "pi-watch"); }, []);
 	/** Jordan's own change to his page, saved over the version he sees; a conflict leaves the page as it now is. */
 	const changePage = useMemo(() => online ? async (text: string, version: string) => {
@@ -172,10 +195,16 @@ export function Home({ host, connected, openConversation, openNavigation }: {
 			return next.pageVersion;
 		} catch (error) { if (epoch.current === generation) setError(failure(error)); throw error; }
 	} : undefined, [online, computer]);
+	const now = Date.now(), tonight = new Date(now).setHours(24, 0, 0, 0), work = snapshot.work ?? NONE;
+	const needs = work.filter(item => !item.parent && /waiting|sign in|block|fail/i.test(item.status)).length, working = work.filter(item => !item.parent && item.status === "Working").length;
+	const wakes = (snapshot.watches ?? NONE).filter(watch => watch.at && watch.at > now && watch.at < tonight).sort((a, b) => a.at! - b.at!).slice(0, 4);
+	const placed = chatOpen ? place : undefined;
 	const outgoingMessage = useMemo(() => outgoing && chatMessage({ id: outgoing.id, role: "user", text: outgoing.text, at: 0 }), [outgoing]);
 	return <>
 		<header className="topbar home-topbar"><button className="icon-button mobile-nav" aria-label="Open navigation" onClick={openNavigation}>☰</button>
-			<div className="conversation-heading"><strong>Home</strong>{snapshot.busy && <span>Working…</span>}</div>
+			<div className="conversation-heading"><strong>{localDateTime(now, { weekday: "long", day: "numeric", month: "long" })}</strong>
+				{needs > 0 && <span className="home-pill needs">{needs} need{needs === 1 ? "s" : ""} you</span>}{working > 0 && <span className="home-pill">{working} working</span>}</div>
+			<div className="home-next">{wakes.map(watch => <button key={watch.id} className="text-button" title={watch.title} onClick={openWatches}><b>{localTime(watch.at!, HOUR_MINUTE)}</b>{watchTitle(watch.title)}</button>)}</div>
 			<div className="top-actions"><span className="home-run" title={snapshot.run ? `${snapshot.run.input} input · ${snapshot.run.output} output · ${snapshot.run.cacheRead} cached tokens` : undefined}>
 				{[session?.snapshot?.model?.name, snapshot.run && `$${snapshot.run.cost.toFixed(4)} last run`].filter(Boolean).join(" · ")}</span>
 				<button className="subtle-button" disabled={!key} onClick={() => {
@@ -184,11 +213,12 @@ export function Home({ host, connected, openConversation, openNavigation }: {
 				}}>History</button><button className={`icon-button${chatOpen ? " selected" : ""}`} aria-label={chatOpen ? "Hide the conversation" : "Show the conversation"} aria-pressed={chatOpen} onClick={toggleChat}><Icon name="chat" /></button></div>
 		</header>
 		{(!online || error || snapshot.error) && <div className="connection-banner" role="status">{error || snapshot.error || (host.computers && !server ? "Choose a workspace server under Computers → Keep conversation copies to use Home." : "Workspace server offline. Your canvas and draft stay here.")}</div>}
-		<div ref={body} className={`home-body${chatOpen ? " chat-open" : ""}`} style={{ "--home-chat-share": `${share * 100}%` } as CSSProperties}>
-		<HomePage page={snapshot.page ?? ""} version={snapshot.pageVersion} work={snapshot.work ?? NONE} watches={snapshot.watches ?? NONE} open={openWork} openWatches={openWatches} change={changePage} />
-		<section className="home-chat" aria-label="Talk to Home">
+		<div ref={body} className={`home-body${chatOpen ? " chat-open" : ""}${placed ? " chat-placed" : ""}`} style={{ "--home-chat-share": `${share * 100}%` } as CSSProperties}>
+		<HomeBoard page={snapshot.page ?? ""} version={snapshot.pageVersion} work={work} watches={snapshot.watches ?? NONE} app={app} save={changePage} chat={chatOpen} place={setPlace}
+			open={openWork} openWatches={openWatches} ask={ask} send={sendTo} start={start} keep={keep} report={reportPage} />
+		<section className="home-chat" aria-label="Talk to Home" style={placed && { left: placed.x, top: placed.y, width: placed.width, height: placed.height }}>
 			{chatOpen && <div className="pane-resize home-chat-resize" aria-hidden="true" title="Drag to resize · double-click for the usual width"
-				onPointerDown={event => dragPaneWidth(event, event.currentTarget.parentElement, "--home-chat")} onDoubleClick={() => resetPaneWidth("--home-chat")} />}
+				onPointerDown={event => dragPaneWidth(event, event.currentTarget.parentElement, placed ? "--home-side" : "--home-chat")} onDoubleClick={() => resetPaneWidth(placed ? "--home-side" : "--home-chat")} />}
 			{chatOpen && <div className="home-split" role="separator" aria-orientation="horizontal" aria-label="Resize the conversation" tabIndex={0}
 				aria-valuemin={20} aria-valuemax={85} aria-valuenow={Math.round(share * 100)} onPointerDown={drag}
 				onKeyDown={event => { if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); resize(share + (event.key === "ArrowUp" ? 0.05 : -0.05)); } }} />}

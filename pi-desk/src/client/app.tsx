@@ -172,7 +172,7 @@ export function App({ account }: { account?: BrowserAccount }) {
   const canCompose = session?.state === "starting" || session?.state === "ready";
   const currentComputer = state.host?.computers?.find(computer => computer.id === session?.computer);
   const newConversation = useNewConversation({ host: state.host, session, current: currentComputer,
-    created: key => { setSelected(key); setSidebar(false); setPanel(undefined); } });
+    created: (key, text) => { if (text) localStorage.setItem(draftKey(key), text); setSelected(key); setSidebar(false); setPanel(undefined); } });
   // The selected conversation's computer, while its conversations have not arrived: a loading view, not the empty
   // Welcome page, which looked as if there were no conversations. An offline computer says so instead.
   const selectedComputer = !session && selected.includes(":") ? state.host?.computers?.find(computer => computer.id === selected.slice(0, selected.indexOf(":"))) : undefined;
@@ -647,7 +647,7 @@ export function App({ account }: { account?: BrowserAccount }) {
         openSettings={openSettings}
         move={setMoving} moves={moves} report={setError} closed={key => { if (selectedRef.current === key) setPanel(undefined); }} />
       <main className={`main${homeSelected ? " main-home" : ""}`} data-primary-focus tabIndex={-1} onInput={typed}>
-        {homeSelected ? <Home host={host} connected={connected} openNavigation={() => setSidebar(true)}
+        {homeSelected ? <Home host={host} connected={connected} openNavigation={() => setSidebar(true)} startConversation={text => new Promise(resolve => newConversation.open(undefined, undefined, undefined, "", text, resolve))}
           openConversation={(key, view) => { setSelected(key); setSidebar(false); setPanel(view ? "view" : undefined); if (view) setFocusedView(view); }} />
           : selected === "dashboards" ? <Dashboards host={host} connected={connected} openNavigation={() => setSidebar(true)}
           openConversation={key => { setSelected(key); setPanel(undefined); }} /> : <>
