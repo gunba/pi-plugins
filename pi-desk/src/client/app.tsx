@@ -4,7 +4,7 @@ import type { UiAnswer, UiConversation, UiDetails } from "../../../pi-ui/index.t
 import { isControl } from "../shared/controls.ts";
 import { asksInBackground, openQuestions, questionKey } from "../shared/attention.ts";
 import { splitDictationNote } from "../shared/dictation-note.ts";
-import type { ChatMessage, HistoryPage, WorkerCommand } from "../shared/protocol.ts";
+import type { ChatMessage, HistoryPage, WorkerCommand, SessionView } from "../shared/protocol.ts";
 import type { BrowserAccount } from "./account.ts";
 import { activityLabel, sessionActivity } from "./activity.ts";
 import { HOUR_MINUTE, localTime } from "./local-format.ts";
@@ -548,6 +548,19 @@ export function App({ account }: { account?: BrowserAccount }) {
       setError(`${errorText(error)}${isControl(value) ? " Check Recent operations in Conversation settings → Activity before trying again." : ""}`);
     }
   }
+  const sessionsRef = useRef(state.host?.sessions); sessionsRef.current = state.host?.sessions;
+  /** The open conversation once its process is ready, opening it first when it is closed. */
+  async function openedSession(): Promise<SessionView> {
+    const key = session!.key, before = session!.activation, starts = !canCompose;
+    if (starts) await api(`/sessions/${key}/restart`, { takeover: true });
+    for (const until = Date.now() + 120_000; Date.now() < until; await new Promise(resolve => setTimeout(resolve, 100))) {
+      const now = sessionsRef.current?.find(item => item.key === key);
+      if (starts && now?.activation === before) continue; // This window hasn't heard of the new process yet.
+      if (now?.state === "ready" && now.ui) return now;
+      if (now?.state === "failed" || now?.state === "closed") throw new Error(now.error || "The conversation didn't open.");
+    }
+    throw new Error("The conversation is taking long to open. Try again once it is open.");
+  }
   /** Rewind to a message in place: before your message (back in the composer to edit), or to a reply. History is kept as a branch. */
   async function rewind(message: ChatMessage) {
     if (!message.entryId) return;
@@ -558,11 +571,15 @@ export function App({ account }: { account?: BrowserAccount }) {
       title: user ? "Rewind to before this message?" : "Rewind to this reply?", context: confirmationContext, accept: "Rewind", cancel: "Cancel",
       body: <><p>{user ? "The conversation goes back to just before this message, and the message returns to the composer to edit or send again."
         : "The conversation continues from this reply."} Everything after it stays in the conversation's history as another branch.</p>
+        {!canCompose && <p>Desk opens the conversation first.</p>}
         {user && draft.trim() && <p>Your unsent draft is replaced.</p>}</>,
     })) return;
     try {
-      await command({ kind: "navigate", entry: message.entryId, summarize: false });
-      if (text !== undefined && selectedRef.current === selected) { setDraft(text); localStorage.setItem(draftKey(selected), text); composerInput.current?.focus({ preventScroll: true }); }
+      const opened = canCompose && session?.ui ? session : await openedSession();
+      await api(`/sessions/${selected}/command`, { id: crypto.randomUUID(), generation: opened.ui!.generation, command: { kind: "navigate", entry: message.entryId, summarize: false } });
+      if (text === undefined) return;
+      localStorage.setItem(draftKey(selected), text);
+      if (selectedRef.current === selected) { setDraft(text); composerInput.current?.focus({ preventScroll: true }); }
     } catch (error) { setError(errorText(error)); }
   }
   /** Stops the process that holds this conversation without answering, once the user agrees, and opens it. */
