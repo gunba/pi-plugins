@@ -5,8 +5,6 @@ import { dayOf, live, type Entry, type State } from "./domain.ts";
 
 /** The prompt section's tag: Pi wraps the text in <conversation_handbook>. */
 export const SECTION_TAG = "conversation_handbook";
-/** The most of the handbook the prompt carries, in characters (about 3,000 tokens); the rest is read with the tool. */
-export const SECTION_LIMIT = 12_000;
 /** Active entries the tidy-up keeps the handbook under, by merging and retiring. */
 export const ENTRY_LIMIT = 60;
 
@@ -41,21 +39,20 @@ const GUIDE = "This conversation's handbook carries forward what its kind of wor
 	+ "found out; check one against the current state before relying on it. Use the handbook tool to add an entry, or to flag one "
 	+ "that is wrong or out of date.";
 
-/** The prompt section, or "" when the handbook is empty. At most limit characters; the rest is listed by count. */
-export function sectionText(state: State, limit = SECTION_LIMIT): string {
+/**
+ * The prompt section, or "" when the handbook is empty. It holds every active entry, whatever their length: cut short,
+ * it would lose the user's newest instructions, which come last.
+ */
+export function sectionText(state: State): string {
 	const entries = ranked(state);
 	if (!state.purpose && !entries.length) return "";
-	const head = ["Purpose: " + (state.purpose ? oneLine(state.purpose.text) : "not written yet."), GUIDE];
-	const lines: string[] = [];
-	let size = head.join("\n").length, left = 0, kind = "";
+	const lines = ["Purpose: " + (state.purpose ? oneLine(state.purpose.text) : "not written yet."), GUIDE];
+	let kind = "";
 	for (const entry of entries) {
-		const line = entryLine(entry), heading = entry.kind !== kind ? (entry.kind === "instruction" ? "Instructions:" : "Learnings:") : "";
-		if (size + line.length + heading.length + 2 > limit) { left++; continue; }
-		if (heading) { lines.push(heading); kind = entry.kind; size += heading.length + 1; }
-		lines.push(line); size += line.length + 1;
+		if (entry.kind !== kind) lines.push((kind = entry.kind) === "instruction" ? "Instructions:" : "Learnings:");
+		lines.push(entryLine(entry));
 	}
-	if (left) lines.push("(" + left + " more entr" + (left === 1 ? "y" : "ies") + " not shown here: read them with the handbook tool's read action.)");
-	return [...head, ...lines].join("\n");
+	return lines.join("\n");
 }
 
 /** The whole handbook as text, for the tool's read action and the terminal. */
@@ -119,6 +116,8 @@ export function viewData(state: State, status: ViewStatus, cwd: string) {
 		days: [...days.values()].filter(row => row.day <= today).sort((a, b) => a.day.localeCompare(b.day)).slice(-120),
 		passes: state.passes.slice(-10).map(pass => ({ at: pass.at, model: pass.model, cost: pass.cost, messages: pass.messages, error: pass.error ?? null })),
 		status: { running: status.running ?? null, error: status.error ?? null, nextPass: status.nextPass ?? null, model: status.model ?? null,
-			unread: status.unread, sectionChars: status.sectionChars, sectionLimit: SECTION_LIMIT, entryLimit: ENTRY_LIMIT },
+			unread: status.unread, sectionChars: status.sectionChars, entryLimit: ENTRY_LIMIT,
+			// A Desk page opened before an update shows the length against this.
+			sectionLimit: status.sectionChars },
 	};
 }

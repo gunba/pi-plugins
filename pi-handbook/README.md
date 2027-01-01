@@ -7,7 +7,7 @@ has its own, and it holds nothing about the user beyond how they want this work 
 
 ## What the model sees
 
-A `<conversation_handbook>` section of the system prompt, at most 12,000 characters:
+A `<conversation_handbook>` section of the system prompt, with every active entry:
 
 - **Purpose**: one or two sentences on what the conversation is for and what it is not for.
 - **Instructions**: each quotes the user's message, with its date. A newer message from the user overrides them.
@@ -76,8 +76,8 @@ asked of that computer's Desk (the `handbook` agent operation). Reading changes 
 Agents in a group (pi-agents `groups.ts`) also share one: a text file, `groups/<group>.md` in Pi's agent folder, that Desk
 mirrors between the user's computers with `AGENTS.md`. The file is the group: the user makes it in Desk, and its heading is
 the group's name. An agent in no group reads which groups there are instead, and joins one with `agent_group` when its
-continuing work belongs there. The handbook's text follows the agent's own handbook in the section, up to 6,000
-characters, and reaches the model when a change to the handbook would. The agents add a line with their file tools when an
+continuing work belongs there. The handbook's text follows the agent's own handbook in the section and
+reaches the model when a change to the handbook would. The agents add a line with their file tools when an
 instruction or a lesson is for the whole group; the user edits it from Desk's sidebar while the group is chosen there, which
 refuses to save over a change made meanwhile. The icon Desk draws for the group is kept beside it. The newest version of the file wins, so two computers' changes within
 seconds of each other keep only the later one. The tidy-up leaves it alone.

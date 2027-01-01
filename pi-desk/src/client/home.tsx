@@ -7,9 +7,10 @@ import { MessageView } from "./message-view.tsx";
 import { api } from "./connection.ts";
 import { sessionKey, type WorkspaceState } from "./workspace.ts";
 import { HomeBoard, watchTitle, type ChatPlace } from "./home-board.tsx";
+import { DashboardLinks } from "./dashboards.tsx";
 import { HOUR_MINUTE, localDateTime, localTime } from "./local-format.ts";
 import { Icon } from "./icons.tsx";
-import { Modal } from "./surfaces.tsx";
+import { Modal, useMedia } from "./surfaces.tsx";
 import { dragPaneWidth, resetPaneWidth } from "./pane-width.ts";
 import { AttachmentList, useAttachments } from "./attachments.tsx";
 import { DictationButton, dictationComputer, withDictation } from "./dictation.tsx";
@@ -33,11 +34,14 @@ function shared(previous: HomeSnapshot, next: HomeSnapshot): HomeSnapshot {
 		work: same(previous.work, next.work) ? previous.work : next.work, watches: same(previous.watches, next.watches) ? previous.watches : next.watches };
 }
 
-export function Home({ host, connected, openConversation, openNavigation, startConversation }: {
+export function Home({ host, connected, openConversation, openDashboards, openNavigation, startConversation }: {
 	host: WorkspaceState; connected: boolean; openConversation: (key: string, view?: string) => void; openNavigation: () => void;
+	/** Opens the Dashboards page: with the one just chosen, or the list. */
+	openDashboards: (chosen: boolean) => void;
 	/** Opens the dialog for a new conversation, whose message box then holds this text. */
 	startConversation: (text: string) => Promise<boolean>;
 }) {
+	const phone = useMedia("(max-width: 760px)");
 	const server = host.computers?.find(computer => computer.teleport?.hold), computer = server?.id;
 	const online = host.computers ? !!server?.connected : connected;
 	const [snapshot, setSnapshot] = useState<HomeSnapshot>(EMPTY);
@@ -202,11 +206,12 @@ export function Home({ host, connected, openConversation, openNavigation, startC
 	const outgoingMessage = useMemo(() => outgoing && chatMessage({ id: outgoing.id, role: "user", text: outgoing.text, at: 0 }), [outgoing]);
 	return <>
 		<header className="topbar home-topbar"><button className="icon-button mobile-nav" aria-label="Open navigation" onClick={openNavigation}>☰</button>
-			<div className="conversation-heading"><strong>{localDateTime(now, { weekday: "long", day: "numeric", month: "long" })}</strong>
+			<div className="conversation-heading"><strong>{localDateTime(now, phone ? { weekday: "short", day: "numeric", month: "short" } : { weekday: "long", day: "numeric", month: "long" })}</strong>
 				{needs > 0 && <span className="home-pill needs">{needs} need{needs === 1 ? "s" : ""} you</span>}{working > 0 && <span className="home-pill">{working} working</span>}</div>
+			<DashboardLinks host={host} connected={connected} open={openDashboards} />
 			<div className="home-next">{wakes.map(watch => <button key={watch.id} className="text-button" title={watch.title} onClick={openWatches}><b>{localTime(watch.at!, HOUR_MINUTE)}</b>{watchTitle(watch.title)}</button>)}</div>
 			<div className="top-actions"><span className="home-run" title={snapshot.run ? `${snapshot.run.input} input · ${snapshot.run.output} output · ${snapshot.run.cacheRead} cached tokens` : undefined}>
-				{[session?.snapshot?.model?.name, snapshot.run && `$${snapshot.run.cost.toFixed(4)} last run`].filter(Boolean).join(" · ")}</span>
+				{[session?.snapshot?.model?.name, snapshot.run && `$${snapshot.run.cost.toFixed(4)} last run`].filter(Boolean).map(line => <span key={line}>{line}</span>)}</span>
 				<button className="subtle-button" disabled={!key} onClick={() => {
 					if (key && session) openConversation(key);
 					else void open().then(next => { if (next.session) openConversation(referenceKey(computer, next.session)); }).catch(error => setError(failure(error)));

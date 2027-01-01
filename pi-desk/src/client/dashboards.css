@@ -1,3 +1,12 @@
+/* In Home's top bar: one line of names, or two where they don't fit in one. The first button lists them all. */
+.dashboard-links { flex:0 1 auto; min-width:0; margin-right:auto; display:flex; align-items:center; }
+.dashboard-links > button { flex:none; }
+.dashboard-links > div { min-width:0; max-height:50px; display:flex; flex-wrap:wrap; gap:0 1px; overflow:hidden; }
+.dashboard-links button { height:25px; min-height:0; padding:0 8px; border:0; border-radius:7px; background:none; color:color-mix(in srgb, var(--text) 78%, transparent); font-size:12.5px; white-space:nowrap; }
+.dashboard-links button:hover { background:var(--hover); color:var(--text); }
+.dashboard-links button:focus-visible { outline-offset:-2px; }
+.dashboard-links .off { color:color-mix(in srgb, var(--muted) 65%, transparent); }
+.dashboard-links .ui-icon { display:block; width:15px; height:15px; color:var(--muted); }
 .dashboards { display:flex; flex:1; min-height:0; }
 .dashboard-list { flex:none; width:clamp(230px, 14vw, 330px); display:flex; flex-direction:column; border-right:1px solid var(--border); }
 .dashboard-list > .topbar, .dashboard-view > .topbar { padding:0 16px; }
@@ -32,6 +41,8 @@
 .dashboard-off p { margin:0; }
 .dashboard-off pre { max-width:min(900px, 100%); max-height:50vh; margin:0; padding:12px 14px; overflow:auto; border:1px solid var(--border); border-radius:8px; background:var(--surface); }
 @media (max-width: 760px) {
+  .dashboard-links > div { display:none; }
+  .dashboard-links > button { height:38px; }
   .dashboard-list { width:100%; border-right:0; }
   .dashboard-row > .icon-button { width:44px; height:44px; }
   .dashboard-row > .dashboard-name { min-height:44px; }

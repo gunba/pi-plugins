@@ -2,16 +2,18 @@
 .main-home { --home-bg:#f3f2ef; --home-panel:#fff; --home-edge:#e2e0da; }
 :root[data-theme="dark"] .main-home { --home-bg:#141518; --home-panel:#1d1e23; --home-edge:#2a2c33; }
 .main-home { position:relative; min-width:0; overflow:hidden; }
-.home-topbar { flex:none; background:var(--home-bg); border-bottom:0; }
+.main-home .home-topbar { flex:none; gap:12px; background:var(--home-bg); border-bottom:0; }
 .home-topbar .conversation-heading { flex:none; display:flex; align-items:center; gap:8px; }
 .home-topbar .conversation-heading strong { margin-right:6px; font-size:17px; font-weight:650; letter-spacing:-.017em; }
-.home-pill { display:inline-flex; align-items:center; gap:6px; height:23px; padding:0 9px; border-radius:12px; color:var(--accent); background:color-mix(in srgb,currentColor 14%,transparent); font-size:12px; font-weight:550; white-space:nowrap; }
+.home-topbar .home-pill { display:inline-flex; align-items:center; gap:6px; height:23px; margin:0; padding:0 9px; border-radius:12px; color:var(--accent); background:color-mix(in srgb,currentColor 14%,transparent); font-size:12px; font-weight:550; white-space:nowrap; }
 .home-pill::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; }
-.home-pill.needs { color:var(--input-needed); }
-.home-next { flex:1; min-width:0; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:0 16px; height:20px; overflow:hidden; }
-.home-next button { max-width:210px; min-height:0; height:20px; padding:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); font-size:12px; line-height:20px; }
+.home-topbar .home-pill.needs { color:var(--input-needed); }
+/* Two lines of jobs; those that don't fit are hidden. */
+.home-next { flex:1 0 170px; min-width:0; display:flex; flex-wrap:wrap; justify-content:flex-end; align-content:center; gap:0 16px; height:40px; overflow:hidden; }
+.home-next:empty { display:none; }
+.home-next button { max-width:210px; min-height:0; height:20px; padding:0; border:0; background:none; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); font-size:12px; line-height:20px; }
 .home-next b { margin-right:5px; color:var(--text); font-weight:550; }
-.home-run { color:var(--muted); font-size:11px; white-space:nowrap; }
+.home-run { display:grid; justify-items:end; color:var(--muted); font-size:11px; line-height:15px; white-space:nowrap; }
 .home-canvas { flex:1; min-height:160px; min-width:0; position:relative; display:flex; flex-direction:column; background:var(--home-bg); }
 .home-frame { flex:1; display:block; width:100%; min-height:0; border:0; background:var(--home-bg); }
 .home-notice { flex:none; display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; margin:0 12px 10px; padding:8px 12px; border:1px solid color-mix(in srgb,var(--danger) 45%,var(--border)); border-radius:8px; font-size:13px; }
@@ -49,6 +51,12 @@
 .home-outgoing { opacity:.6; }
 @media(max-width:760px) {
  .home-file textarea { font-size:16px; }
+ .main-home .home-topbar { gap:6px; }
+ .home-topbar .conversation-heading { flex:0 1 auto; margin-right:auto; overflow:hidden; }
+ .home-topbar .conversation-heading strong { margin-right:0; font-size:15px; }
+ /* The page lists the agents; there is room here only for those that need him. */
+ .home-topbar .home-pill:not(.needs) { display:none; }
+ .home-topbar .dashboard-links { margin-right:0; }
  .home-next { display:none; }
  .home-run { display:none; }
  .home-chat { padding:7px 10px max(10px,env(safe-area-inset-bottom)); }

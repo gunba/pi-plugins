@@ -2,9 +2,6 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync
 import { basename, dirname, join } from "node:path";
 import { groupKey } from "../../pi-agents/groups.ts";
 
-/** The most of a group's handbook the prompt carries, in characters (about 1,500 tokens). */
-export const GROUP_LIMIT = 6_000;
-
 /**
  * A group is a text file: its name as a heading, then the handbook its agents share. The user makes groups in Desk, which
  * mirrors the files between the user's computers with AGENTS.md (pi-desk settings-sync.ts).
@@ -74,5 +71,5 @@ export function groupSection(agentDir: string, group: string): string {
 	return "Group: " + group + ". Its agents share the handbook below, kept in " + file + " on each of the user's computers. When the user gives an "
 		+ "instruction that all of them should follow, or you learn something all of them need, add it there, one line each. agent_list with the "
 		+ "group's name as query shows the others and what each does. If this conversation's work moves away from the group's, leave it with agent_group.\n"
-		+ (!text ? "(The group's handbook is empty.)" : text.length > GROUP_LIMIT ? text.slice(0, GROUP_LIMIT) + "\n(Cut here: read the file for the rest.)" : text);
+		+ (text || "(The group's handbook is empty.)");
 }

@@ -14,22 +14,42 @@ const CHOSEN = "pi-desk:dashboard";
 const FRAME = "allow-scripts allow-same-origin allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox";
 interface Dashboard extends DashboardView { id: string; computer?: string; place: string; connected: boolean }
 
-/** The dashboards of every computer: the list, and beside it (on a phone, over it) the one chosen, in a frame. */
-export function Dashboards({ host, connected, openConversation, openNavigation }: {
-	host: WorkspaceState; connected: boolean; openConversation: (key: string) => void; openNavigation: () => void;
+/** The dashboards of every computer, in the order they are listed. */
+function dashboardsOf(host: WorkspaceState, connected: boolean): Dashboard[] {
+	const list = (computer: string | undefined, place: string, connected: boolean, items: DashboardView[] = []): Dashboard[] =>
+		items.map(item => ({ ...item, id: `${computer ?? "local"}/${item.key}`, computer, place, connected }));
+	return host.computers ? host.computers.flatMap(item => list(item.id, item.name, item.connected, item.dashboards)) : list(undefined, host.name, connected, host.dashboards);
+}
+
+/** The dashboards by name, for Home's top bar. open says whether one was chosen or the whole list. */
+export function DashboardLinks({ host, connected, open }: { host: WorkspaceState; connected: boolean; open: (chosen: boolean) => void }) {
+	const all = dashboardsOf(host, connected);
+	if (!all.length) return null;
+	const note = (item: Dashboard) => !item.connected ? `${item.place} is offline` : item.state === "failed" ? "Not running" : item.state === "stopped" ? "Stopped" : undefined;
+	return <nav className="dashboard-links" aria-label="Dashboards">
+		<button type="button" aria-label="All dashboards" title="All dashboards" onClick={() => open(false)}><Icon name="dashboards" /></button>
+		<div>{all.map(item => <button key={item.id} type="button" className={note(item) && "off"} title={[item.about, note(item)].filter(Boolean).join(" · ")}
+			onClick={() => { localStorage.setItem(CHOSEN, item.id); open(true); }}>{item.name}</button>)}</div>
+	</nav>;
+}
+
+/**
+ * The dashboards of every computer: the list, and beside it (on a phone, over it) the last one chosen, in a frame. On a
+ * phone the page starts with the list, unless start says that one was just chosen.
+ */
+export function Dashboards({ host, connected, start, openConversation, openNavigation }: {
+	host: WorkspaceState; connected: boolean; start: boolean; openConversation: (key: string) => void; openNavigation: () => void;
 }) {
 	const phone = useMedia("(max-width: 760px)");
 	const [chosen, setChosen] = useState(() => localStorage.getItem(CHOSEN) ?? "");
-	const [busy, setBusy] = useState(""), [error, setError] = useState(""), [opened, setOpened] = useState(false);
+	const [busy, setBusy] = useState(""), [error, setError] = useState(""), [opened, setOpened] = useState(start);
 	const confirmation = useConfirmation("dashboards");
 	// A dashboard answers on 127.0.0.1: a window on its computer frames it directly, and elsewhere Desk passes its
 	// requests on. While the connection to this window's computer is interrupted, computerHere doesn't know it, and the
 	// dashboard stays as it is.
 	const here = computerHere(), window = useRef(here);
 	if (here) window.current = here;
-	const list = (computer: string | undefined, place: string, connected: boolean, items: DashboardView[] = []): Dashboard[] =>
-		items.map(item => ({ ...item, id: `${computer ?? "local"}/${item.key}`, computer, place, connected }));
-	const all = host.computers ? host.computers.flatMap(item => list(item.id, item.name, item.connected, item.dashboards)) : list(undefined, host.name, connected, host.dashboards);
+	const all = dashboardsOf(host, connected);
 	const shown = all.find(item => item.id === chosen) ?? all[0];
 	const direct = shown && (window.current === undefined || window.current?.id === shown.computer), site = dashboardSite();
 	const agent = shown?.agent && host.sessions.find(item => item.agentId === shown.agent && item.computer === shown.computer);

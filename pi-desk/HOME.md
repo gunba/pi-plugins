@@ -69,7 +69,8 @@ it is scrolled to its end. The composer supports files, dictation and a saved
 delivery receipt, using normal Desk uploads and input admission. **History** opens the complete native
 conversation, including questions, approvals, tool activity and recovery
 controls. The header shows how many
-agents need Jordan and are working, Home's next jobs, the model and the last turn's cost.
+agents need Jordan and are working, the [dashboards](README.md#dashboards) of every computer, Home's next jobs, the
+model and the last turn's cost. On a phone it has room only for the agents that need him and a button for the dashboards.
 
 Home is a normal Desk worker, not a side model call. Watches, approvals, native
 queueing, model credentials, MCP, agent messaging, compaction and host-update

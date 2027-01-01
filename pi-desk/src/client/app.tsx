@@ -101,6 +101,8 @@ export function App({ account }: { account?: BrowserAccount }) {
     ["dot", "quests", ""].includes(localStorage.getItem("pi-desk:selected") ?? "") ? "home" : localStorage.getItem("pi-desk:selected")!,
   );
   const homeSelected = selected === "home";
+  /** Whether the Dashboards page was opened by choosing one on Home. */
+  const [dashboardChosen, setDashboardChosen] = useState(false);
   const workspaceServer = state.host?.computers?.find(computer => computer.teleport?.hold)?.id;
   const [transportConnected, setConnected] = useState(false);
   const [localEpoch, setEpoch] = useState(0);
@@ -642,14 +644,15 @@ export function App({ account }: { account?: BrowserAccount }) {
       } }}><div className={`app ${sidebar ? "sidebar-open" : ""}`}>
       <DeskStatusBar />
       <Sidebar open={sidebar} close={() => setSidebar(false)} host={host} connected={connected} transportConnected={transportConnected}
-        selected={selected} sending={sending} select={key => { setSelected(key); setSidebar(false); setPanel(undefined); }}
+        selected={selected} sending={sending} select={key => { setDashboardChosen(false); setSelected(key); setSidebar(false); setPanel(undefined); }}
         newConversation={newConversation.open} resume={() => { setResumeOpen(true); setSidebar(false); }}
         openSettings={openSettings}
         move={setMoving} moves={moves} report={setError} closed={key => { if (selectedRef.current === key) setPanel(undefined); }} />
       <main className={`main${homeSelected ? " main-home" : ""}`} data-primary-focus tabIndex={-1} onInput={typed}>
         {homeSelected ? <Home host={host} connected={connected} openNavigation={() => setSidebar(true)} startConversation={text => new Promise(resolve => newConversation.open(undefined, undefined, undefined, "", text, resolve))}
-          openConversation={(key, view) => { setSelected(key); setSidebar(false); setPanel(view ? "view" : undefined); if (view) setFocusedView(view); }} />
-          : selected === "dashboards" ? <Dashboards host={host} connected={connected} openNavigation={() => setSidebar(true)}
+          openConversation={(key, view) => { setSelected(key); setSidebar(false); setPanel(view ? "view" : undefined); if (view) setFocusedView(view); }}
+          openDashboards={chosen => { setDashboardChosen(chosen); setSelected("dashboards"); setPanel(undefined); }} />
+          : selected === "dashboards" ? <Dashboards host={host} connected={connected} start={dashboardChosen} openNavigation={() => setSidebar(true)}
           openConversation={key => { setSelected(key); setPanel(undefined); }} /> : <>
         <header className="topbar">
           <Banner session={session} className="topbar-picture" />

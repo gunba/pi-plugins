@@ -155,7 +155,8 @@ agent messaging, and runs Jordan's scheduled jobs. See [Home](HOME.md).
 The button beside Home lists the web pages that agents serve on Jordan's computers, such as benchmark results, with
 what each shows and whether it runs. The chosen one opens beside the list. **Stop** keeps one stopped; **Start** keeps it
 running, also after the computer restarts. When one keeps ending by itself, the page shows its last output. The
-header opens the conversation that set it up, opens the page in a tab, or takes it off the list.
+header opens the conversation that set it up, opens the page in a tab, or takes it off the list. Home's top bar
+has their names too: a press opens one. Those that are stopped, or on a computer that is offline, are dimmed there.
 
 A dashboard is served on its own computer only (127.0.0.1). A browser there opens it directly; on a phone or another
 computer Desk passes its page's requests over the encrypted connection to that computer. Agents add them with the `dashboard` tool. See

@@ -24,7 +24,7 @@ type Data = {
 	days: Day[];
 	passes: { at: number; model: string; cost: number; messages: number; error: string | null }[];
 	status: { running: string | null; error: string | null; nextPass: number | null; model: string | null; unread: boolean;
-		sectionChars: number; sectionLimit: number; entryLimit: number };
+		sectionChars: number; entryLimit: number };
 };
 
 const DAY = { day: "numeric", month: "short" } as const;
@@ -164,7 +164,7 @@ export function HandbookView({ view, invoke, disabled }: { view: ViewSnapshot; i
 			{lastPass ? "Last tidy-up " + localDateTime(lastPass.at, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) + " read "
 				+ plural(lastPass.messages, "message") + (lastPass.cost ? " (" + dollars(lastPass.cost) + " at API prices)" : "") + ". " : "No tidy-up yet. "}
 			It runs after ten idle minutes, about once a day{status.model ? ", with " + status.model : ""}.
-			{" "}Its prompt section is {status.sectionChars.toLocaleString()} of {status.sectionLimit.toLocaleString()} characters.
+			{" "}Its prompt section is {status.sectionChars.toLocaleString()} characters.
 			{status.unread && <> Messages from before the handbook arrived are unread{action("history") ? <> (<button type="button" className="link-button" disabled={locked} onClick={() => run("history")}>read them</button>)</> : null}.</>}
 		</p>
 		<h3 className="handbook-section">Instructions <small>your words, by date</small></h3>
