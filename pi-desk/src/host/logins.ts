@@ -18,7 +18,7 @@ const safeLinks = (links: { label?: string; url: string }[]) => links.map(link =
 	if (url.protocol !== "https:" || url.username || url.password) throw Error("Provider returned an invalid sign-in link.");
 	return { label: link.label ?? "Open sign-in page", url: url.href };
 });
-type RuntimeFactory = (options: CreateModelRuntimeOptions) => Promise<Pick<ModelRuntime, "getProvider" | "getProviders" | "getModels" | "getAvailable" | "login" | "logout" | "registerNativeProvider">>;
+type RuntimeFactory = (options: CreateModelRuntimeOptions) => Promise<Pick<ModelRuntime, "getProvider" | "getProviders" | "getModels" | "getAvailable" | "login" | "logout" | "registerNativeProvider" | "refresh">>;
 
 /**
  * Extensions of the plugins package whose providers Pi itself lacks, so Desk's sign-in loads them, in this order:
@@ -155,6 +155,9 @@ export class Logins {
 					return this.prompt(operation, active, prompt);
 				},
 			});
+			// Which models a provider offers can depend on the account or its plan, and a saved list counts as fresh for hours.
+			this.finish(operation, { message: "Signed in. Reading its models…" });
+			await runtime.refresh({ allowNetwork: true, force: true, providers: [operation.provider], signal }).catch(() => {});
 			this.finish(operation, { state: "completed", message: operation.type === "api_key" ? "API key saved. Every conversation on this computer and terminal Pi use it." : "Signed in. Every conversation on this computer and terminal Pi use this login." });
 		} catch (error) {
 			const detail = active.inputs.reduce((text, input) => input ? text.replaceAll(input, "[redacted]") : text, error instanceof Error ? error.message : String(error));

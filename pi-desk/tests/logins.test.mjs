@@ -18,15 +18,17 @@ const signIn = async (logins, id) => (await logins.snapshot()).signIns.find(oper
 const fixture = (t, descriptor, login) => {
 	const directory = mkdtempSync(join(tmpdir(), "pi-logins-"));
 	writeFileSync(join(directory, "auth.json"), "{}\n");
+	const refreshed = [];
 	const logins = new Logins(directory, async options => ({ getProviders: () => [descriptor], getProvider: () => descriptor,
-		login: (...args) => login(options, ...args), logout: async () => {} }));
+		login: (...args) => login(options, ...args), logout: async () => {},
+		refresh: async ({ signal, ...options }) => { refreshed.push(options); } }));
 	t.after(async () => { await logins.close(); rmSync(directory, { recursive: true, force: true }); });
-	return { directory, logins };
+	return { directory, logins, refreshed };
 };
 
 test("Codex sign-in chooses the device flow and saves Pi's login, never exposing tokens", async t => {
 	const approvals = [], descriptor = { id: "openai-codex", name: "OpenAI Codex", auth: { oauth: {} } };
-	const { directory, logins } = fixture(t, descriptor, async (options, provider, type, interaction) => {
+	const { directory, logins, refreshed } = fixture(t, descriptor, async (options, provider, type, interaction) => {
 		assert.equal(options.authPath, join(directory, "auth.json"), "Desk signs Pi in, in Pi's own auth.json");
 		assert.equal(await interaction.prompt({ type: "select", message: "Method", options: [{ id: "browser", label: "Browser" }, { id: "device_code", label: "Device" }] }), "device_code");
 		interaction.notify({ type: "device_code", userCode: "FIXTURE-CODE", verificationUri: "https://provider.example.test/verify", expiresInSeconds: 600 });
@@ -39,6 +41,8 @@ test("Codex sign-in chooses the device flow and saves Pi's login, never exposing
 	assert.equal(waiting.state, "waiting"); assert.equal(waiting.device.code, "FIXTURE-CODE"); assert.equal(waiting.prompt, undefined);
 	approvals.shift()(); await setImmediate(); await setImmediate();
 	assert.equal((await signIn(logins, id)).state, "completed");
+	// Antigravity's list from before Jordan changed his Google plan was reused, so Gemini Neon was missing.
+	assert.deepEqual(refreshed, [{ allowNetwork: true, force: true, providers: ["openai-codex"] }]);
 	const snapshot = await logins.snapshot();
 	assert.equal(snapshot.providers[0].signedIn.type, "oauth");
 	assert.ok(!JSON.stringify(snapshot).includes("fixture-access")); assert.ok(!JSON.stringify(snapshot).includes("fixture-refresh"));

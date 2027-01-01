@@ -43,6 +43,8 @@ interface ApiHost {
 	runtimeHome(): string | undefined;
 	logins(): Logins | undefined;
 	signInChecks?(): SignInChecks | undefined;
+	/** The user signed out of a provider here, so what was said about its sign-in no longer holds. */
+	signedOut?(): void;
 	home(): Home | undefined;
 	dictation(): Dictation | undefined;
 	folders(): Folders;
@@ -132,7 +134,11 @@ export class HostApi {
 			return reply(await this.host.logins()!.snapshot());
 		}
 		if (url.pathname === "/api/models" && request.method === "GET") return reply({ models: await this.host.logins()!.availableModels() });
-		if (url.pathname === "/api/logins/sign-out" && request.method === "POST") return reply(await this.host.logins()!.signOut(string(data.provider, 200)));
+		if (url.pathname === "/api/logins/sign-out" && request.method === "POST") {
+			const snapshot = await this.host.logins()!.signOut(string(data.provider, 200));
+			this.host.signedOut?.();
+			return reply(snapshot);
+		}
 		if (url.pathname === "/api/teleport/recover" && request.method === "POST")
 			return reply(await this.host.moves.recover(string(data.computer, 36), string(data.session, 100), string(data.holder, 36), string(data.cwd, 4096)));
 		if ((url.pathname === "/api/teleport/transfer" || url.pathname === "/api/teleport/move") && request.method === "POST")

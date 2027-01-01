@@ -201,7 +201,7 @@ export class DeskHost {
 			if (signature !== workSignature) { workSignature = signature; this.account.network?.flush(); }
 		});
 		this.efficiency = new EfficiencyReports({ agentDir: this.options.agentDir, sessionDir: this.options.sessionDir, directory: () => this.directory, closing: () => this.closing });
-		this.api = new HostApi(this.core, { access: () => this.access, runtimeHome: () => this.runtimeHome, logins: () => this.logins, signInChecks: () => this.signInChecks, home: () => this.home,
+		this.api = new HostApi(this.core, { access: () => this.access, runtimeHome: () => this.runtimeHome, logins: () => this.logins, signInChecks: () => this.signInChecks, signedOut: () => { this.resumeSignedIn(); void this.signInChecks?.check(true); }, home: () => this.home,
 			dictation: () => this.dictation, folders: () => this.folders!, saved: () => this.saved!, teleport: () => this.teleport, search: () => this.search,
 			account: this.account, agents: this.agents, moves: this.moves, updates: this.updates, efficiency: this.efficiency, events: this.events,
 			presence: () => this.presence, watches: () => this.watches, pictures: () => this.pictures, dashboards: () => this.dashboards, githubProxy: () => this.githubProxy,
@@ -681,7 +681,8 @@ export class DeskHost {
 	/**
 	 * Carries on turns that a failed sign-in stopped, once that provider's sign-in here has changed: renewed by the user
 	 * (in Desk or in Pi) or by another conversation. A sleeping conversation is reopened for it and goes back to sleep.
-	 * Helpers, which reported the failure to the agent that started them, only lose the mark.
+	 * Helpers, which reported the failure to the agent that started them, only lose the mark, as do conversations whose
+	 * provider the user has signed out of.
 	 */
 	private resumeSignedIn(): void {
 		if (this.closing || this.checkpoints?.held || this.restoringUpdate) return;
@@ -691,15 +692,17 @@ export class DeskHost {
 			if (!failure) continue;
 			if (!stamps.has(failure.provider)) stamps.set(failure.provider, credentialStamp(failure.provider, authPath));
 			const stamp = stamps.get(failure.provider);
-			if (stamp === undefined || stamp === "none" || stamp === failure.stamp) continue;
+			if (stamp === undefined || stamp === failure.stamp) continue;
+			// Signed out of since: there is nothing to sign in to again, and the conversation waits for another model.
+			const signedOut = stamp === "none";
 			const activity = view.snapshot?.activity, running = activity === "running" || activity === "waiting";
 			// Starting or closing: tried again next time.
-			if (managed.worker && (view.state !== "ready" || view.controls?.some(control => control.kind === "close" && control.state === "running")) && !running) continue;
+			if (!signedOut && managed.worker && (view.state !== "ready" || view.controls?.some(control => control.kind === "close" && control.state === "running")) && !running) continue;
 			managed.signInCheck = (managed.signInCheck ?? 0) + 1;
 			managed.view = { ...view, signIn: undefined };
 			this.events.emit({ type: "session", session: managed.view }); this.persistEvent(true); this.signInsChanged();
 			// Someone has carried it on already, or it isn't Desk's to carry on.
-			if (running || view.createdBy || view.moved || !view.file) continue;
+			if (signedOut || running || view.createdBy || view.moved || !view.file) continue;
 			const text = signedInNote(failure), failed = (error: unknown) =>
 				console.error(`Could not carry on ${view.title ?? view.key} after its sign-in changed:`, error instanceof Error ? error.message : String(error));
 			if (managed.worker) { void managed.worker.command({ kind: "continue", text }).catch(failed); continue; }
