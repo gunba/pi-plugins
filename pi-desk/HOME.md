@@ -58,8 +58,8 @@ The data files, newest first:
 - `news.json`: `{ days: [{ date: "2027-01-01", stories: [{ url, title, site, icon, gist, text, to, why, score, part }] }] }`.
   gist is two or three plain sentences with the result in bold, text the full summary, to the
   title of the conversation it suits, why what it may change there, score 0 to 1 from the
-  ranker, and part the tab and heading it stands under, "Roundup" unless it says otherwise. The page shows
-  three days, each part's most interesting stories first, and below the tabs whom they are for.
+  ranker, and part "From China" for the Chinese news. The page shows three days, the most interesting
+  stories first, in two tabs: News and From China. Jordan doesn't filter them by agent (2 January 2027).
 - `watch.json`: `{ items: [{ title, detail, url, picture, added: "2027-01-01", why }] }`, shown for five days.
 - `mail.json`: `{ items: [{ title, detail, url, added }] }`, shown for seven days.
 
@@ -160,7 +160,7 @@ passes unchanged to `watch.until`.
 | TV alerts | Daily 09:00 | Home + phone, only worthwhile new releases |
 | AI job shortlist | Daily 09:00 | Home + phone, only new qualifying roles |
 | YouTube watch guide | Daily 09:08 | Home's Watch panel |
-| Chinese AI news | Daily 08:30 | Home's News, under its own heading |
+| Chinese AI news | Daily 08:30 | Home's News, in its own tab |
 | Promotional email review | 1st of each month, 09:08 | Home + phone; sender approval required before unsubscribing |
 | WoW Forever news | Daily 09:00 and 18:00 | Home + phone, only meaningful new information |
 | Hacker News and alphaXiv roundup | Daily 09:00 | Home's News + phone, only worthwhile new material |

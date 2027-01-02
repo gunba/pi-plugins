@@ -117,7 +117,7 @@ function said({ session, questions: [question] }: Item): { before?: string; bold
 	if (!news || !asks) return { after: news?.text };
 	const at = news.text.indexOf(asks);
 	return at >= 0 && at <= LEAD + TOPIC ? { before: news.text.slice(0, at), bold: asks, after: news.text.slice(at + asks.length) }
-		: { before: news.before ? `${clip(news.text, TOPIC)} ${news.before}` : clip(news.text, LEAD), bold: asks };
+		: { before: news.before ? `${clip(news.text, TOPIC)} ${news.before}` : clip(news.text, LEAD), bold: asks, ...(news.more ? { after: `+${news.more} more` } : {}) };
 }
 /** What a conversation waits for: its helpers, or when it wakes or how often it looks, and for what. */
 function waitsFor(session: WorkspaceSession): string | undefined {

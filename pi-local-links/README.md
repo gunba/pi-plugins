@@ -39,7 +39,8 @@ The terminal still handles Ctrl+click.
 
 It also asks the model, in the system prompt, to name local files and folders in
 replies by absolute path, as Markdown links or in backticks, which Desk and the
-terminal can open; a bare name listed under a folder cannot be opened.
+terminal can open; a bare name listed under a folder cannot be opened. Another agent's
+conversation is linked by its name, `[Benchmark Agent](<agent:Benchmark Agent>)`, which Desk opens.
 
 No settings or commands are needed. Restart Pi after installing the update.
 Each session has its own directory and bounded render cache.

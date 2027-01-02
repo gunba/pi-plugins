@@ -12,20 +12,22 @@ import { ProviderIcon } from "./icons.tsx";
 export const RESUME_NOTICE = "Resuming can deliver overdue reminders and restart queued child work. Goal continuation needs its own Resume action.";
 const scanning = (page?: SavedPage) => page && ["loading", "queued"].includes(page.progress.state);
 
-export function ResumeConversation({ computers, sessions, connected, cwd, current, selected, close, switchTo }: {
+export function ResumeConversation({ find, computers, sessions, connected, cwd, current, selected, close, switchTo }: {
 	computers?: Computer[]; connected: boolean; cwd: string; current?: { computer?: string; cwd: string };
 	/** Open conversations, whose model lists name the models of saved ones. */
 	sessions: WorkspaceSession[];
 	selected: (key: string) => void; close: () => void;
+	/** From a link to an agent that isn't listed any more: the name to look for, and on which computer. */
+	find?: { name: string; computer?: string };
 	/** From /resume: a session on the conversation's computer opens in its running Pi process, as in Pi. */
 	switchTo?: (file: string) => Promise<void>;
 }) {
-	const [computer, setComputer] = useState<string | undefined>(switchTo ? current?.computer : undefined);
+	const [computer, setComputer] = useState<string | undefined>(find ? find.computer : switchTo ? current?.computer : undefined);
 	const target = computers?.find(value => value.id === computer);
 	const [project, setProject] = useState(current?.cwd ?? cwd);
-	const [all, setAll] = useState(false);
+	const [all, setAll] = useState(!!find);
 	// Deferred, so that typing never waits for the list to be drawn.
-	const [draft, setDraft] = useState(""), query = useDeferredValue(draft.trim()), [named, setNamed] = useState(false);
+	const [draft, setDraft] = useState(find?.name ?? ""), query = useDeferredValue(draft.trim()), [named, setNamed] = useState(false);
 	const chosen = !computers || !!target;
 	return <Modal title="Resume conversation" className="resume-modal" close={close}>
 		<div className="resume-picker">

@@ -4,7 +4,7 @@ import type { ClassifierContext, ClassifierResult } from "@earendil-works/pi-ai"
 import type { WatchSpec } from "../../../pi-watch/common.ts";
 import { limitWait } from "../../../pi-codex-wire/extensions/limit-wait.ts";
 import { workBlockers } from "../shared/attention.ts";
-import { clip, excerpt, sentencesOf, type News } from "../shared/inbox.ts";
+import { clip, excerpt, needed, sentencesOf, withoutOffers, type News } from "../shared/inbox.ts";
 import type { SessionView } from "../shared/protocol.ts";
 import { lastReply } from "./phone-notices.ts";
 import { failedSignIn } from "./sign-ins.ts";
@@ -56,8 +56,9 @@ export async function newsOf(view: SessionView, around: Around): Promise<News | 
 	if (now - at > RECENT) return;
 	const back = workBlockers(view.snapshot?.queue, view.ui?.views ?? []).length > 0 || backSoon(around.watches, now);
 	let shown: ReturnType<typeof excerpt> = reply.error ? { text: clip(said.replace(/\s+/g, " "), 420) } : excerpt(said);
-	if (!reply.error && mayClassify(around.directory)) {
-		const sentences = sentencesOf(said), { waits, which } = (await around.classify(question(said, sentences)).catch(() => undefined))?.answers ?? {};
+	// One that lists what it needs from him under "Needs you" has said it itself.
+	if (!reply.error && !needed(said) && mayClassify(around.directory)) {
+		const sentences = sentencesOf(said), { waits, which } = (await around.classify(question(withoutOffers(said).trim(), sentences)).catch(() => undefined))?.answers ?? {};
 		if (waits?.type === "bool") shown = excerpt(said, waits.probability <= ASKS_ABOVE ? -1 : which?.type === "choice" ? Number(which.choice.slice(1)) : sentences.length - 1);
 	}
 	const before = view.news, answers = (view.written?.last ?? 0) > (before?.at ?? 0), stands = !back && (view.watching || view.wakes || around.watches.length > 0);

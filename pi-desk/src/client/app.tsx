@@ -65,7 +65,7 @@ import { openView, panelViews } from "./work-views.ts";
 import { Banner } from "./picture.tsx";
 import { CallStrip } from "./call-strip.tsx";
 import { callLeft } from "./voice-call.ts";
-import { conversationTitle, folderName, sessionKey, type WorkspaceState as HostState } from "./workspace.ts";
+import { agentParts, conversationTitle, folderName, sessionKey, sessionNamed, type WorkspaceState as HostState } from "./workspace.ts";
 
 // Loaded when first opened; most visits never do.
 const Settings = lazy(() => import("./settings.tsx").then(module => ({ default: module.Settings })));
@@ -136,7 +136,7 @@ export function App({ account }: { account?: BrowserAccount }) {
   const [workModal, setWorkModal] = useState<WorkItem>();
   const [mobileWorkOpen, setMobileWorkOpen] = useState(false);
   useEffect(restorePaneWidths, []);
-  const [resumeOpen, setResumeOpen] = useState<boolean | "switch">(false);
+  const [resumeOpen, setResumeOpen] = useState<boolean | "switch" | ReturnType<typeof agentParts>>(false);
   const [focusedView, setFocusedView] = useState("");
   const [settingsRequest, setSettingsRequest] = useState<SettingsRequest & { serial: number }>({ section: "general", serial: 0 });
   const [settingsOwner, setSettingsOwner] = useState<string>();
@@ -334,6 +334,18 @@ export function App({ account }: { account?: BrowserAccount }) {
     window.addEventListener("pi-desk:quote", quoted);
     return () => window.removeEventListener("pi-desk:quote", quoted);
   }, [selected]);
+  // A link to another agent in a reply (message-view.tsx).
+  const openNamed = useRef<(name: string) => void>(undefined);
+  openNamed.current = name => {
+    const found = state.host && sessionNamed(state.host, name, session?.computer);
+    if (!found) { setResumeOpen({ computer: session?.computer, ...agentParts(name, state.host?.computers) }); return; }
+    setDashboardChosen(false); setOpened(undefined); setSelected(found.home ? "home" : found.key); setSidebar(false); setPanel(undefined);
+  };
+  useEffect(() => {
+    const open = (event: Event) => openNamed.current?.((event as CustomEvent<string>).detail);
+    window.addEventListener("pi-desk:open-agent", open);
+    return () => window.removeEventListener("pi-desk:open-agent", open);
+  }, []);
   // The message box's recall of earlier messages (composer.tsx), kept across conversations.
   const recall = useRef<Recall | undefined>(undefined);
   const loadedWork = useMemo(() => workItems(messages), [messages]);
@@ -929,7 +941,7 @@ export function App({ account }: { account?: BrowserAccount }) {
             ))}
         </Inspector>
       )}
-      {resumeOpen && <ResumeConversation computers={host.computers} sessions={host.sessions} connected={transportConnected} cwd={host.cwd}
+      {resumeOpen && <ResumeConversation find={typeof resumeOpen === "object" ? resumeOpen : undefined} computers={host.computers} sessions={host.sessions} connected={transportConnected} cwd={host.cwd}
         current={session} close={() => setResumeOpen(false)} selected={key => {
           setSelected(key); setResumeOpen(false); setPanel(undefined); setSidebar(false);
         }} switchTo={resumeOpen === "switch" ? async file => { await command({ kind: "switch", file }); setResumeOpen(false); } : undefined} />}

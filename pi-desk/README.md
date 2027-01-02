@@ -188,7 +188,8 @@ message box: J next, K previous, R reply, E tick off, S snooze, O the whole page
 
 An answer is for Jordan when it follows a message of his, goes on with work it had called unfinished, asks him for
 something, fails, or leaves nothing that would wake the agent; what a standing watch or another agent wakes it for isn't.
-Whether it asks for something goes by its wording. With `{"classifier": true}` in `inbox.json` in Desk's data folder a
+What an answer lists under **Needs you** is what it asks for (pi-system-context, Messages to Jordan), and what stands under
+**Next** is only offered. Otherwise whether it asks for something goes by its wording. With `{"classifier": true}` in `inbox.json` in Desk's data folder a
 classifier, TypeSafe's Jev, judges that and picks the sentence: of 112 answers that asked, it found 99 and the wording
 64. It is sent up to 1,600 characters of each answer, so it is off unless chosen on that computer.
 
@@ -819,7 +820,8 @@ Markdown file links, local images, patch paths and supported tool path fields
 open in the associated application on the file's computer. In replies, an
 absolute path alone in backticks is a link too: a drive or home path as written,
 and another POSIX path when its first folder exists, so routes such as
-`/api/state` stay code. A link to a folder opens it in the file manager of its
+`/api/state` stay code. A link to another agent, `[Name](<agent:Name>)`, opens its
+conversation, or Resume with its name when it is no longer in the list. A link to a folder opens it in the file manager of its
 own computer; it cannot be downloaded. The link's tooltip
 names that destination. Hover or keyboard-focus a link to reveal its folder,
 download a copy here, or open Preview. On phones, tapping a link opens Preview,

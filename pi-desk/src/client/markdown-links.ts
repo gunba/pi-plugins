@@ -32,6 +32,11 @@ export function markdownPlugins(links?: ChatMessage["links"]) {
 export function markdownFile(links: ChatMessage["links"], href?: string) {
 	return links?.find(link => `#desk-file-${link.file.id}` === href)?.file;
 }
+/** The agent that a link names. Agents link to each other's conversations as [Name](<agent:Name>) (pi-local-links). */
+export function agentNamed(url = ""): string | undefined {
+	const name = /^agent:(.+)$/i.exec(url)?.[1];
+	try { return name && decodeURIComponent(name).trim(); } catch { return name; }
+}
 export function markdownUrl(links: ChatMessage["links"], url: string): string {
 	return markdownFile(links, url) || /^(https?:|mailto:|tel:|#)/i.test(url) && !url.startsWith("#desk-file-") ? url : "";
 }

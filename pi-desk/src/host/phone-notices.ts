@@ -6,6 +6,7 @@ import type { PushNotice } from "../account/push.ts";
 import type { HostEvent, SessionView } from "../shared/protocol.ts";
 import type { UiAnswer } from "../../../pi-ui/index.ts";
 import { openQuestions, questionKey } from "../shared/attention.ts";
+import { plainText } from "../shared/inbox.ts";
 import type { RefusedSignIn } from "../shared/logins.ts";
 import { limitWait } from "../../../pi-codex-wire/extensions/limit-wait.ts";
 import { failedSignIn, type SignInFailure } from "./sign-ins.ts";
@@ -125,7 +126,7 @@ export class PhoneNotices {
 			// The sign-in's own notice says it.
 			if (reply?.error && failedSignIn(reply.error, reply.provider)) return;
 			const failed = activity === "error" || !!reply?.error;
-			this.send({ title: `${name(view)} ${failed ? "stopped" : "finished"}`, body: excerpt(reply?.error ?? reply?.text ?? view.error ?? ""),
+			this.send({ title: `${name(view)} ${failed ? "stopped" : "finished"}`, body: excerpt(reply?.error ?? (reply?.text && (plainText(reply.text) || reply.text)) ?? view.error ?? ""),
 				tag: `turn:${this.key(view)}`, session: this.key(view) });
 		});
 	}
@@ -191,7 +192,7 @@ export class PhoneNotices {
 		const choices: [string, UiAnswer][] = form.kind === "confirm" ? [["Yes", { kind: "confirm", confirmed: true }], ["No", { kind: "confirm", confirmed: false }]]
 			: form.kind === "question" && !form.allowMultiple && form.options.length === 2
 				? form.options.map(option => [option.title, { kind: "selection", selections: [option.title] }] as [string, UiAnswer]) : [];
-		const detail = form.kind === "confirm" ? form.message : [...(form.kind === "question" && form.parts ? form.parts.map((part, index) => `${index + 1}. ${part.title}`) : []), form.context].filter(Boolean).join("\n");
+		const detail = form.kind === "confirm" ? form.message : [...(form.kind === "question" && form.parts ? form.parts.map((part, index) => `${index + 1}. ${part.title}`) : []), form.context && plainText(form.context)].filter(Boolean).join("\n");
 		// Tagged by question, so one sent again replaces its notification instead of adding another.
 		this.send({ title: `${name(view)} asks`, body: excerpt([form.title, detail].filter(Boolean).join("\n"), 500), tag: `question:${this.key(view)}/${question}`,
 			session: this.key(view), urgency: "high",

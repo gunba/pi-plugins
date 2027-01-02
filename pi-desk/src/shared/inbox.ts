@@ -14,6 +14,8 @@ export interface News {
 	asks?: string;
 	/** The sentence before that one, when that one is too short to be understood alone. */
 	before?: string;
+	/** How many more things it asks for, when it lists them under "Needs you". */
+	more?: number;
 	error?: true;
 	/** Its work goes on by itself soon: a command runs, helpers work, or it looks again within the hour. */
 	back?: true;
@@ -27,10 +29,10 @@ const SOON = 60 * 60_000;
 export const clip = (text: string, max: number) => text.length > max ? `${text.slice(0, max - 1).replace(/\s+\S*$/, "")}…` : text;
 /** Markdown as plain text on one line (paragraphs). */
 export const plainText = (markdown: string): string => paragraphs(markdown).join(" ");
-/** Markdown as paragraphs of plain text: code blocks, tables, headings and marks left out, links as their words. */
+/** Markdown as paragraphs of plain text: code blocks, tables, headings (also those only in bold) and marks left out, links as their words. */
 function paragraphs(text: string): string[] {
 	return text.replace(/^(`{3,}|~{3,}).*?^\1[^\n]*$/gms, "").split(/\n\s*\n|\n(?=\s*(?:[-*+]|\d+[.)])\s)/).map(part => part.split("\n")
-		.filter(line => !/^\s*(?:#{1,6}\s|\||[-*_]{3,}\s*$)/.test(line)).join(" ")
+		.filter(line => !/^\s*(?:#{1,6}\s|\||[-*_]{3,}\s*$|\*\*[^*]*[^*.?!]\*\*:?\s*$)/.test(line)).join(" ")
 		.replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/\[([^\]]+)\]\((?:<[^>]*>|[^)]*)\)/g, "$1").replace(/^\s*(?:[-*+]|\d+[.)]|>)\s+/, "")
 		.replace(/<!--.*?-->/g, "").replace(/\*\*|__|`/g, "").replace(/(^|[\s(])\*(\S(?:[^*]*\S)?)\*(?=[\s).,:;!?]|$)/g, "$1$2").replace(/\\([$*_#~|<>[\]()])/g, "$1").replace(/\s+/g, " ").trim()).filter(Boolean);
 }
@@ -42,18 +44,42 @@ const NOTHING = /\b(?:nothing|no (?:action|decision|answer|input|reply))\b(?:\s+
 const wordsAsk = (sentence: string) => ASKS.test(sentence.replace(NOTHING, ""));
 
 const clipped = (parts: string[]) => [...new Set(parts.flatMap(sentences).map(part => clip(part, SENTENCE)))];
+
+/**
+ * Parts of the form for an agent's last message (pi-system-context messages.ts), by their fixed names, in bold or as a
+ * heading. All that the user has to do stands under "Needs you"; "Next", the last, only offers something.
+ */
+const NEEDS = /^[ \t]*(?:#{1,6}[ \t]+Needs you\b:?(.*)|(?:#{1,6}[ \t]+)?\*\*Needs you\b:?([^*\n]*)\*\*:?)/im;
+const NEXT = /^[ \t]*(?:#{1,6}[ \t]+(?:\*\*)?Next:?(?:\*\*)?[ \t]*$|\*\*Next:?\*\*)/im;
+/** Where the part that follows begins: a heading, a line in bold, or a name before its first words. */
+const PART = /^[ \t]*(?:#{1,6}[ \t]|\*\*(?!\d)[^*\n]+\*\*:?[ \t]*$|\*\*(?:Good to know|Next)\b)/im;
+/** The first thing under "Needs you", and how many more there are; undefined in a message without that part. */
+export function needed(reply: string): Pick<News, "asks" | "more"> | undefined {
+	const found = NEEDS.exec(reply);
+	if (!found) return;
+	const rest = reply.slice(found.index + found[0].length), end = rest.search(PART), part = end < 0 ? rest : rest.slice(0, end);
+	const points = [...part.matchAll(/^(?:\*\*)?(?:\d+[.)]|[-*+])[ \t]/gm)].map(point => point.index), about = (found[1] ?? found[2] ?? "").trim();
+	const said = plainText((about && `${about}. `) + part.slice(points[0] ?? 0, points[1]).trim()).replace(/^./u, letter => letter.toUpperCase()), [first = said, second] = sentences(said);
+	if (!said || /^(?:nothing|none)\b/i.test(said)) return {};
+	return { asks: clip(first.length < SHORT && second ? `${first} ${second}` : first, SENTENCE), ...(points.length > 1 ? { more: points.length - 1 } : {}) };
+}
+/** A reply without what it only offers. */
+export const withoutOffers = (reply: string): string => { const at = reply.search(NEXT); return at < 0 ? reply : reply.slice(0, at); };
+
 /** The sentences of a reply one of which may ask for something. */
 export function sentencesOf(reply: string): string[] {
-	const all = clipped(paragraphs(reply));
+	const all = clipped(paragraphs(withoutOffers(reply)));
 	return all.length > FIRST + LAST ? [...all.slice(0, FIRST), ...all.slice(-LAST)] : all;
 }
 /** Which of them asks, going by words: the last question near the reply's end, or else wording that asks; -1 for none. */
 function asking(reply: string, all: readonly string[]): number {
-	const parts = paragraphs(reply), late = clipped(parts.slice(-3)).filter(part => part.endsWith("?")), worded = clipped(parts.slice(-2)).filter(wordsAsk);
+	const parts = paragraphs(withoutOffers(reply)), late = clipped(parts.slice(-3)).filter(part => part.endsWith("?")), worded = clipped(parts.slice(-2)).filter(wordsAsk);
 	return all.lastIndexOf(late.at(-1) ?? worded.at(-1) ?? "");
 }
-/** What a reply's row shows: its beginning, and the sentence that asks for something, if any. `chosen`: a classifier's choice among sentencesOf, instead of the words'. */
-export function excerpt(reply: string, chosen?: number): Pick<News, "text" | "asks" | "before"> {
+/** What a reply's row shows: its beginning, and what it asks for, if anything: what it lists under "Needs you", else the sentence that asks. `chosen`: a classifier's choice among sentencesOf, instead of the words'. */
+export function excerpt(reply: string, chosen?: number): Pick<News, "text" | "asks" | "before" | "more"> {
+	const needs = needed(reply);
+	if (needs) return { text: clip(plainText(reply), TEXT), ...needs };
 	const all = sentencesOf(reply), at = chosen ?? asking(reply, all), asks = all[at], before = all[at - 1];
 	return { text: clip(plainText(reply), TEXT), ...(asks ? { asks, ...(before && asks.length < SHORT ? { before } : {}) } : {}) };
 }

@@ -16,7 +16,7 @@ import type { TranscriptRow } from "./transcript-rows.ts";
 import { planRoundNotice } from "./plan-round.ts";
 import { readSkills } from "../shared/skill-activity.ts";
 import { isActivityOnly, isEmptyText } from "./state.ts";
-import { markdownPlugins, markdownFile, markdownUrl } from "./markdown-links.ts";
+import { agentNamed, markdownPlugins, markdownFile, markdownUrl } from "./markdown-links.ts";
 import { thinkingPreview, toolArgumentPreview } from "./tool-preview.ts";
 import { splitDictationNote } from "../shared/dictation-note.ts";
 
@@ -261,13 +261,14 @@ type TextBlock = Extract<ChatBlock, { type: "text" | "thinking" }>;
  */
 const RenderedText = memo(function RenderedText({ message, block, sessionKey }: { message: ChatMessage; block: TextBlock; sessionKey: string }) {
 	const links = message.links;
-	const markdown = useMemo(() => ({ plugins: markdownPlugins(links), url: (url: string) => markdownUrl(links, url), components: {
+	const markdown = useMemo(() => ({ plugins: markdownPlugins(links), url: (url: string) => agentNamed(url) ? url : markdownUrl(links, url), components: {
 		pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
 		a: ({ children, href, node }) => {
-			const file = markdownFile(links, href);
+			const file = markdownFile(links, href), agent = agentNamed(href);
 			const label = node?.children.some(child => child.type === "element" && child.tagName === "img")
 				? node.children.map(child => child.type === "text" ? child.value : child.type === "element" && child.tagName === "img" ? String(child.properties.alt ?? "Image") : "").join("") : children;
 			return file ? <FileLink session={sessionKey} file={file}>{label}</FileLink>
+				: agent ? <button type="button" className="file-link" title={`Open ${agent}`} onClick={() => dispatchEvent(new CustomEvent("pi-desk:open-agent", { detail: agent }))}>{label}</button>
 				: href ? <a href={href} target={href.startsWith("#") ? undefined : "_blank"} rel="noopener noreferrer">{label}</a> : <span>{label}</span>;
 		},
 		img: ({ alt, src }) => {

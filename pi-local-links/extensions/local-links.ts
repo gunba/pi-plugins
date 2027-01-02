@@ -3,7 +3,7 @@ import { rewriteFileLinks } from "./links.ts";
 
 const EXAMPLE = process.platform === "win32" ? "[Project Plan.docx](<C:\\Work\\Project Plan.docx>)" : "[plan.md](</home/me/work/plan.md>)";
 const GUIDANCE = `### Local files
-Name each file or folder on this computer in a reply by its absolute path, as a Markdown link such as ${EXAMPLE} or in backticks: the user opens those with a click, and can't open a bare name listed under a folder.`;
+Name each file or folder on this computer in a reply by its absolute path, as a Markdown link such as ${EXAMPLE} or in backticks: the user opens those with a click, and can't open a bare name listed under a folder. Link another agent's conversation by its name: [Benchmark Agent](<agent:Benchmark Agent>).`;
 
 export default function localLinks(pi: ExtensionAPI): void {
 	let cwd = process.cwd();
