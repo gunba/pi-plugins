@@ -162,9 +162,34 @@ native Pi conversation and its approvals. Jordan can also [talk with it](HOME.md
 Home uses Pi's normal tools for watches, Gmail, browser work, web research and
 agent messaging, and runs Jordan's scheduled jobs. See [Home](HOME.md).
 
+## Inbox
+
+The button beside Home, or Alt+I, lists what waits for Jordan across every agent: on a computer beside the conversation,
+on a phone as a page that Back returns to. Its count is how many need him or have an answer he hasn't read. The
+sidebar's group filter applies to it.
+
+- **Needs you:** questions, which a row's buttons answer when they are yes or no or two or three short choices; answers
+  that ask for something, with the sentence that does in bold; errors and refused sign-ins.
+- **Finished:** what each agent said last, as its turn ended.
+- **Working:** what each is doing now, in the words of its latest call, or what it waits for, and the step of its plan.
+- Folded: those snoozed, waiting for a time or a watch, and done today.
+
+Reading isn't done. A row leaves when Jordan replies, presses **Done** or snoozes it, and by itself a day after he read
+it, or three days when it asks for something; a question stays until it is answered. Done and Snooze change only the
+list: the conversation stays open and its watches go on. Snoozed, a row comes back at its time, or earlier with a new
+question or error. Pressed for a computer that is off, they are kept in the browser until it is back.
+
+Keys while nothing is being typed, or with Alt in the message box: J next, K previous, E done, S snooze, Z undo.
+
+An answer is for Jordan when it follows a message of his, goes on with work it had called unfinished, asks him for
+something, fails, or leaves nothing that would wake the agent; what a standing watch or another agent wakes it for isn't.
+Whether it asks for something goes by its wording. With `{"classifier": true}` in `inbox.json` in Desk's data folder a
+classifier, TypeSafe's Jev, judges that and picks the sentence: of 112 answers that asked, it found 99 and the wording
+71. It is sent up to 1,600 characters of each answer, so it is off unless chosen on that computer.
+
 ## Dashboards
 
-The button beside Home lists the web pages that agents serve on Jordan's computers, such as benchmark results, with
+The second button beside Home lists the web pages that agents serve on Jordan's computers, such as benchmark results, with
 what each shows and whether it runs. The chosen one opens beside the list. **Stop** keeps one stopped; **Start** keeps it
 running, also after the computer restarts. When one keeps ending by itself, the page shows its last output. The
 header opens the conversation that set it up, opens the page in a tab, or takes it off the list. Home's top bar

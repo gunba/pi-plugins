@@ -20,7 +20,8 @@ export function planPresentation(plan: PlanView | undefined, error?: string): Ui
 	const summary = plan && stepSummary(plan.steps);
 	return {
 		kind: "details", title: "Plan",
-		...(plan ? { plan: { phase: plan.phase, armed: plan.autoContinue && plan.activation === "armed" } } : {}),
+		...(plan ? { plan: { phase: plan.phase, armed: plan.autoContinue && plan.activation === "armed",
+			...(summary?.total ? { done: summary.completed, of: summary.total, ...(summary.current ? { step: summary.current.slice(0, 200) } : {}) } : {}) } } : {}),
 		...(plan && summary ? { preview: { label: "Plan", primary: plan.objective,
 			secondary: `${plan.phase} · ${summary.completed}/${summary.total} steps${summary.current ? ` · ${summary.current}` : ""}` } } : {}),
 		data: {

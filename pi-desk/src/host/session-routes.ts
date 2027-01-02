@@ -19,6 +19,9 @@ const closedHistory = new ClosedHistory();
 /** How long a conversation's process may leave a read of its messages unanswered before they are read from its file. */
 const READ_WAIT_MS = 5000;
 
+/** The user wrote in it just now, which its file tells only once the agent has the message (session-files.ts countWritten). */
+const wrote = (managed: ManagedSession): void => { managed.view = { ...managed.view, written: { messages: 0, bytes: 0, ...managed.view.written, last: Date.now() } }; };
+
 /** Closes a conversation that has no process: kept in the sidebar, or removed from it, which ends its watches. */
 export function closeStopped(core: HostCore, managed: ManagedSession, keep: boolean): void {
 	const { view } = managed;
@@ -66,7 +69,7 @@ export async function sessionRoute(core: HostCore, saved: () => SavedSessionInde
 		if (!managed.worker) core.createSession(managed.view.cwd, managed.view.snapshot?.file ?? managed.view.file, managed);
 		managed = await core.waitForSession(key);
 		core.inputs.admit(key, { id, activation: managed.view.activation!, generation: managed.worker!.generation, command: { kind: "prompt", text, behavior: "followUp" } });
-		core.inputEvent(managed); core.drainInputs(managed);
+		wrote(managed); core.inputEvent(managed); core.drainInputs(managed);
 		return reply({ key }, 202);
 	}
 	const inputRoute = /^\/api\/sessions\/([a-f0-9-]+)\/(inputs|uploads|restart)(?:\/([a-f0-9-]+)(?:\/(cancel|dismiss))?)?$/.exec(url.pathname);
@@ -135,13 +138,13 @@ export async function sessionRoute(core: HostCore, saved: () => SavedSessionInde
 			const accepted = core.inputs.admit(key, input!);
 			// The user is here: a conversation Desk woke for a watch doesn't go back to sleep as soon as it is done.
 			managed.sleepWhenIdle = undefined;
-			core.inputEvent(managed);
+			wrote(managed); core.inputEvent(managed);
 			core.drainInputs(managed);
 			return reply({ accepted: true, input: accepted }, 202);
 		}
 		return reply({ error: "Unknown input operation." }, 404);
 	}
-	const control = /^\/api\/sessions\/([a-f0-9-]+)\/(close|metadata|seen|typing)$/.exec(url.pathname);
+	const control = /^\/api\/sessions\/([a-f0-9-]+)\/(close|metadata|seen|typing|inbox)$/.exec(url.pathname);
 	if (control && request.method === "POST") {
 		const managed = core.sessions.get(control[1]!);
 		if (!managed) throw new Error("Unknown session.");
@@ -167,6 +170,11 @@ export async function sessionRoute(core: HostCore, saved: () => SavedSessionInde
 		} else if (control[2] === "seen") {
 			// Someone looked at it, here or on another device; its finished mark clears everywhere.
 			managed.view = { ...managed.view, seen: Date.now() };
+		} else if (control[2] === "inbox") {
+			// Done with it, or put off until a time; each takes the other back. They change only the inbox: the conversation stays open and its watches go on.
+			const at = Date.now(), until = data.snooze === undefined ? 0 : Number(data.snooze);
+			if (!Number.isFinite(until) || data.done !== undefined && typeof data.done !== "boolean") throw new Error("Invalid inbox change.");
+			managed.view = { ...managed.view, done: data.done === true ? at : undefined, snoozed: until > at ? { until, at } : undefined };
 		} else {
 			if (managed.worker && data.generation !== managed.view.ui?.generation) throw new StaleGeneration();
 			if (data.group !== undefined) core.setGroup(managed, groupName(string(data.group, 200)), true);

@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { createPortal } from "react-dom";
 import { SurfaceHistory, type Surface } from "./surface-history.ts";
 
-interface DialogSurface extends Surface { element: HTMLDialogElement; modal: boolean }
+interface DialogSurface extends Surface { /** None for a page (useBack). */ element?: HTMLDialogElement; modal: boolean }
 export const surfaces = new SurfaceHistory<DialogSurface>(history,
 	() => !/^#(?:remote|pair)=/.test(location.hash));
 addEventListener("popstate", () => surfaces.pop());
@@ -25,9 +25,15 @@ function focusFirst(element: HTMLElement): void {
 }
 function restack(): void {
 	const focused = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-	for (const item of surfaces.stack) item.element.close();
-	for (const item of surfaces.stack) item.modal ? item.element.showModal() : item.element.show();
+	for (const item of surfaces.stack) item.element?.close();
+	for (const item of surfaces.stack) item.modal ? item.element?.showModal() : item.element?.show();
 	if (focused?.isConnected) focused.focus({ preventScroll: true });
+}
+
+/** While `active`, the phone's Back calls `back`: for a page shown in the place of another, which no dialog holds. */
+export function useBack(active: boolean, back: () => void): void {
+	const latest = useRef(back); latest.current = back;
+	useEffect(() => active ? surfaces.add({ modal: false, close: () => latest.current() }) : undefined, [active]);
 }
 
 export function SurfaceFrame({ label, className, close, back, modal = true, portal = false, children }: {
@@ -73,7 +79,7 @@ export function SurfaceFrame({ label, className, close, back, modal = true, port
 		if (!item) return;
 		item.back = back ? () => callbacks.current.back?.() : undefined;
 		if (item.modal !== modal) { item.modal = modal; restack(); }
-		if (surfaces.top === item && !item.element.contains(document.activeElement)) focusFirst(item.element);
+		if (surfaces.top === item && !item.element!.contains(document.activeElement)) focusFirst(item.element!);
 	}, [modal, label, hasBack]);
 	const dialog = <dialog ref={ref} className={`surface-dialog ${className}`} aria-label={label}
 		onCancel={event => { event.preventDefault(); if (surfaces.top === entry.current) surfaces.back(); }}

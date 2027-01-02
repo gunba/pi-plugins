@@ -54,6 +54,10 @@ export function everyLabel(seconds: number): string {
 	return `${count} ${unit}${count === 1 ? "" : "s"}`;
 }
 
+/** What a conversation's watches are for: while it runs, as its list of watches says; asleep, as Desk kept it when it closed. */
+export const watchNames = (session: Pick<SessionView, "ui" | "waiting">): string[] =>
+	session.ui?.views.find(view => view.id === "pi-watch")?.badges?.[0]?.description?.split("\n").map(line => line.replace(/^w\d+: /, "")) ?? session.waiting?.map(item => item.title) ?? [];
+
 /**
  * What a conversation that isn't working is still waiting on: agents it started, a watch on a command, or a time a watch
  * wakes it. Undefined when nothing is under way, or when its own activity (working, needs input) says more.
@@ -79,16 +83,16 @@ export function backgroundWork(session: Parameters<typeof sessionActivity>[0] & 
  * What a sidebar row shows of a conversation: its dot, its status, and how many questions it asked without waiting,
  * those Desk keeps while it sleeps included. A question gives the dot its question mark, whatever else the
  * conversation waits on: a wake's or a watch's green ring said there was nothing to do. `unseen`: it has news no one
- * has looked at (shared/attention.ts); `finished` then says it is done, with nothing to wake it.
+ * has looked at (shared/attention.ts); `finished` then says it is done, with at most standing watches to wake it.
  */
 export function rowStatus(session: Parameters<typeof backgroundWork>[0] & Pick<SessionView, "questions">, unseen: boolean):
 	{ dot: string; label: string; title?: string; questions: number; finished: boolean } {
 	const background = backgroundWork(session), activity = sessionActivity(session);
-	const finished = unseen && !background && ["idle", "ready", "sleeping", "error"].includes(activity);
-	const label = background?.label ?? (finished && activity !== "error" ? "Finished" : activityLabel(activity));
+	const finished = unseen && background?.kind !== "agents" && ["idle", "ready", "sleeping", "error"].includes(activity);
+	const label = finished && activity !== "error" ? "Finished" : background?.label ?? activityLabel(activity);
 	const questions = openQuestions(session).filter(item => asksInBackground(item.form)).length;
-	// An idle conversation still waiting on something is not done: its dot and label say what it waits on.
-	const dot = questions ? "waiting" : background && (activity === "idle" || activity === "ready") ? "background" : finished && activity !== "error" ? "finished" : activity;
+	// Unless it is finished, an idle conversation's dot and label say what it waits on.
+	const dot = questions ? "waiting" : finished && activity !== "error" ? "finished" : background && (activity === "idle" || activity === "ready") ? "background" : activity;
 	return { dot, label, ...(background ? { title: background.title } : {}), questions, finished };
 }
 

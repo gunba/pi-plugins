@@ -17,7 +17,8 @@ and controls; it does not run a second agent or copy plugin stores.
 | Questions | Native forms with a question chooser, drafts, deadlines and child attribution; mobile dialogs stay above the composer and within the keyboard viewport |
 | Briefs and reviews | Every reply that ends a turn offers **What do I need to know?** and, when the turn changed files, **Review the changes**: buttons on the latest reply, icons beside copy and rewind on earlier ones. A brief on an earlier turn is written from the conversation up to that reply, without the prompt cache |
 | Presence and notifications | Away after 15 minutes without use of Desk on any device, shown under **Settings → Notifications**; the switch there sends questions and finished work to a phone at any time |
-| Finished conversations | Sidebar and Tasks mark a conversation **Finished** when its turn ends with nothing left to wake it, until someone looks at it on any device; the installed app's icon counts them |
+| What needs the user | **Inbox** (Alt+I): questions, last answers and errors of every agent, with what each is doing; answer, snooze or be done with each (README.md) |
+| Finished conversations | Sidebar and Tasks mark a conversation **Finished** when its turn ends with nothing left to wake it, until someone looks at it on any device |
 | Slash commands | The installed worker’s full Pi catalog plus registered extension/template/skill commands and browser handlers; parameters and qualified aliases retained, unbridged capabilities labelled |
 | Resource failures | Startup banner and extension inventory; failed loads block prompts |
 | Reconnect and uncertain delivery | Durable receipts and operation outcomes; no blind retries |
@@ -61,11 +62,13 @@ two-choice questions can be answered from the notification.
 A conversation is finished when its turn ends with nothing left to wake it: no
 question waits, no watch or scheduled wake is set, and no agent it started is
 still working. A turn that ends while it waits on any of those is not finished;
-the conversation goes on by itself. The sidebar and Tasks mark it **Finished**
+the conversation goes on by itself. With only standing watches left, such as a
+daily wake or a check kept on for good, it is finished when what it said is for
+the user ([Inbox](README.md#inbox)). The sidebar and Tasks mark it **Finished**
 until it is open on screen in a window used within the last two minutes, on any
 device; that clears the mark everywhere. Merely resuming a conversation does not
 mark it, and conversations started by another agent report to that agent
-instead. The installed app shows how many are finished on its icon where the
+instead. The installed app shows the inbox's count on its icon where the
 platform supports badges. The finished notification sent while away follows the
 same rule, so a watch waking a conversation for a check-in does not notify.
 

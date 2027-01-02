@@ -26,16 +26,7 @@ export function DeliveryControl({ value, choose, send, disabled, canSendNow, bus
 			<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
 		</button>
 		<div ref={menu.panel} id={menu.id} popover="auto" className="delivery-menu" role="menu" aria-label="Default send mode"
-			onBeforeToggle={menu.beforeToggle} onToggle={menu.toggle} onKeyDown={event => {
-				menu.keyDown(event); if (event.defaultPrevented) return;
-				if (event.key === "Tab") { menu.close(); return; }
-				if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-				event.preventDefault();
-				const options = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
-				const index = options.indexOf(document.activeElement as HTMLButtonElement);
-				const next = event.key === "Home" ? 0 : event.key === "End" ? options.length - 1 : (index + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
-				options[next]?.focus({ preventScroll: true });
-			}}>
+			onBeforeToggle={menu.beforeToggle} onToggle={menu.toggle} onKeyDown={menu.menuKeyDown}>
 			<div className="delivery-menu-title">Enter &amp; send button<small>Saved in this browser</small></div>
 			{deliveryModes.map(mode => <button type="button" role="menuitemradio" aria-checked={mode.value === value} key={mode.value}
 				disabled={mode.value === "now" && !canSendNow} tabIndex={-1}

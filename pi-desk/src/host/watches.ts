@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, watch as watchFolder, type FSWatcher } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join, resolve } from "node:path";
+import type { ClassifierContext, ClassifierResult } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { clip, CLOSED, describeWatch, DESK_FOLDER, errorText, interval, judged, judgement, launchRunner, MAX_COMMANDS, message, MOVED, pickClassifier, REMOVED, runnerFolder, shellFor,
 	stopCommand, subject, sweep, triggeredText, watchEvent, type Verdict, type WatchEvent, type WatchSpec } from "../../../pi-watch/common.ts";
@@ -440,6 +441,14 @@ export class WatchService {
 		return judged(await found.runtime.classify(found.model, judgement(spec, condition, output, previous)));
 	}
 
+	/** What the classifier signed in on this computer answers; undefined when there is none. */
+	async classify(context: ClassifierContext): Promise<ClassifierResult | undefined> {
+		const found = await this.classifier();
+		return found && found.runtime.classify(found.model, context);
+	}
+
+	/** The agent's watches that haven't ended, here or (its own) on another computer. */
+	specs(agent: string | undefined): WatchSpec[] { return agent && !this.closed ? this.store.agentWatches(agent).map(row => row.spec) : []; }
 	/** Whether the agent has watches, here or (its own) on another computer, that haven't ended. */
 	has(agent: string | undefined): boolean { return !!agent && !this.closed && this.store.agentWatches(agent).length > 0; }
 

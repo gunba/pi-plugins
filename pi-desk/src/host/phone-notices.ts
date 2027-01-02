@@ -32,9 +32,10 @@ const excerpt = (text: string, max = 300) => { const flat = text.replace(/\s+/g,
 
 /**
  * The last message in a native history file, read from its end, when it is the agent's reply: its text, or the error
- * it stopped with, its provider and when. Undefined when the last message is another's, or too long to read here.
+ * it stopped with, its provider, when, and whether it was stopped in the middle. Undefined when the last message is
+ * another's, or too long to read here.
  */
-export async function lastReply(file: string | undefined): Promise<{ text?: string; error?: string; provider?: string; at?: number } | undefined> {
+export async function lastReply(file: string | undefined): Promise<{ text?: string; error?: string; provider?: string; at?: number; aborted?: true } | undefined> {
 	if (!file) return;
 	const handle = await open(file, "r").catch(() => undefined);
 	if (!handle) return;
@@ -49,7 +50,8 @@ export async function lastReply(file: string | undefined): Promise<{ text?: stri
 			if (!message) continue;
 			if (message.role !== "assistant") return;
 			const text = Array.isArray(message.content) ? message.content.filter((part: { type?: string }) => part?.type === "text").map((part: { text?: string }) => part.text ?? "").join("\n") : "";
-			const about = { ...(typeof message.provider === "string" ? { provider: message.provider } : {}), ...(typeof message.timestamp === "number" ? { at: message.timestamp } : {}) };
+			const about = { ...(typeof message.provider === "string" ? { provider: message.provider } : {}), ...(typeof message.timestamp === "number" ? { at: message.timestamp } : {}),
+				...(message.stopReason === "aborted" ? { aborted: true as const } : {}) };
 			return message.stopReason === "error" ? { error: message.errorMessage ?? "The model request failed.", ...about } : { text, ...about };
 		}
 	} finally { await handle.close(); }

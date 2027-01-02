@@ -44,6 +44,8 @@ interface Props {
 	host: WorkspaceState; connected: boolean; openConversation: (key: string, view?: string) => void; openNavigation: () => void;
 	/** Opens the Dashboards page: with the one just chosen, or the list. */
 	openDashboards: (chosen: boolean) => void;
+	/** How many conversations the inbox lists in each of its parts; `finished` counts those not read yet. */
+	waiting: { needs: number; finished: number; working: number }; openInbox: () => void;
 	/** Opens the dialog for a new conversation, whose message box then holds this text. */
 	startConversation: (text: string) => Promise<boolean>;
 	/** Changes when a notification from Home was pressed: a phone then opens the conversation too. */
@@ -63,7 +65,7 @@ export const Home = memo(HomePage, (was, now) => {
 	return before.computer === after.computer && before.online === after.online;
 });
 
-function HomePage({ shown, host, connected, openConversation, openDashboards, openNavigation, startConversation, notified }: Props) {
+function HomePage({ shown, host, connected, openConversation, openDashboards, waiting, openInbox, openNavigation, startConversation, notified }: Props) {
 	const phone = useMedia("(max-width: 760px)");
 	const { computer, online } = homeComputer({ host, connected });
 	const [snapshot, setSnapshot] = useState<HomeSnapshot>(EMPTY);
@@ -229,7 +231,6 @@ function HomePage({ shown, host, connected, openConversation, openDashboards, op
 		} catch (error) { if (epoch.current === generation) setError(failure(error)); throw error; }
 	} : undefined, [online, computer]);
 	const now = Date.now(), tonight = new Date(now).setHours(24, 0, 0, 0), work = snapshot.work ?? NONE;
-	const needs = work.filter(item => !item.parent && /waiting|sign in|block|fail/i.test(item.status)).length, working = work.filter(item => !item.parent && item.status === "Working").length;
 	const wakes = (snapshot.watches ?? NONE).filter(watch => watch.at && watch.at > now && watch.at < tonight).sort((a, b) => a.at! - b.at!).slice(0, 4);
 	const placed = chatOpen ? place : undefined;
 	const outgoingMessage = useMemo(() => outgoing && chatMessage({ id: outgoing.id, role: "user", text: outgoing.text, at: 0 }), [outgoing]);
@@ -262,7 +263,8 @@ function HomePage({ shown, host, connected, openConversation, openDashboards, op
 	return <div className={`main main-home${drawn ? " drawn" : ""}`} inert={!shown}>
 		<header className="topbar home-topbar"><button className="icon-button mobile-nav" aria-label="Open navigation" onClick={openNavigation}>☰</button>
 			<div className="conversation-heading"><strong>{localDateTime(now, phone ? { weekday: "short", day: "numeric", month: "short" } : { weekday: "long", day: "numeric", month: "long" })}</strong>
-				{needs > 0 && <span className="home-pill needs">{needs} need{needs === 1 ? "s" : ""} you</span>}{working > 0 && <span className="home-pill">{working} working</span>}</div>
+				{[["needs", waiting.needs, `need${waiting.needs === 1 ? "s" : ""} you`], ["", waiting.finished, "finished"], ["", waiting.working, "working"]].map(([kind, count, label]) => Number(count) > 0
+					&& <button type="button" key={label} className={`home-pill ${kind}`} title="Open the inbox" onClick={openInbox}>{count} {label}</button>)}</div>
 			<DashboardLinks host={host} connected={connected} open={openDashboards} />
 			{!phone && <><div className="home-next">{wakes.map(watch => <button key={watch.id} className="text-button" title={watch.title} onClick={openWatches}><b>{localTime(watch.at!, HOUR_MINUTE)}</b>{watchTitle(watch.title)}</button>)}</div>
 				<div className="top-actions"><span className="home-run" title={snapshot.run ? `${snapshot.run.input} input · ${snapshot.run.output} output · ${snapshot.run.cacheRead} cached tokens` : undefined}>{run.map(line => <span key={line}>{line}</span>)}</span>

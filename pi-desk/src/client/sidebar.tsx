@@ -69,13 +69,16 @@ function SidebarRename({ title, rename, close }: { title: string; rename: (name:
  * The conversation list: Home, then each computer's conversations, all of them or one group's, with copies of an off
  * computer's conversations to move elsewhere; a drawer on phones.
  */
-export function Sidebar({ open, close, host, connected, transportConnected, selected, sending, select, newConversation, resume, openSettings, move, moves, report, closed }: {
+export function Sidebar({ open, close, host, connected, transportConnected, selected, sending, select, group: filter, setGroup, inbox, newConversation, resume, openSettings, move, moves, report, closed }: {
   open: boolean; close: () => void; host: WorkspaceState; connected: boolean;
   /** This browser's own connection, for a workspace without separate computers. */
   transportConnected: boolean;
   selected: string; sending: boolean;
   /** Shows a conversation or Home. */
   select: (key: string) => void;
+  /** The chosen group's key: only its conversations are listed. One that is gone is no filter. */
+  group: string; setGroup: (key: string) => void;
+  inbox: { count: number; shown: boolean; show: (open: boolean) => void };
   newConversation: (computer?: string, folder?: string, model?: ModelChoice, group?: string) => void; resume: () => void; openSettings: (section: string, key?: string, provider?: string, computer?: string) => void;
   move: (request: MoveRequest) => void; report: (error: string) => void;
   /** Conversations on their way to a computer, by that computer's id. */
@@ -104,10 +107,8 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
   const [closedRowsShown, toggleClosedRows] = useComputerSet("pi-desk-closed-shown");
   const computers = host.computers ?? [{ id: undefined, name: host.name, platform: host.platform, connected, updates: host.updates, storageError: host.storageError, refusedSignIns: host.refusedSignIns,
     connection: connected ? "connected" as const : "reconnecting" as const, parties: host.parties, release: host.release, remoteDesktop: host.remoteDesktop }];
-  // The filter: one group's conversations, or all of them. A group that is gone is no filter.
-  const [filter, setFilter] = useState(() => localStorage.getItem("pi-desk-group") ?? "");
   const groups = conversationGroups(host), chosen = groups.find(group => group.key === filter);
-  const choose = (key: string) => { setFilter(key); localStorage.setItem("pi-desk-group", key); };
+  const choose = (key: string) => { setGroup(key); localStorage.setItem("pi-desk-group", key); };
   // Without a filter, each group's conversations are together, in the order of the icons above; those in no group come last.
   const places = new Map(groups.flatMap((group, place) => group.items.map(item => [item.key, place] as const)));
   const place = (item: SessionView) => places.get(item.key) ?? groups.length;
@@ -180,6 +181,8 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
         <Icon name="home" />
         {host.sessions.some(item => item.home && unseen(item)) && <span className="home-unread" title="New in Home" />}
       </button>
+      <button className={`icon-button home-button${inbox.shown ? " selected" : ""}`} aria-label={inbox.count ? `Inbox: ${inbox.count} waiting` : "Inbox"} title="Inbox (Alt+I): what needs you, what finished and what each agent is doing"
+        aria-pressed={inbox.shown} onClick={() => inbox.show(!inbox.shown)}><Icon name="inbox" />{inbox.count > 0 && <span className="inbox-count">{inbox.count}</span>}</button>
       <button className={`icon-button home-button${selected === "dashboards" ? " selected" : ""}`} aria-label="Dashboards" title="Dashboards"
         aria-current={selected === "dashboards" ? "page" : undefined} onClick={() => select("dashboards")}><Icon name="dashboards" /></button>
       <button className="new-chat" aria-label="New conversation" title="New conversation (Ctrl+T)" onClick={() => create()}>

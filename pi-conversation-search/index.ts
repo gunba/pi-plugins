@@ -109,11 +109,12 @@ export default function conversationSearch(pi: ExtensionAPI): void {
 			before: Type.Optional(Type.String({ description: "ISO date or time." })),
 			include_tools: Type.Optional(Type.Boolean({ description: "Default true." })),
 			limit: Type.Optional(Type.Integer({ minimum: 1, description: "Default 8." })),
+			// Every call in a program carries one. Undeclared, Pi drops it before the tool runs.
+			description: Type.Optional(Type.String({ description: "What you need to find out." })),
 		}),
 		async execute(_id, params, signal, _update, ctx) {
-			// Every call in a program carries a description, which this schema doesn't name.
-			const { description, ...search } = params as typeof params & { description?: unknown };
-			return result(await request(agentDir, { ...search, ...(typeof description === "string" ? { purpose: description } : {}), ...(params.query ? { exclude: currentQuestion(ctx) } : {}) }, signal));
+			const { description, ...search } = params;
+			return result(await request(agentDir, { ...search, ...(description ? { purpose: description } : {}), ...(params.query ? { exclude: currentQuestion(ctx) } : {}) }, signal));
 		},
 	});
 	pi.registerTool({

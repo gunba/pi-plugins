@@ -40,6 +40,17 @@ export function useAnchoredPopover(scope: string, disabled: boolean, width = 360
 			if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
 			event.preventDefault(); event.stopPropagation(); close();
 		},
+		/** A menu's keys: as above, and the arrows, Home and End move through its buttons, whose tabIndex is -1; Tab closes it. */
+		menuKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+			if (event.key === "Escape" && !event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); close(); return; }
+			if (event.key === "Tab") { close(); return; }
+			if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+			event.preventDefault();
+			const options = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+			const index = options.indexOf(document.activeElement as HTMLButtonElement);
+			const next = event.key === "Home" ? 0 : event.key === "End" ? options.length - 1 : (index + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
+			options[next]?.focus({ preventScroll: true });
+		},
 		beforeToggle: (event: ToggleEvent<HTMLDivElement>) => { if (event.newState === "open") position(); },
 		toggle: (event: ToggleEvent<HTMLDivElement>) => {
 			setOpen(event.newState === "open");

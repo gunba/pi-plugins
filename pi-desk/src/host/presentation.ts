@@ -312,7 +312,7 @@ export class DeskPresentation implements Presentation {
 			};
 			const abort = () => finish(null);
 			this.interactions.set(id, {
-				snapshot: { id, form: structuredClone(form), ...(settings ? { settings } : {}), ...(timeout ? { deadline: Date.now() + timeout } : {}) },
+				snapshot: { id, form: structuredClone(form), asked: Date.now(), ...(settings ? { settings } : {}), ...(timeout ? { deadline: Date.now() + timeout } : {}) },
 				finish,
 			});
 			options.signal?.addEventListener("abort", abort, { once: true });

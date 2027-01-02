@@ -166,6 +166,7 @@ export class DeskEngine {
 	private unsubscribe?: () => void;
 	private running = false;
 	private failed = false;
+	private doing?: SessionSnapshot["doing"];
 	private snapshotTimer?: ReturnType<typeof setTimeout>;
 	private snapshotAt = -Infinity;
 	private closed = false;
@@ -608,8 +609,13 @@ export class DeskEngine {
 				this.send({ type: "snapshot", snapshot: this.snapshot() });
 			if (event.type === "message_end" || event.type === "agent_settled") this.usageRevision++;
 			// An extension's error marks the conversation until its next run: an earlier failure no longer describes it.
-			if (event.type === "agent_start") { this.running = true; this.failed = false; }
-			if (event.type === "agent_settled") this.running = false;
+			if (event.type === "agent_start") { this.running = true; this.failed = false; this.doing ??= { since: Date.now() }; }
+			if (event.type === "agent_settled") { this.running = false; this.doing = undefined; }
+			// Not a program's own calls: the program says what they are for.
+			if (event.type === "tool_execution_start" && this.doing && !(event as { parentToolCallId?: string }).parentToolCallId) {
+				const said = (event.args as { description?: unknown } | undefined)?.description;
+				if (typeof said === "string" && said.trim()) this.doing = { ...this.doing, text: said.replace(/\s+/g, " ").trim().slice(0, 160) };
+			}
 			if (event.type === "message_update" || event.type === "message_start" || event.type === "message_end") {
 				// The shared feed projects native messages and sends only token deltas.
 			} else if (event.type === "tool_execution_start" || event.type === "tool_execution_end"
@@ -693,6 +699,7 @@ export class DeskEngine {
 			thinking: session.thinkingLevel, thinkingLevels: session.getAvailableThinkingLevels(),
 			modelSwitchConstraint: modelSwitchConstraint(session) ? { ...modelSwitchConstraint(session)!, portable: true } : null,
 			activity: ui.interactions.some(item => !item.settings && !asksInBackground(item.form)) ? "waiting" : this.running || this.transition || session.isCompacting ? "running" : this.failed || loaded.errors.length ? "error" : "idle",
+			...(this.doing ? { doing: this.doing } : {}),
 			...inventory,
 			extensions: [
 				...loaded.extensions.map(extension => ({ path: extension.path })),

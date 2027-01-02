@@ -57,7 +57,8 @@ import { chooseConversation, sameFile, type HostCore, type HostOptions, type Man
 import { HostEvents } from "./host-events.ts";
 import { HostHttp } from "./host-http.ts";
 import { HostUpdates } from "./host-updates.ts";
-import { asksInBackground, settle } from "../shared/attention.ts";
+import { asksInBackground, questionKey, settle } from "../shared/attention.ts";
+import { newsOf } from "./inbox-news.ts";
 import { WATCHES, WatchService } from "./watches.ts";
 import { Pictures } from "./pictures.ts";
 import { Dashboards } from "./dashboards.ts";
@@ -563,6 +564,8 @@ export class DeskHost {
 			// Closing tears the presentation down, which announces new generations; that is not a restart.
 			if (managed.view.controls?.some(control => control.kind === "close" && control.state === "running")) return;
 			const wakes = Math.min(...message.snapshot.views.flatMap(view => view.wakes ? [view.wakes] : []));
+			const asked = new Map([...managed.view.ui?.interactions ?? [], ...managed.view.questions ?? []].map(item => [questionKey(item), item.asked]));
+			for (const item of message.snapshot.interactions) item.asked = asked.get(questionKey(item)) ?? item.asked ?? Date.now();
 			managed.view = { ...managed.view, ui: message.snapshot, wakes: Number.isFinite(wakes) ? wakes : undefined,
 				watching: message.snapshot.views.some(view => view.watching) || undefined,
 				watchEvery: Math.min(...message.snapshot.views.flatMap(view => view.watching && view.watchEvery ? [view.watchEvery] : [])) || undefined,
@@ -599,7 +602,9 @@ export class DeskHost {
 		}
 		else {
 			// A turn ended, perhaps faster than snapshots are sent; the next snapshot says whether it finished (shared/attention.ts).
-			if (message.type === "event" && (message.event as { type?: string }).type === "agent_end") { managed.settling = true; void this.checkSignIn(managed); void this.countWritten(managed); }
+			const event = message.type === "event" ? (message.event as { type?: string }).type : undefined;
+			if (event === "agent_end") { managed.settling = true; void this.checkSignIn(managed); void this.countWritten(managed); }
+			if (event === "agent_settled") managed.settled = true;
 			this.events.emit({ type: "worker", key, message }); return;
 		}
 		if (message.type === "snapshot" && managed.view.resumedAt) {
@@ -610,6 +615,7 @@ export class DeskHost {
 		settle(managed);
 		this.events.emit({ type: "session", session: managed.view });
 		this.persist();
+		if (managed.settled && message.type === "snapshot" && message.snapshot.activity !== "running") { managed.settled = undefined; void this.hear(managed, Date.now()); }
 		if (message.type === "snapshot") {
 			if (message.snapshot.activity !== "idle") this.updates.active(key);
 			this.refreshParties(); this.drainInputs(managed);
@@ -669,6 +675,20 @@ export class DeskHost {
 		// One the provider refused before its expiry may only need renewing, and then the turn carries on by itself.
 		if (provider && process.env.PI_DESK_RUNTIME) void this.signInChecks?.check(true);
 	}
+	/** Keeps what the agent said as its turn ended, when that is for the user (inbox-news.ts). `at`: when; absent for an answer from before Desk kept them. */
+	private async hear(managed: ManagedSession, at?: number): Promise<void> {
+		if (managed.view.home) return;
+		const reading = managed.heard = (managed.heard ?? 0) + 1;
+		await this.countWritten(managed);
+		const news = await newsOf(managed.view, { directory: this.directory, ...(at ? { at } : {}), watches: this.watches?.specs(managed.view.agentId) ?? [],
+			classify: async context => this.watches?.classify(context) });
+		if (!news || this.closing || this.sessions.get(managed.view.key) !== managed || managed.heard !== reading) return;
+		// With only standing watches left to wake it, it is finished too, which settle doesn't say. The phone hears of an error by itself (phone-notices.ts stopped).
+		const finished = at && !news.back && !news.error && !managed.view.finished && !managed.view.createdBy && managed.view.snapshot?.activity !== "running" ? at : undefined;
+		if (finished) managed.settling = false;
+		managed.view = { ...managed.view, news, ...(finished ? { finished } : {}) };
+		this.events.emit({ type: "session", session: managed.view }); this.persistEvent(true);
+	}
 	/** Brings up to date how many messages the user has written in a conversation, and when the last was. Read from its file, as above. */
 	private async countWritten(managed: ManagedSession): Promise<void> {
 		const { view } = managed, file = view.snapshot?.file ?? view.file;
@@ -681,7 +701,10 @@ export class DeskHost {
 	}
 	/** The same for every conversation listed, one at a time: Desk may have been off while one was used, or never counted it. */
 	private async countAllWritten(): Promise<void> {
-		for (const managed of [...this.sessions.values()]) { if (this.closing) return; await this.countWritten(managed); }
+		for (const managed of [...this.sessions.values()]) {
+			if (this.closing) return;
+			if (managed.view.news || managed.view.snapshot?.activity === "running") await this.countWritten(managed); else await this.hear(managed);
+		}
 	}
 	private async providerName(id: string): Promise<string> {
 		try { return (await this.logins?.snapshot())?.providers.find(provider => provider.id === id)?.name ?? id; } catch { return id; }

@@ -29,12 +29,14 @@ export interface InteractionSnapshot {
 	settings?: { id: string; title: string };
 	deadline?: number;
 	scope?: { id: string; label: string };
+	/** When it was asked. The host keeps the first time of one asked again after a restart. */
+	asked?: number;
 }
 /**
  * A question Desk keeps for a conversation between its processes (SessionView.questions). `id` is the interaction's id
  * in the process that last asked it; `answer` is set once the user answers (null: closed without an answer).
  */
-export interface KeptQuestion { id: string; form: UiQuestion; answer?: UiAnswer | null }
+export interface KeptQuestion { id: string; form: UiQuestion; asked?: number; answer?: UiAnswer | null }
 export interface PresentationSnapshot {
 	generation: string;
 	views: ViewSnapshot[];
@@ -64,6 +66,8 @@ export interface SessionSnapshot {
 	thinking: string;
 	thinkingLevels: string[];
 	activity: "idle" | "running" | "waiting" | "error";
+	/** While it works: since when, and what its latest call does, in the words of the call's description. */
+	doing?: { since: number; text?: string };
 	tools: { name: string; description: string; active: boolean;
 		exposure?: string; callable?: boolean; declared?: boolean; defaultActive?: boolean;
 		source?: string; conversationChoice?: boolean }[];
@@ -192,6 +196,12 @@ export interface SessionView {
 	/** When someone last had it open in front of them, on any device: told once a day, and when it finished something new
 	 * (client finished.ts). */
 	seen?: number;
+	/** What its agent last said that is for the user (shared/inbox.ts). */
+	news?: import("./inbox.ts").News;
+	/** When the user was done with that in the inbox. */
+	done?: number;
+	/** Until when the user put it off in the inbox, and when he did. */
+	snoozed?: { until: number; at: number };
 	/** When it came back to the sidebar after leaving it: resumed, or reopened by an agent's message. */
 	listed?: number;
 	/** How many messages the user has written in it, which orders the list, when the last was (0 for none), and how much of

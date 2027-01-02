@@ -56,7 +56,9 @@ export interface UiView {
 		/** A remaining amount hosts may draw as a gauge, with value as its text alternative. */
 		meter?: { value: number; max: number; resetsAt?: number } }[];
 	/** Plan state independent of the wording of the card. Armed continuation is lost on shutdown. */
-	plan?: { phase: "active" | "paused" | "complete" | "blocked"; armed: boolean };
+	plan?: { phase: "active" | "paused" | "complete" | "blocked"; armed: boolean;
+		/** Steps done of all, and the one being worked on. */
+		done?: number; of?: number; step?: string };
 	/** Model capacity and the selected working window, in tokens. */
 	context?: { capacity: number; limit: number };
 	/** When, in ms since the epoch, this view's owner next needs the conversation running. A host that closes or loses
