@@ -58,8 +58,8 @@ The data files, newest first:
 - `news.json`: `{ days: [{ date: "2027-01-01", stories: [{ url, title, site, icon, gist, text, to, why, score, part }] }] }`.
   gist is two or three plain sentences with the result in bold, text the full summary, to the
   title of the conversation it suits, why what it may change there, score 0 to 1 from the
-  ranker, and part the heading it stands under, "Roundup" unless it says otherwise. The page shows
-  three days, each part's most interesting stories first.
+  ranker, and part the tab and heading it stands under, "Roundup" unless it says otherwise. The page shows
+  three days, each part's most interesting stories first, and below the tabs whom they are for.
 - `watch.json`: `{ items: [{ title, detail, url, picture, added: "2027-01-01", why }] }`, shown for five days.
 - `mail.json`: `{ items: [{ title, detail, url, added }] }`, shown for seven days.
 
@@ -159,14 +159,15 @@ passes unchanged to `watch.until`.
 | Start of the day | Daily 05:00 | Updates the tasks file's Today section |
 | TV alerts | Daily 09:00 | Home + phone, only worthwhile new releases |
 | AI job shortlist | Daily 09:00 | Home + phone, only new qualifying roles |
-| YouTube watch guide | Daily 09:08 | Email from/to the address in the private instructions |
+| YouTube watch guide | Daily 09:08 | Home's Watch panel |
+| Chinese AI news | Daily 08:30 | Home's News, under its own heading |
 | Promotional email review | 1st of each month, 09:08 | Home + phone; sender approval required before unsubscribing |
 | WoW Forever news | Daily 09:00 and 18:00 | Home + phone, only meaningful new information |
-| Hacker News and alphaXiv roundup | Daily 09:00 | Home + phone, only worthwhile new material |
+| Hacker News and alphaXiv roundup | Daily 09:00 | Home's News + phone, only worthwhile new material |
 | Proactive email triage | Every two hours, 07:00 to 21:00 | Selective Home + phone heads-ups; otherwise silent |
 
 On each wake Home re-reads the job's files, arms its next watch first, then does the
 work and records checks and deliveries in `state.json`, so compaction cannot lose
 job rules or dedup history. `home_notify` saves an update in Home and sends a phone
 notification; a zero-recipient push response is a delivery failure. The YouTube job
-checks Sent for a guide already sent that day as well as repeated video IDs.
+checks its records for a guide already published that day as well as repeated video IDs.

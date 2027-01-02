@@ -3,6 +3,7 @@ import { getPackageDir, type BeforeAgentStartEvent, type ExtensionAPI } from "@e
 import { accessSync, constants, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import { delimiter, extname, join } from "node:path";
+import { MESSAGES_TO_JORDAN } from "./messages.ts";
 
 type ToolProbe = {
   label: string;
@@ -245,7 +246,7 @@ export default function (pi: ExtensionAPI) {
     ].join("\n");
 
     const options = event.systemPromptOptions;
-    options.sections = { ...options.sections, docs: piDocs(getPackageDir()) };
+    options.sections = { ...options.sections, docs: piDocs(getPackageDir()), messages_to_jordan: MESSAGES_TO_JORDAN };
     options.toolGuidelines = Object.fromEntries(Object.entries(options.toolGuidelines ?? {})
       .map(([name, rules]) => [name, rules.filter((rule) => !DROPPED_RULES.has(rule.trim()))]));
 

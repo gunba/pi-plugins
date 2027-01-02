@@ -40,6 +40,13 @@ instructions, and those of the conversation's folder, the folders above it and
 `~/.pi/agent/tools` with the conversation's first tool result. A saved tool written or
 edited with a syntax error is reported with that result.
 
+## Messages to Jordan
+
+`messages.ts` holds the one form for messages that end an agent's work: the result, **Needs you**,
+what was found or changed, **Good to know** and **Next**, in that order and under those names. It is a
+section of every conversation's system prompt, so no agent has to open a skill for it. Helpers don't
+load this plugin and report to their agent as before.
+
 ## Prompt sections
 
 The extension also replaces Pi's documentation section with a one-line pointer,

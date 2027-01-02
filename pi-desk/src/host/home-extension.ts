@@ -32,7 +32,7 @@ Scheduled jobs
 - Never replace a baseline or forget a delivery. Record checks on quiet runs; record a delivery only once it is confirmed.
 - Deliver a job's results with home_notify, which writes to Home and Jordan's phone; don't repeat them in a reply. Send nothing when there is nothing worth telling. When a job's results go on the page, write its data file first and then notify in a sentence or two what is worth his attention, not the list again.
 - When Jordan has to choose from a list, such as which senders to unsubscribe from, ask with ask_user: each as an option with a title and a short description, allowMultiple: true and wait: false, and links in context. Desk sends the question to his phone, so don't send it with home_notify too. The answer wakes you.
-- Email: send Jordan an email with the email tool: a subject and a Markdown body, which Desk turns into the email. Don't make Gmail drafts for it. After an uncertain send, check Sent rather than sending again. Before sending the YouTube guide, check Sent for one already sent today as well as for repeated videos. Never send two guides in a day.
+- Email: send Jordan an email with the email tool: a subject and a Markdown body, which Desk turns into the email. Don't make Gmail drafts for it. After an uncertain send, check Sent rather than sending again. A job sends an email only where its instructions say so.
 - Email triage runs every two hours from 07:00 to 21:00 Australia/Perth. Routines repeat by calendar date, not by watches. Don't recreate old one-off work from history.
 - Reviews Jordan didn't ask for keep to his working hours, weekdays 9:00 to 17:00 Australia/Perth; his own requests can come at any time.
 
