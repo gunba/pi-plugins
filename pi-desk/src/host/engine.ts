@@ -67,6 +67,8 @@ import { entryCheckpoint, readableContextStart } from "../../../pi-codex-wire/ex
 import { ANTIGRAVITY, OPENING_BYTES, REQUEST_ROOM, afterTurn, latestTurn, messageBytes, utf8Bytes } from "../../../pi-antigravity/opening.ts";
 import { lazyMcpTransports } from "../../../pi-agents/lazy-mcp.ts";
 import { currentProvider } from "../../../pi-agents/retired-providers.ts";
+import { carryBudget, directUpgrade, modelRef, readPreferredModel, writePreferredModel } from "./model-upgrade.ts";
+import { KEPT_MODEL_ENTRY, MODEL_UPGRADE_ENTRY, type ModelUpgrade } from "../shared/model-upgrades.ts";
 
 /** The list of attached files Desk appends to a message (attachments.ts), and a file it names. */
 const ATTACHED = "\n\nAttached files on the host:\n";
@@ -135,6 +137,22 @@ export function promptCache(session: AgentSession): SessionSnapshot["cache"] {
 	return promptCacheState(session.model, session.sessionManager.getBranch() as Parameters<typeof promptCacheState>[1]);
 }
 
+/** How long a prompt cache is taken to last after a reply from a model that declares no lifetime, such as Codex's. */
+const UNDECLARED_CACHE_MS = 60 * 60_000;
+/** When the context's prompt cache is gone, so that the next request writes all of it again whatever the model; 0 when nothing is cached. */
+function cacheGoneAt(session: AgentSession): number {
+	const cache = promptCache(session), branch = session.sessionManager.getBranch();
+	if (cache) return cache.usedAt + cache.ttlMs;
+	if (session.model?.promptCache) return 0;
+	for (let at = branch.length - 1; at >= 0 && branch[at]!.type !== "compaction"; at--) {
+		const entry = branch[at]!;
+		if (entry.type === "message" && entry.message.role === "assistant") return entry.message.timestamp + UNDECLARED_CACHE_MS;
+	}
+	return 0;
+}
+/** A provider's answer that it won't serve this request on this model, rather than that it is busy, over a limit or signed out. */
+const MODEL_REFUSED = /\b4(?!01|08|29)\d\d\b|not[_ ]found|not supported|not available|permission|access/i;
+
 /** The conversation ends with your messages followed by a reply that was stopped or failed before answering them. */
 export function unansweredMessages(branch: readonly SessionEntry[]): boolean {
 	const messages = branch.flatMap(entry => entry.type === "message" ? [entry.message] : []);
@@ -185,6 +203,9 @@ export class DeskEngine {
 	private automaticCompaction?: "threshold" | "cache" | "antigravity";
 	/** Set by a change whose interrupted work must not be continued when it ends. */
 	private holdResume = false;
+	/** Desk's data folder; undefined for a process that runs no conversation, whose model stays as given. */
+	private upgradeDirectory?: string;
+	private upgradeTimer?: ReturnType<typeof setTimeout>;
 
 	constructor(send: (message: WorkerMessage) => void) {
 		this.send = send;
@@ -233,6 +254,7 @@ export class DeskEngine {
 		if (options.agentDir) process.env.PI_CODING_AGENT_DIR = realpathSync(options.agentDir);
 		const agentDir = getAgentDir();
 		const operatorDirectory = options.deskDirectory ?? join(agentDir, "desk");
+		if (!options.ephemeral && !options.background) this.upgradeDirectory = operatorDirectory;
 		this.presentation.setOperatorAvailability(() => operatorAvailability(operatorDirectory).mode === "present");
 		const pin = runtimePin(options.runtimeDirectory);
 		this.transcript = new Transcript(new ArtifactStore(join(agentDir, "tool-output")));
@@ -346,9 +368,108 @@ export class DeskEngine {
 		for (const diagnostic of this.runtime.diagnostics) this.presentation.notify(diagnostic.message, diagnostic.type);
 		// Pi's own words when the conversation's model couldn't be used, such as a provider no longer signed in.
 		if (this.runtime.modelFallbackMessage) this.presentation.notify(this.runtime.modelFallbackMessage, "warning");
+		await this.upgradeModel(true);
 		// Pi refreshes model catalogs at startup only in its terminal mode; Desk does it here, in the background.
-		void this.refreshModels().catch(() => {});
+		void this.refreshModels().then(() => this.upgradeModel()).catch(() => {});
 		return this.snapshot();
+	}
+
+	/**
+	 * Moves the conversation to its model's direct upgrade (model-upgrade.ts) when that costs nothing: nothing is running, and
+	 * the prompt cache has gone. Until then it waits; the end of each turn starts the wait again. `opening`: no message can
+	 * have come yet.
+	 */
+	private async upgradeModel(opening = false): Promise<void> {
+		clearTimeout(this.upgradeTimer);
+		const session = this.runtime?.session;
+		if (!session?.model || !this.upgradeDirectory || this.closed || this.replacing || !session.isIdle) return;
+		const wait = cacheGoneAt(session) - Date.now();
+		if (wait > 0) {
+			// The catalog is read again first: a conversation that stays open would hear of no newer model otherwise.
+			this.upgradeTimer = setTimeout(() => void this.refreshModels().catch(() => {}).then(() => this.upgradeModel()), wait + 1000);
+			this.upgradeTimer.unref?.();
+			return;
+		}
+		if (!this.upgradeFor(session)) return;
+		try { await (opening ? this.takeUpgrade(session) : this.change(() => this.takeUpgrade(session))); }
+		catch (error) { console.error(`The conversation stays on ${session.model.name}: ${error instanceof Error ? error.message : String(error)}`); }
+	}
+
+	/** The direct upgrade to move to; none for a model picked over it, in this conversation or as this computer's default. */
+	private upgradeFor(session: AgentSession): AgentSession["model"] {
+		const model = session.model!, ref = modelRef(model), branch = session.sessionManager.getBranch();
+		if (readPreferredModel(this.upgradeDirectory!) === ref) return;
+		for (let at = branch.length - 1; at >= 0; at--) {
+			const entry = branch[at]!;
+			if (entry.type !== "custom" || entry.customType !== KEPT_MODEL_ENTRY) continue;
+			if ((entry.data as { model?: unknown } | undefined)?.model === ref) return;
+			break;
+		}
+		return directUpgrade(model, this.runtime!.services.modelRuntime.getAvailableSnapshot(), { level: session.thinkingLevel, tokens: this.measuredContext(session) });
+	}
+
+	private async takeUpgrade(session: AgentSession): Promise<void> {
+		const from = session.model!, level = session.thinkingLevel, runtime = this.runtime!.services.modelRuntime, settings = session.settingsManager;
+		let to = this.upgradeFor(session);
+		if (!to) return;
+		if (await carryBudget(from, to)) {
+			await settings.reload();
+			await runtime.refresh({ providers: [to.provider], allowNetwork: false });
+			to = runtime.getModel(to.provider, to.id) ?? to;
+		}
+		await session.setModel(to, { persist: false });
+		// Pi gives a newly set model the default reasoning level.
+		session.setThinkingLevel(level);
+		const defaults = settings.getGlobalSettings();
+		if (defaults.defaultProvider === from.provider && defaults.defaultModel === from.id) {
+			settings.setDefaultModelAndProvider(to.provider, to.id);
+			await settings.flush();
+		}
+		// In a new conversation there is nothing that ran on the older model.
+		if (!session.messages.length) return;
+		const name = (model: typeof from) => ({ provider: model.provider, id: model.id, name: model.name });
+		this.appendShown(session, MODEL_UPGRADE_ENTRY, { from: name(from), to: name(to) } satisfies ModelUpgrade);
+	}
+
+	/**
+	 * When the provider refuses the first request after an upgrade, as it may before an account has the new model, goes back
+	 * to the older model, keeps the conversation on it and carries on with the work.
+	 */
+	private async undoRefusedUpgrade(session: AgentSession): Promise<void> {
+		if (this.closed || this.replacing || this.runtime?.session !== session || !session.isIdle) return;
+		const branch = session.sessionManager.getBranch();
+		let refusal: string | undefined, at = branch.length - 1;
+		for (; at >= 0; at--) {
+			const entry = branch[at]!;
+			if (entry.type === "custom" && entry.customType === MODEL_UPGRADE_ENTRY) break;
+			if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+			if (entry.message.stopReason !== "error") return;
+			refusal ??= entry.message.errorMessage ?? "";
+		}
+		if (refusal === undefined || !MODEL_REFUSED.test(refusal)) return;
+		const { from, to } = (branch[at] as { data?: unknown } | undefined)?.data as ModelUpgrade ?? {};
+		const model = from && this.runtime!.services.modelRuntime.getModel(from.provider, from.id);
+		if (!model || session.model?.id !== to?.id) return;
+		const level = session.thinkingLevel;
+		await this.change(async () => {
+			await session.setModel(model, { persist: false });
+			session.setThinkingLevel(level);
+			session.sessionManager.appendCustomEntry(KEPT_MODEL_ENTRY, { model: modelRef(model) });
+		});
+		await session.sendCustomMessage({ customType: "pi-desk/moved", display: true,
+			content: `Desk had moved this conversation to ${to!.name}, which refused its first request, and has moved it back to ${from.name}. Carry on with what was interrupted.` }, { triggerTurn: true });
+	}
+
+	/** A model picked although its direct upgrade is there is kept (upgradeFor). */
+	private keepPicked(session: AgentSession): void {
+		if (this.upgradeDirectory && session.model && directUpgrade(session.model, this.runtime!.services.modelRuntime.getAvailableSnapshot()))
+			session.sessionManager.appendCustomEntry(KEPT_MODEL_ENTRY, { model: modelRef(session.model) });
+	}
+
+	/** Adds a custom entry that the transcript shows (transcript.ts). */
+	private appendShown(session: AgentSession, type: string, data: unknown): void {
+		const manager = session.sessionManager, entry = manager.getEntry(manager.appendCustomEntry(type, data));
+		if (entry) this.feed?.event({ type: "entry_appended", entry });
 	}
 
 	/**
@@ -473,7 +594,9 @@ export class DeskEngine {
 				if (!this.closed && !this.transition && this.runtime?.session === session) this.learning?.progress();
 			});
 			if (event.type === "compaction_start") this.compacting = { reason: this.automaticCompaction ?? event.reason, started: Date.now() };
-			if (event.type === "agent_settled") setImmediate(() => void this.compactMeasuredContext(session));
+			if (event.type === "agent_settled") setImmediate(() => void this.compactMeasuredContext(session)
+				.then(() => this.undoRefusedUpgrade(session)).then(() => this.upgradeModel())
+				.catch(error => this.presentation.notify(error instanceof Error ? error.message : String(error), "error")));
 			if (event.type === "compaction_end") {
 				this.compacting = undefined;
 				// A manual compaction reports its failure to the caller.
@@ -735,7 +858,7 @@ export class DeskEngine {
 				if (command.name === "model") {
 					const target = nativeModel(session, command.args).model!, from = session.model?.provider;
 					await checkModelChange(this.runtime, target);
-					return this.change(async () => { const result = await execute(); await this.summariseForAntigravity(session, target, from); return result; }, true);
+					return this.change(async () => { const result = await execute(); this.keepPicked(session); await this.summariseForAntigravity(session, target, from); return result; }, true);
 				}
 				return command.name === "export" ? execute() : this.change(execute);
 			}
@@ -759,17 +882,22 @@ export class DeskEngine {
 				if (result.selectedText) this.runtime!.session.extensionRunner!.createContext().ui.setEditorText(result.selectedText);
 				return result;
 			});
-			case "compact": return this.change(async () => {
-				const started = Date.now();
-				this.automaticCompaction = command.reason;
-				const result = await session.compact(command.instructions).finally(() => { this.automaticCompaction = undefined; }).catch(error => {
-					// An extension that refuses a compaction can only cancel it; report its reason instead.
-					throw new Error(compactionFailure(session.sessionId, started) ?? (error instanceof Error ? error.message : String(error)));
+			case "compact": {
+				const compacted = await this.change(async () => {
+					const started = Date.now();
+					this.automaticCompaction = command.reason;
+					const result = await session.compact(command.instructions).finally(() => { this.automaticCompaction = undefined; }).catch(error => {
+						// An extension that refuses a compaction can only cancel it; report its reason instead.
+						throw new Error(compactionFailure(session.sessionId, started) ?? (error instanceof Error ? error.message : String(error)));
+					});
+					this.presentation.advance();
+					this.scheduleSnapshot();
+					return { tokensBefore: result.tokensBefore };
 				});
-				this.presentation.advance();
-				this.scheduleSnapshot();
-				return { tokensBefore: result.tokensBefore };
-			});
+				// The summary leaves nothing cached.
+				void this.upgradeModel();
+				return compacted;
+			}
 			case "model": {
 				const model = this.runtime.services.modelRuntime.getModel(command.provider, command.id);
 				if (!model) throw new Error("Model is unavailable.");
@@ -794,6 +922,7 @@ export class DeskEngine {
 						session.refreshContext(); this.usageRevision++; this.presentation.advance();
 						if (modelSwitchConstraint(session, true)) throw Error("Context is still tied to Codex. The selected model has not changed.");
 						await session.setModel(model, { persist: false });
+						this.keepPicked(session);
 						await this.summariseForAntigravity(session, model, constraint.provider);
 						this.scheduleSnapshot();
 					});
@@ -801,11 +930,13 @@ export class DeskEngine {
 				if (command.makeDefault) {
 					session.settingsManager.setDefaultModelAndProvider(model.provider, model.id);
 					await session.settingsManager.flush();
+					if (this.upgradeDirectory) writePreferredModel(this.upgradeDirectory, directUpgrade(model, this.runtime.services.modelRuntime.getAvailableSnapshot()) && modelRef(model));
 				} else {
 					await checkModelChange(this.runtime, model);
 					const from = session.model?.provider;
 					await this.change(async () => {
 						await session.setModel(model, { persist: false });
+						this.keepPicked(session);
 						await this.summariseForAntigravity(session, model, from);
 					}, true);
 				}
@@ -1012,7 +1143,7 @@ export class DeskEngine {
 		this.presentation.closing = keep ? "sleep" : "end";
 		this.starting.abort();
 		this.closeJob = Promise.resolve().then(async () => {
-			clearTimeout(this.snapshotTimer);
+			clearTimeout(this.snapshotTimer); clearTimeout(this.upgradeTimer);
 			this.unsubscribe?.();
 			const learning = this.learning?.close();
 			this.feed?.close();

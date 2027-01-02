@@ -4,6 +4,7 @@ import { SHOWN_ENTRY, type Shown } from "../../../pi-show/extensions/types.ts";
 import { FEEDBACK_ENTRY } from "../shared/feedback.ts";
 import { LEARN_NOTE } from "../shared/learn.ts";
 import { COMPACTION_FAILURE_ENTRY } from "../../../pi-context-window/compaction-state.ts";
+import { MODEL_UPGRADE_ENTRY } from "../shared/model-upgrades.ts";
 import { readSkills } from "../shared/skill-activity.ts";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { ChatBlock, ChatMessage, HistoryPage, NestedCall } from "../shared/protocol.ts";
@@ -328,6 +329,13 @@ export class Transcript {
 			return { id: `entry:${entry.id}`, entryId: entry.id, revision: 0, order, role: "note", timestamp: Date.parse(entry.timestamp), complete: true,
 				notice: { kind: "compaction", title: "Compaction failed" }, blocks: [{ type: "text", text: text.slice(0, 12_000) }] };
 		}
+		if (entry.type === "custom" && entry.customType === MODEL_UPGRADE_ENTRY) {
+			const data = record(entry.data), from = record(data.from).name, to = record(data.to).name;
+			if (typeof from !== "string" || typeof to !== "string") return;
+			return { id: `entry:${entry.id}`, entryId: entry.id, revision: 0, order, role: "note", timestamp: Date.parse(entry.timestamp), complete: true,
+				notice: { kind: "model", title: `Moved to ${to.slice(0, 200)}`, detail: `from ${from.slice(0, 200)}` },
+				blocks: [{ type: "text", text: `${to} is the newer version of ${from} and costs no more. To go back, pick ${from} under the message box: Desk then leaves this conversation on it.`.slice(0, 1000) }] };
+		}
 		if (entry.type !== "custom" || entry.customType !== LEDGER_ENTRY) return;
 		const ledger = readLedger(entry.data);
 		return { id: `entry:${entry.id}`, entryId: entry.id, revision: 0, order, role: "note",
@@ -341,7 +349,7 @@ export class Transcript {
 		const visible = (entry: SessionEntry) => entry.type === "message" && entry.message.role !== "system"
 			&& !(entry.message.role === "custom" && entry.message.display === false)
 			|| entry.type === "custom_message" && entry.display
-			|| entry.type === "custom" && [LEDGER_ENTRY, FEEDBACK_ENTRY, COMPACTION_FAILURE_ENTRY, LEARN_NOTE, SHOWN_ENTRY, "pi-show:activity"].includes(entry.customType)
+			|| entry.type === "custom" && [LEDGER_ENTRY, FEEDBACK_ENTRY, COMPACTION_FAILURE_ENTRY, LEARN_NOTE, MODEL_UPGRADE_ENTRY, SHOWN_ENTRY, "pi-show:activity"].includes(entry.customType)
 			|| entry.type === "compaction" || entry.type === "branch_summary";
 		const anchor = position.before ?? position.after ?? position.from;
 		const index = anchor ? branch.findIndex(entry => entry.id === anchor) : branch.length;

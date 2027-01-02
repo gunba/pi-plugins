@@ -8,7 +8,7 @@ const groups = [
 		{ id: "notifications", title: "Notifications", icon: "bell", terms: "Phone · Push · Away · Your activity · Questions" },
 	] },
 	{ label: "Workspace", pages: [
-		{ id: "conversations", title: "Conversations", icon: "chat", terms: "Model · Reasoning · Learn mode · Pinned · Banner · Live agent limit · Context budget · Compact · Instructions · Skills · Full prompt · Pi settings & files · Codex · Speed · Persistent · Prewarm · Tools · Extensions · Spend · Usage · Notices · Recent operations · Saved drafts · Move" },
+		{ id: "conversations", title: "Conversations", icon: "chat", terms: "Model · Reasoning · Learn mode · Pinned · Banner · Helper limit · Context budget · Compact · Instructions · Skills · Full prompt · Pi settings & files · Codex · Speed · Persistent · Prewarm · Tools · Extensions · Spend · Usage · Notices · Recent operations · Saved drafts · Move" },
 		{ id: "computers", title: "Computers & updates", icon: "computer", terms: "Version · Reload · Add · Rename · Remove · Connection details · Restart · Automatic updates" },
 		{ id: "access", title: "Browser access", icon: "globe", terms: "Devices · Sign out · Revoke · Account" },
 	] },

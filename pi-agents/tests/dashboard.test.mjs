@@ -55,7 +55,7 @@ test("dashboard flattens the durable tree in stable pre-order", () => {
 test("activity summary distinguishes running, waiting, ready, and attention", () => {
 	assert.equal(
 		activitySummary(agents),
-		"Subagents: 1 running · 1 waiting · 1 ready · 1 need attention  —  /subagents",
+		"Helpers: 1 running · 1 waiting · 1 ready · 1 need attention  —  /helpers",
 	);
 });
 

@@ -9,12 +9,13 @@ import { Icon } from "./icons.tsx";
 
 const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const levelName = (level: string) => level === "xhigh" ? "Extra high" : level ? level[0]!.toUpperCase() + level.slice(1) : "Model default";
-export interface ModelChoice { model: string; reasoning: string }
+/** keep: the model was picked although a newer version replaces it at no loss, so it stays. */
+export interface ModelChoice { model: string; reasoning: string; keep?: boolean }
 const key = (computer: string | undefined) => `pi-desk:new-conversation-model:${computer ?? "local"}`;
 
 /** The last model chosen for new conversations on this computer, so it need not be picked again. */
 export function rememberedModel(computer: string | undefined): ModelChoice {
-	try { const value = JSON.parse(localStorage.getItem(key(computer)) ?? "{}"); return { model: String(value.model ?? ""), reasoning: String(value.reasoning ?? "") }; }
+	try { const value = JSON.parse(localStorage.getItem(key(computer)) ?? "{}"); return { model: String(value.model ?? ""), reasoning: String(value.reasoning ?? ""), ...(value.keep === true ? { keep: true } : {}) }; }
 	catch { return { model: "", reasoning: "" }; }
 }
 export function rememberModel(computer: string | undefined, choice: ModelChoice): void { localStorage.setItem(key(computer), JSON.stringify(choice)); }
@@ -82,11 +83,14 @@ export function NewConversationModel({ sessions, computer, value, change, disabl
 	const source = sessions.find(session => (computer === undefined || session.computer === computer) && session.snapshot?.models.length)?.snapshot;
 	const models = current?.length ? current : source?.models;
 	const [provider = "", id = ""] = value.model.split(/\/(.*)/s), fallback = source?.defaultModel;
-	const chosen = planCopy(models ?? [], { provider, id }) ?? planCopy(models ?? [], fallback);
-	const chosenRef = chosen ? `${chosen.provider}/${chosen.id}` : "";
-	// A remembered or default choice of a model the plan also offers is moved to the plan's copy, which is what gets
-	// created; with no choice, Pi's default would otherwise be created rather than the copy shown. A running
-	// conversation's list may predate a sign-in, so nothing moves until the computer's own list has answered.
+	const ref = (model: { provider: string; id: string }) => `${model.provider}/${model.id}`;
+	const offered = planCopy(models ?? [], { provider, id }) ?? planCopy(models ?? [], fallback);
+	const chosen = (!value.keep && offered?.upgrade && models?.find(model => ref(model) === offered.upgrade)) || offered;
+	const chosenRef = chosen ? ref(chosen) : "";
+	// A remembered or default choice of a model the plan also offers is moved to the plan's copy, and one that a newer
+	// version replaces to that version, which is what gets created; with no choice, Pi's default would otherwise be
+	// created rather than the model shown. A running conversation's list may predate a sign-in, so nothing moves until
+	// the computer's own list has answered.
 	const asked = value.model || (fallback ? `${fallback.provider}/${fallback.id}` : "");
 	// A remembered choice that no offered model matches, such as one whose provider is not signed in here, is dropped,
 	// so that Pi's default is created rather than a model the computer would refuse.
@@ -98,7 +102,7 @@ export function NewConversationModel({ sessions, computer, value, change, disabl
 	if (!models?.length) return null;
 	return <div className="new-model-fields">
 		<div className="new-model-field"><span>Model</span>
-			<ModelPicker disabled={disabled} select={model => change({ ...value, model: `${model.provider}/${model.id}` })}
+			<ModelPicker disabled={disabled} select={model => change({ model: ref(model), reasoning: value.reasoning, ...(model.upgrade ? { keep: true } : {}) })}
 				// Nothing to carry over yet, so any model can be chosen without a provider-switch warning.
 				snapshot={{ id: `new:${computer ?? "local"}`, leaf: null, empty: true, activity: "idle", models,
 					modelSwitchConstraint: null, model: chosen ? { ...chosen, images: false } : undefined }} />

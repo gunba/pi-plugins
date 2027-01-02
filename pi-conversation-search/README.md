@@ -8,7 +8,7 @@ Two native tools search retained Pi histories through Desk:
   When `max_chars` is reached, what came before goes first, so reading on through a long message never loses its rest.
 
 They are deferred tools in the `memory` namespace, available through `tool_search`,
-including to secondary agents that inherit them. They do not start another agent,
+including to helpers that inherit them. They do not start another agent,
 add history automatically to prompts, or require a new API key.
 
 ```js

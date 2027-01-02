@@ -69,7 +69,7 @@ export function bindChildProvider(provider: Provider, sessionId: string): Provid
 	return bound;
 }
 
-const CHILD_CONTEXT = `You are a delegated subagent. Tools follow the parent's enabled selection and execute in your own session. Actual permissions, project trust and direct-human approval requirements still apply; you cannot grant yourself authority. Work independently in the shared working directory. Background children continue after you start them.`;
+const CHILD_CONTEXT = `You are a helper (a subagent): another agent gave you part of its work. Tools follow the parent's enabled selection and execute in your own session. Actual permissions, project trust and direct-human approval requirements still apply; you cannot grant yourself authority. Work independently in the shared working directory. Helpers you start continue in the background.`;
 // Each message wakes the agent that started the helper, so a helper that sent every finding interrupted it a dozen times.
 const MESSAGE_CONTEXT = `Your final answer reaches the agent that started you automatically: put your findings there. Message it with agent_send (its path is yours without the last part) only when it must act before you finish.`;
 

@@ -269,14 +269,14 @@ test("primary agent requests await the approval service and preserve denial as d
   h.session.extensionRunner.setUIContext({ async confirm(title, task) {
     approvals++; assert.equal(title, "Start agent"); assert.equal(task, "Review changes"); return false;
   } }, "rpc");
-  const result = await h.run(`const started = await tools.agent_start({name:"Review",task:"Review changes",primary:true});
+  const result = await h.run(`const started = await tools.agent_start({name:"Review",task:"Review changes"});
     if (started.approved !== false) await tools.write({path:"must-not-exist",content:"started"}); return started;`);
   assert.deepEqual(data(result), {approved:false});
   assert.equal(approvals, 1);
   await assert.rejects(readFile(join(h.root, "must-not-exist")), {code:"ENOENT"});
 });
 
-test("a primary agent start waits past the operation limit for Jordan's approval", async t => {
+test("starting an agent waits past the operation limit for Jordan's approval", async t => {
   // Jordan approved after five minutes; the limit had already stopped the call as if it had hung.
   let sessionId;
   const h = await harness(t, pi => {
@@ -297,7 +297,7 @@ test("a primary agent start waits past the operation limit for Jordan's approval
     return true;
   } }, "rpc");
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const result = await h.run(`return await tools.agent_start({name:"Review",task:"Review changes",primary:true});`);
+  const result = await h.run(`return await tools.agent_start({name:"Review",task:"Review changes"});`);
   assert.deepEqual(data(result), {agent:"Review", id:"Review"});
 });
 
@@ -353,7 +353,7 @@ test("long literal content is written exactly and a later script sees branch sta
 });
 
 test("only edit, write and bash advertise presentation visibility and strip it before execution", async () => {
-  for (const name of ["edit", "write", "bash", "read", "show", "agent_start", "create_plan", "watch", "ask_user", "tool_search"]) {
+  for (const name of ["edit", "write", "bash", "read", "show", "agent_start", "helper_start", "create_plan", "watch", "ask_user", "tool_search"]) {
     let input;
     const tool = describedTool({ name, parameters: Type.Object({}), execute: async (_id, args) => { input = args; } });
     const eligible = ["edit", "write", "bash"].includes(name);

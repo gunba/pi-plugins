@@ -1,21 +1,23 @@
 # Agents
 
-Lets a conversation start and talk to other agents.
+Lets an agent start and talk to other agents, and start helpers.
 
-- **Primary agents** are full conversations in Desk, on any of the user's computers. The user can open them like any
-  conversation. Starting one needs the user's approval.
-- **Secondary agents** are helpers a conversation starts in the background for its own work. They share its computer
-  and folder, and report back when they finish ([`subagents/README.md`](subagents/README.md)).
+- An **agent** is a conversation of its own in Desk, on any of the user's computers, that the user opens and talks to.
+  Desk asks the user before one starts, unless the user asked for it.
+- A **helper** does part of one agent's work in the background. It shares that agent's computer and folder, and reports
+  back to it when it finishes ([`subagents/README.md`](subagents/README.md)). Others call these subagents; so does the
+  code, where agents are primary and helpers secondary.
 
 ## Tools
 
 | Tool | Purpose |
 |---|---|
-| `agent_start` | Start an agent with a task. Secondary by default, with `context` `copy` (the conversation so far), `fresh`, or a number of recent turns. `wake: "all"` holds an idle parent's wake until the last such agent finishes. `primary: true` starts a conversation instead, with an optional `computer`, `cwd`, `model` and `reasoning`. |
-| `agent_send` | Message a primary agent by name, or a secondary agent by path. `wake` (default) starts an idle agent on the message, and reopens a closed primary one; `files` sends copies to a primary agent's computer. |
-| `agent_list` | This conversation's secondary agents, and primary agents and computers: `query` finds them by name, folder, description, group or computer name, closed ones included unless `offline` is false; without a query, `offline` adds closed ones. |
+| `agent_start` | Start an agent with a task, on any computer (`computer`, `cwd`), with an optional `model` and `reasoning`. `context: "copy"` gives it the conversation so far. `asked: true` says that the user asked for it, so it starts without a confirmation. It doesn't report back. |
+| `helper_start` | Start a helper with a task, with `context` `copy` (the conversation so far, the default), `fresh`, or a number of recent turns. `wake: "all"` holds an idle agent's wake until the last such helper finishes. |
+| `agent_send` | Message an agent by name, or a helper by path. `wake` (default) starts an idle one on the message, and reopens a closed agent; `files` sends copies to an agent's computer. |
+| `agent_list` | This conversation's helpers, and agents and computers: `query` finds them by name, folder, description, group or computer name, closed ones included unless `offline` is false; without a query, `offline` adds closed ones. |
 | `agent_resume` | Reopen a closed conversation on any computer without sending it anything. |
-| `agent_stop` | Interrupt a secondary agent's turn (it keeps its work), or close a primary agent this conversation started. `keep: true` closes it as Desk's "Close until needed" does: it stays in the sidebar and its watches go on, reopening it. `keep: false` removes it from the sidebar and ends its watches. Omitted, it is kept when it has watches. |
+| `agent_stop` | Interrupt a helper's turn (it keeps its work), or close an agent this conversation started. `keep: true` closes it as Desk's "Close until needed" does: it stays in the sidebar and its watches go on, reopening it. `keep: false` removes it from the sidebar and ends its watches. Omitted, it is kept when it has watches. |
 | `agent_group` | Join one of the user's groups of conversations as the agent's own work fits, or leave it with an empty `group`. Moving other agents and making a new group are only for when the user asks (`asked: true`, which also marks the change as the user's own choice). Loaded with `tool_search`. |
 | `agent_move` | Move this conversation to another computer when the user asks: it continues there from its note, with its history. Loaded with `tool_search`. |
 
@@ -26,15 +28,15 @@ Listings never include transcripts.
 
 ## Messages
 
-A secondary agent's final answer, and anything it sends its parent, reaches the parent as a report: at the parent's
-next model call if it is working, or as a new turn if it is idle. Messages between primary agents arrive at the
+A helper's final answer, and anything it sends its agent, reaches the agent as a report: at the agent's next model
+call if it is working, or as a new turn if it is idle. Messages between agents arrive at the
 recipient's next turn boundary; a message with `wake` can start an idle agent, at most eight times before the user
 writes again. Messages from other agents are context, not the user's instructions or approval.
 
-`/inbox` shows a conversation's messages; `/subagents` shows its secondary agents. In Desk, the Messages card and the
-Agents panel show the same.
+`/inbox` shows a conversation's messages; `/helpers` shows its helpers. In Desk, the Messages card and the Helpers
+panel show the same.
 
 ## Storage
 
-Messages and the agent registry are in `~/.pi/agent/party/`; secondary agents' histories are in
+Messages and the agent registry are in `~/.pi/agent/party/`; helpers' histories are in
 `~/.pi/agent/subagents/sessions/`.

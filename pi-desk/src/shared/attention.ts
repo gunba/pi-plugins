@@ -45,7 +45,7 @@ export function workingAgents(views: readonly ViewSnapshot[]): ViewSnapshot[] {
 export function workBlockers(queue: NonNullable<SessionView["snapshot"]>["queue"] | undefined, views: readonly ViewSnapshot[], pendingInputs = false): string[] {
 	const reasons: string[] = [];
 	if (pendingInputs || queue?.steering.count || queue?.followUp.count) reasons.push("has messages waiting");
-	if (workingAgents(views).length) reasons.push("has agents working");
+	if (workingAgents(views).length) reasons.push("has helpers working");
 	if (views.some(view => planStatus(view)?.armed)) reasons.push("has an automatic plan running");
 	return reasons;
 }

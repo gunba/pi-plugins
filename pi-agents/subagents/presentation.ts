@@ -20,7 +20,7 @@ export class SubagentPresentation {
 		this.remote = remote; this.runtime = runtime; this.parent = parent; this.permissions = permissions;
 	}
 	private check(): void {
-		if (!this.active) throw new Error("This subagent view belongs to a previous session.");
+		if (!this.active) throw new Error("This view belongs to a previous session.");
 	}
 	private async text(title: string, value = "", multiline = false): Promise<string | undefined> {
 		const answer = await this.remote.request({ kind: multiline ? "editor" : "input", title, value },
@@ -29,7 +29,7 @@ export class SubagentPresentation {
 		return answer?.kind === "freeform" ? answer.text : undefined;
 	}
 	private async launch(context: "fresh" | "fork"): Promise<void> {
-		const prompt = await this.text(context === "fork" ? "Task for a forked agent" : "Task for a new agent", "", true);
+		const prompt = await this.text(context === "fork" ? "Task for a helper that knows this conversation" : "Task for a new helper", "", true);
 		if (!prompt?.trim()) return;
 		const result = await this.runtime.start({
 			context, description: prompt.trim().split("\n")[0]!.slice(0, 80), prompt,
@@ -56,7 +56,7 @@ export class SubagentPresentation {
 	}
 	open(id?: string): void {
 		this.check();
-		if (id && !this.runtime.snapshot().some(child => child.id === id)) throw new Error("Unknown subagent.");
+		if (id && !this.runtime.snapshot().some(child => child.id === id)) throw new Error("Unknown helper.");
 		this.opened = id;
 		this.refresh();
 		this.remote.open(id ? `agent:${id}` : "subagents");
@@ -84,14 +84,14 @@ export class SubagentPresentation {
 			if (child.canSteer) add({ id: "steer", label: "Steer", input: "message", delivery: "steer" }, value => message(value, false));
 			if (child.mode === "continuable") add({ id: "followup", label: active ? "Follow up" : "Send", input: "message", delivery: "followUp" }, value => message(value, true));
 		}
-		if (child.canStop) add({ id: "stop", label: "Stop agent", destructive: true }, () => this.runtime.interrupt(this.runtime.rootAuthority, child.id));
+		if (child.canStop) add({ id: "stop", label: "Stop helper", destructive: true }, () => this.runtime.interrupt(this.runtime.rootAuthority, child.id));
 		const data: UiConversation = {
 			transcript: this.transcripts.get(child.id)?.id, scope: child.id,
 			active, queued: child.queued ?? 0, status: child.state, activity: active ? child.activity?.slice(0, 300) : undefined,
 			subtitle: `${child.model} · ${child.thinkingLevel} · depth ${child.depth}`,
 			error: (child.errorMessage ?? child.diagnosticReason)?.slice(0, 2000),
 			fields: [
-				{ label: "Agent", value: child.id },
+				{ label: "Helper", value: child.id },
 				{ label: "Model", value: child.model },
 				{ label: "Thinking", value: child.thinkingLevel },
 				{ label: "Queued tasks", value: String(child.queued ?? 0) },
@@ -119,9 +119,9 @@ export class SubagentPresentation {
 		}
 		for (const child of shown) this.child(child);
 		// Agent activity changes the history view revision frequently. Keep settings separate so saves do not race it.
-		this.publish("agent-limit", { kind: "details", surface: "settings", title: "Agent limit", data: { controls: [{
-			kind: "text", label: "Live agent limit", value: String(this.runtime.maxActive), action: { id: "limit", label: "Save agent limit" },
-			help: `Default ${DEFAULT_MAX_ACTIVE}. Shared by all secondary agents and descendants in this conversation. Changes apply immediately; lowering it does not stop existing agents. More agents use more memory and provider quota.`,
+		this.publish("agent-limit", { kind: "details", surface: "settings", title: "Helper limit", data: { controls: [{
+			kind: "text", label: "Helpers at once", value: String(this.runtime.maxActive), action: { id: "limit", label: "Save helper limit" },
+			help: `Default ${DEFAULT_MAX_ACTIVE}. Shared by all of this conversation's helpers and theirs. Changes apply immediately; lowering it does not stop running helpers. More helpers use more memory and provider quota.`,
 		}] } }, { limit: value => {
 			this.check();
 			this.runtime.setMaxActive(parseActiveLimit(value));
@@ -137,22 +137,22 @@ export class SubagentPresentation {
 			return { id, label, destructive };
 		};
 		const controls = [
-			action("launch", "New agent", () => this.launch("fresh")),
-			action("fork", "Fork conversation", () => this.launch("fork")),
+			action("launch", "New helper", () => this.launch("fresh")),
+			action("fork", "New helper with this conversation", () => this.launch("fork")),
 			action("launch-settings", "Launch settings", () => this.settings()),
 			action("refresh", "Refresh", () => {}),
 		];
 		const permission = this.permissions.status();
 		controls.push(permission === "allowed"
-			? action("revoke", "Revoke model overrides", () => this.permissions.revoke(), true)
-			: action("allow", "Allow model overrides…", () => this.permissions.allow()));
+			? action("revoke", "Keep helpers on this model", () => this.permissions.revoke(), true)
+			: action("allow", "Let helpers use other models…", () => this.permissions.allow()));
 		const details: UiDetails = {
-			summary: `${children.length} agents · ${children.filter(child => ["running", "waiting"].includes(child.state)).length} active`,
+			summary: `${children.length} helpers · ${children.filter(child => ["running", "waiting"].includes(child.state)).length} active`,
 			fields: [
-				{ label: "Live agent slots", value: `${this.runtime.activeSlots} / ${this.runtime.maxActive}` },
+				{ label: "Running now", value: `${this.runtime.activeSlots} / ${this.runtime.maxActive}` },
 				{ label: "Launch model", value: this.model ?? "Inherit parent" },
 				{ label: "Launch thinking", value: this.thinking ?? "Inherit parent" },
-				{ label: "Model override permission", value: permission },
+				{ label: "Other models", value: permission },
 			], items: children.filter(child => !live(child)).map(child => ({
 				id: child.id, title: child.label, status: child.state,
 				subtitle: `${child.model} · ${child.thinkingLevel} · depth ${child.depth}`,
@@ -160,7 +160,7 @@ export class SubagentPresentation {
 			})),
 
 		};
-		const view = { kind: "details", title: "Subagents", data: details as UiValue, actions: controls };
+		const view = { kind: "details", title: "Helpers", data: details as UiValue, actions: controls };
 		this.publish("subagents", view, callbacks);
 	}
 	close(): void {

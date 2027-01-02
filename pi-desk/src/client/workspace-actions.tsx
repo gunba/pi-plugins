@@ -13,7 +13,7 @@ export function WorkspaceActions({ view, invoke, disabled }: {
 	return <div className="workspace-actions">
 		{primary && <button className="quiet-action workspace-primary" disabled={disabled} onClick={() => invoke(primary)}>
 			<Icon name={kind === "messages" ? "chat" : "plus"} />{primary.label}</button>}
-		{settings && <button className="icon-button" title="Agent launch settings" aria-label="Agent launch settings" disabled={disabled}
+		{settings && <button className="icon-button" title="How helpers start" aria-label="How helpers start" disabled={disabled}
 			onClick={() => invoke(settings)}><Icon name="sliders" /></button>}
 		<ActionMenu actions={other} invoke={invoke} disabled={disabled} label={`${view.title} actions`} />
 	</div>;

@@ -42,7 +42,7 @@ test("new and forked conversation ids do not inherit an approval", async t => {
 	const fork = new ConversationModelPermissions(directory, "fork-id", { available: true, confirm: async () => false });
 	t.after(() => fork.dispose());
 	assert.equal(fork.status(), "ask");
-	await assert.rejects(fork.authorize(selection), /The user declined/);
+	await assert.rejects(fork.authorize(selection), /Jordan declined/);
 	assert.equal(permissions.status(), "allowed");
 });
 
@@ -50,15 +50,15 @@ test("denial does not nag; a later explicit user permission command can reopen a
 	let allowed = false, prompts = 0;
 	const { permissions } = permissionsHarness(t, async () => { prompts++; return allowed; });
 	// The agent is told the user said no, not that approval is missing.
-	await assert.rejects(permissions.authorize(selection), /The user declined/);
-	await assert.rejects(permissions.authorize(selection), /The user declined/);
+	await assert.rejects(permissions.authorize(selection), /Jordan declined/);
+	await assert.rejects(permissions.authorize(selection), /Jordan declined/);
 	assert.equal(prompts, 1);
 	allowed = true;
 	await permissions.allow();
 	assert.equal(prompts, 2);
 	await permissions.authorize(selection);
 	permissions.revoke();
-	await assert.rejects(permissions.authorize(selection), /The user declined/);
+	await assert.rejects(permissions.authorize(selection), /Jordan declined/);
 	assert.equal(prompts, 2);
 });
 
@@ -66,7 +66,7 @@ test("noninteractive operation cannot grant permission", async t => {
 	const { directory } = permissionsHarness(t, async () => true);
 	const headless = new ConversationModelPermissions(directory, "headless", { available: false, confirm: async () => true });
 	t.after(() => headless.dispose());
-	await assert.rejects(headless.authorize(selection), /user approval/);
+	await assert.rejects(headless.authorize(selection), /Jordan.s approval/);
 	assert.equal(headless.status(), "ask");
 });
 
@@ -92,7 +92,7 @@ test("a revocation from another root instance wins over an outstanding approval"
 	t.after(() => other.dispose());
 	other.revoke();
 	answer.resolve(true);
-	await assert.rejects(pending, /changed while approval/);
+	await assert.rejects(pending, /changed while the question/);
 	assert.equal(permissions.status(), "denied");
 });
 
@@ -104,8 +104,8 @@ function request(harness, overrides = {}) {
 test("runtime rejects every override without a permission host before creating a child", async t => {
 	const h = createHarness(); t.after(() => h.cleanup());
 	h.host.resolveModel = ref => ({ ...capable, ...ref });
-	await assert.rejects(h.runtime.start(request(h, { model: "test/small" })), /user approval/);
-	await assert.rejects(h.runtime.start(request(h, { thinkingLevel: "low" })), /user approval/);
+	await assert.rejects(h.runtime.start(request(h, { model: "test/small" })), /Jordan.s approval/);
+	await assert.rejects(h.runtime.start(request(h, { thinkingLevel: "low" })), /Jordan.s approval/);
 	assert.equal(h.factory.opens.length, 0);
 	assert.deepEqual(readdirSync(h.childSessions), []);
 	await h.runtime.start(request(h));
@@ -169,7 +169,7 @@ test("tool definitions pass model and effort to the same runtime gate for root a
 		const received = [];
 		const runtime = { start: async request => { received.push(request); return { kind: "continuable", subagentId: "child" }; }, agentPath: () => "/root/test" };
 		const tools = createSubagentToolDefinitions(runtime, { getAuthority: () => ({}) }, mode);
-		const tool = tools.find(t => t.name === "agent_start");
+		const tool = tools.find(t => t.name === "helper_start");
 		assert.ok(tool);
 		for (const context of [undefined, "copy", "fresh", "2"]) {
 			const result = await tool.execute("call", { name: "Test", task: "task", context, model: "test/small", reasoning: "low" }, undefined, () => {},

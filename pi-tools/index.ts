@@ -15,7 +15,8 @@ const OBJECT = Type.Record(Type.String(), Type.Unknown());
 /** Operations whose data isn't their text; the agent, plan, watch and conversation-search tools give programs their text. */
 const OUTPUTS: Record<string, TSchema> = {
   agent_start: Type.Union([Type.Object({ agent: Type.String(), id: Type.String(), warning: Type.Optional(Type.String()) }),
-    Type.Object({ declined: Type.Literal(true), note: Type.String() })]), agent_move: OBJECT, agent_group: OBJECT,
+    Type.Object({ declined: Type.Literal(true), note: Type.String() })]),
+  helper_start: Type.Object({ agent: Type.String(), id: Type.String() }), agent_move: OBJECT, agent_group: OBJECT,
   ask_user: Type.Object({ response: Type.Unknown(), cancelled: Type.Boolean(), pending: Type.Optional(Type.String()), withdrawn: Type.Optional(Type.Boolean()),
     note: Type.Optional(Type.String()) }),
   show: OBJECT, dashboard: OBJECT,
@@ -90,11 +91,12 @@ const INTROS: Record<string, string> = {
   dashboard: "Any page you serve on this computer for Jordan: Desk runs it, and he opens, starts and stops it there.",
   create_plan: "Before multi-step work: state the objective and steps; a step's detail comes back when you reach it.",
   update_plan: "As you work: mark steps done or change them; pause, resume, complete or block the plan.",
-  agent_start: "Only when Jordan asks: start a helper that reports back, or (primary) a new Desk conversation.",
+  agent_start: "When Jordan asks for an agent (asked: true): a conversation of its own in Desk that he talks to.",
+  helper_start: "Only when Jordan asks for helpers (subagents): one does part of your work and reports back.",
   agent_send: "Message any agent on Jordan's computers, or reply to one; its replies come back to you.",
   email: "Email Jordan, and only him: a job's results he wants by email, or what he asks for. Markdown body.",
   agent_list: "Find agents and computers by name or folder, and check on your helpers.",
-  agent_stop: "Interrupt a helper's turn, or close a primary you started (keep: stays listed, watches go on).",
+  agent_stop: "Interrupt a helper's turn, or close an agent you started (keep: stays listed, watches go on).",
   agent_resume: "Reopen a closed conversation without sending it anything, e.g. when Jordan asks to resume one.",
   agent_move: "Only when Jordan asks: move this conversation to another of his computers.",
   agent_group: "Join one of the user's groups of conversations as your work fits, or leave it with an empty group; other agents or a new group only when Jordan asks (asked: true)",
@@ -319,7 +321,7 @@ async function readWhole(ctx: ExtensionToolContext, params: unknown, options: Pa
  * a request agent_start sends after approval expires by itself (pi-agents/operations.ts).
  */
 const CALL_LIMIT_MS = 5 * 60_000;
-const UNLIMITED = new Set(["bash", "powershell", "watch", "ask_user", "agent_start"]);
+const UNLIMITED = new Set(["bash", "powershell", "watch", "ask_user", "agent_start", "helper_start"]);
 /** After the limit, how long a stopped call gets to settle and report itself before the program moves on without it. */
 const STOP_GRACE_MS = 5_000;
 

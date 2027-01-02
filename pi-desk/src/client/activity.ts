@@ -64,7 +64,7 @@ export function backgroundWork(session: Parameters<typeof sessionActivity>[0] & 
 	if (!showsWake(activity)) return;
 	const running = activity !== "sleeping" && activity !== "closed";
 	const agents = running ? agentInventory(session.ui?.views ?? []).current : [];
-	if (agents.length) return { kind: "agents", label: agents.length === 1 ? "Agent working" : `${agents.length} agents working`,
+	if (agents.length) return { kind: "agents", label: agents.length === 1 ? "Helper working" : `${agents.length} helpers working`,
 		title: `Waiting on ${agents.map(view => view.title).join(", ")}` };
 	if (session.wakes) return { kind: "wake", label: wakeLabel(session.wakes),
 		title: `A watch wakes it ${localDateTime(session.wakes)}${session.state === "closed" ? "; Desk reopens it then" : ""}` };

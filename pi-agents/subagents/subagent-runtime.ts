@@ -37,7 +37,7 @@ export const LAUNCH_ENTRY = "pi-subagents/launch-v1";
 export const SETTLEMENT_ENTRY = "pi-subagents/settlement-v1";
 export const CONTROL_ENTRY = "pi-subagents/control-v1";
 /** The prompt that wakes an idle agent when reports from its own agents arrive (see wakeForReports). */
-const REPORTS_ARRIVED = "Reports from your agents arrived; they are above. Carry on with your task.";
+const REPORTS_ARRIVED = "Reports from your helpers arrived; they are above. Carry on with your task.";
 export const DESCRIPTOR_VERSION = 2;
 export const DEFAULT_MAX_DEPTH = 3;
 export { DEFAULT_MAX_ACTIVE } from "./limits.ts";
@@ -851,7 +851,7 @@ export function truncateForParent(
 }
 
 function abortError(): Error {
-	const error = new Error("subagent start was aborted before acceptance");
+	const error = new Error("helper start was aborted before acceptance");
 	error.name = "AbortError";
 	return error;
 }
@@ -1305,12 +1305,12 @@ export class SubagentRuntime {
 	}
 
 	async start(request: StartRequest): Promise<StartResult> {
-		if (this.closing) throw new Error("subagent runtime is shutting down");
+		if (this.closing) throw new Error("This conversation's helpers are shutting down.");
 		this.requireAdmission();
 		this.assertLive(request.parent.authority);
 		if (request.parent.authority.depth >= this.maxDepth)
 			throw new Error(`subagent depth limit ${this.maxDepth} reached`);
-		if (!request.parent.model) throw new Error("subagent requires an active parent model");
+		if (!request.parent.model) throw new Error("A helper needs this conversation to have a model.");
 		this.requireCapacity();
 		if (request.signal?.aborted) throw abortError();
 		const label = normalizeLabel(request.description);
@@ -1322,7 +1322,7 @@ export class SubagentRuntime {
 		if (request.model !== undefined) {
 			const separator = request.model.indexOf("/");
 			if (separator <= 0 || separator === request.model.length - 1 || /\s/.test(request.model))
-				throw new Error("subagent model must be an exact provider/model id");
+				throw new Error("A helper's model must be an exact provider/model id.");
 			const ref = { provider: request.model.slice(0, separator), id: request.model.slice(separator + 1) };
 			const selected = this.host.resolveModel(ref);
 			if (!selected) throw new Error(`subagent model is unavailable: ${request.model}`);
@@ -1337,9 +1337,9 @@ export class SubagentRuntime {
 		}
 		const selection: ModelSelection = { model: { provider: model.provider, id: model.id }, thinkingLevel };
 		if (hasOverride) {
-			if (!this.host.authorizeModelOverrides) throw new Error("Subagent model and thinking overrides need user approval for this conversation");
+			if (!this.host.authorizeModelOverrides) throw new Error("Choosing a helper's model or reasoning needs Jordan's approval in this conversation.");
 			await this.host.authorizeModelOverrides(selection, request.signal);
-			if (this.closing) throw new Error("subagent runtime is shutting down");
+			if (this.closing) throw new Error("This conversation's helpers are shutting down.");
 			this.assertLive(request.parent.authority);
 			this.requireCapacity();
 			if (request.signal?.aborted) throw abortError();
@@ -1427,7 +1427,7 @@ export class SubagentRuntime {
 			if (claimedFile) this.releaseFile(claimedFile);
 			throw error;
 		}
-		if (!record || !item) throw new Error("subagent acceptance did not produce a durable record");
+		if (!record || !item) throw new Error("Starting the helper did not produce a durable record.");
 		this.emit();
 
 		if (request.runInBackground) {
@@ -1466,7 +1466,7 @@ export class SubagentRuntime {
 		delivery?: "boundary",
 	): QueueItem {
 		if (source !== "maintenance") this.requireAdmission();
-		if (this.closingChildren.has(record.descriptor.childSessionId)) throw Error("The subagent is closing.");
+		if (this.closingChildren.has(record.descriptor.childSessionId)) throw Error("The helper is closing.");
 		const queued = record.queue.find((item) => item.messageId === messageId);
 		if (queued) return queued;
 		const item: QueueItem = {
@@ -1501,7 +1501,7 @@ export class SubagentRuntime {
 
 	sendMessage(caller: Authority, target: string, message: string): string {
 		this.requireAdmission();
-		if (this.closing) throw new Error("subagent runtime is shutting down");
+		if (this.closing) throw new Error("This conversation's helpers are shutting down.");
 		const recipientId = this.resolveTarget(caller, target);
 		const content = normalizePrompt(message);
 		const sender = this.records.get(caller.sessionId);
@@ -1521,11 +1521,11 @@ export class SubagentRuntime {
 	}
 
 	followupTask(caller: Authority, target: string, message: string): string {
-		if (this.closing) throw new Error("subagent runtime is shutting down");
+		if (this.closing) throw new Error("This conversation's helpers are shutting down.");
 		const childId = this.resolveTarget(caller, target);
 		if (childId === this.host.rootSessionId) throw Error("The root conversation can't be given work; send it a report with agent_send and wake: false.");
 		const record = this.records.get(childId)!;
-		if (record.descriptor.mode !== "continuable") throw Error(`subagent "${childId}" is not resumable`);
+		if (record.descriptor.mode !== "continuable") throw Error(`helper "${childId}" is not resumable`);
 		const item = this.accept(record, normalizePrompt(message), "followup", randomUUID(), "boundary");
 		this.setParked(record, false);
 		if (record.activation?.driver.isRunning) this.stageFollowups(record);
@@ -1707,7 +1707,7 @@ export class SubagentRuntime {
 
 	private requireCapacity(): void {
 		if (this.activeCount() >= this.maxActive)
-			throw new Error(`root-wide subagent limit ${this.maxActive} reached; wait for active children or initialization cleanup to finish`);
+			throw new Error(`This conversation's limit of helpers at once (${this.maxActive}) is reached; wait for one to finish.`);
 	}
 
 	private startPump(record: ChildRecord): void {
@@ -1774,7 +1774,7 @@ export class SubagentRuntime {
 
 	private async ensureActivation(record: ChildRecord): Promise<Activation> {
 		if (record.disposing) await record.disposing;
-		if (this.closing) throw new Error("subagent runtime is shutting down");
+		if (this.closing) throw new Error("This conversation's helpers are shutting down.");
 		if (record.activation) return record.activation;
 		const authority = this.issueAuthority(
 			record.descriptor.childSessionId,
@@ -1824,7 +1824,7 @@ export class SubagentRuntime {
 			if (this.closing) {
 				await driver.dispose();
 				this.authorities.delete(authority.sessionId);
-				throw new Error("subagent runtime shut down while opening a child activation");
+				throw new Error("The helpers shut down while one was opening.");
 			}
 			const activation: Activation = { authority, driver, interrupted: false };
 			activation.unsubscribeTranscript = driver.subscribeTranscript?.(event => {
@@ -2267,7 +2267,7 @@ export class SubagentRuntime {
 	}
 
 	private requireAdmission(): void {
-		if (this.host.isSuspended?.()) throw new Error("The subagent runtime is held for maintenance.");
+		if (this.host.isSuspended?.()) throw new Error("Helpers are held for maintenance.");
 	}
 
 	async shutdown(): Promise<void> {

@@ -105,7 +105,7 @@ export default function party(pi: ExtensionAPI): void {
 		const state = peer.heartbeat <= Date.now() - LEASE_MS ? "offline" : peer.state;
 		const resumable = state === "offline" && !resumeBlocker(peer);
 		// A managed child's parent owns its turns; messages arrive during the next one and never start it.
-		const delivery = peer.kind === "child" ? { ...partyDelivery(peer, false, state), deliveryReason: "Managed child agent: messages arrive during its next turn." }
+		const delivery = peer.kind === "child" ? { ...partyDelivery(peer, false, state), deliveryReason: "Another agent's helper: messages arrive during its next turn." }
 			: resumable ? { delivery: "reopen on wake", wakeable: true, deliveryReason: "Closed. agent_send with wake reopens it and it starts on your message; with wake=false the message waits until it is next opened. agent_resume reopens it without a message." }
 			: partyDelivery(peer, !!peer.delivery && state !== "offline", state);
 		return {
@@ -431,8 +431,9 @@ export default function party(pi: ExtensionAPI): void {
 	const primary: PrimaryAgents = {
 		async start(request, toolCallId, abort, context) {
 			actor("start agents");
-			if (!context.hasUI) throw Error("Starting a primary agent needs Jordan's approval in Pi's interface.");
+			if (!request.asked && !context.hasUI) throw Error("Starting an agent needs Jordan's approval in Pi's interface.");
 			const approve = async (detail: string) => {
+				if (request.asked) return true;
 				const approved = await context.ui.confirm("Start agent", detail, { signal: abort });
 				// confirm() reports a stopped turn and Jordan's refusal alike; the agent must not tell him he refused.
 				if (abort?.aborted) throw Error("Starting the agent was cancelled: the turn stopped before Jordan answered.");

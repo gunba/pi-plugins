@@ -16,7 +16,7 @@ export type WorkSnapshot = ReadonlyArray<readonly [WorkSectionId, Readonly<WorkS
 export const SECTION_ORDER: readonly WorkSectionId[] = ["plan", "subagents", "messages"];
 export const SECTION_LABELS: Record<WorkSectionId, string> = {
 	plan: "Plan",
-	subagents: "Subagents", messages: "Messages",
+	subagents: "Helpers", messages: "Messages",
 };
 
 /** Data is never interpreted as terminal control sequences. Persistence is untouched. */

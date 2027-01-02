@@ -302,7 +302,7 @@ test("party messages reach an SDK child at its next turn without starting one", 
 	assert.ok(h.observations.slice(before).some(item => item.peerMessageSeen), "queued direct message reaches the next native SDK child turn");
 	assert.equal(h.requests.length, 0);
 });
-test("a primary agent Jordan declines says he declined; a turn stopped while he was asked says it was cancelled", { timeout: 25000 }, async (t) => {
+test("an agent Jordan declines says he declined; a turn stopped while he was asked says it was cancelled", { timeout: 25000 }, async (t) => {
 	// A program saw only {approved: false} and told Jordan that Desk hadn't approved the launch he had refused.
 	const h = await integration(t, { party: true });
 	const agents = primaryAgents(h.rootSession.sessionId);

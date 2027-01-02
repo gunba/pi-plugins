@@ -29,7 +29,7 @@ test('the host SDK loads every bundled extension and Codex Wire', async t => {
   assert.deepEqual(result.errors, []);
   assert.equal(result.extensions.length, paths.length);
   assert.ok(result.extensions.some(extension => extension.commands.has('codex-wire')));
-  for (const name of ['agent_start', 'agent_send', 'agent_list', 'agent_stop', 'agent_move', 'watch'])
+  for (const name of ['agent_start', 'helper_start', 'agent_send', 'agent_list', 'agent_stop', 'agent_move', 'watch'])
     assert.equal(result.extensions.filter(extension => extension.tools.has(name)).length, 1, name);
   assert.ok(result.extensions.every(extension => !extension.tools.has('subagent') && !extension.tools.has('subagent_fork') && !extension.tools.has('report')));
   for (const removed of ['spawn_agent', 'send_message', 'followup_task', 'interrupt_agent', 'list_agents', 'wait_agent', 'agent_create', 'agent_fork', 'agent_discover', 'agent_close', 'agent_profile', 'agent_delivery', 'agent_inbox', 'exec_command', 'write_stdin', 'view_image', 'image_gen'])

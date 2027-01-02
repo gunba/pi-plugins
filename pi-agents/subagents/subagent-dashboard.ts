@@ -137,7 +137,7 @@ export function activitySummary(agents: RuntimeChildSnapshot[]): string {
 	if (waiting) parts.push(`${waiting} waiting`);
 	if (ready) parts.push(`${ready} ready`);
 	if (attention) parts.push(`${attention} need attention`);
-	return `Subagents: ${parts.join(" · ")}  —  /subagents`;
+	return `Helpers: ${parts.join(" · ")}  —  /helpers`;
 }
 
 export class SubagentDashboard implements Component {
@@ -291,7 +291,7 @@ export class SubagentDashboard implements Component {
 					? ` Search: ${this.filter || this.theme.fg("dim", "type an id, label, state, or model")}`
 					: this.theme.fg(
 							"dim",
-							" ↑↓/jk agents · / search · PgUp/PgDn transcript · m new task · x interrupt · Esc close",
+							" ↑↓/jk helpers · / search · PgUp/PgDn transcript · m new task · x interrupt · Esc close",
 						),
 				safeWidth,
 				color,
@@ -304,7 +304,7 @@ export class SubagentDashboard implements Component {
 				boxedLine(
 					this.theme.fg(
 						"warning",
-						this.filter ? ` No matches for ${JSON.stringify(this.filter)}` : " No subagents",
+						this.filter ? ` No matches for ${JSON.stringify(this.filter)}` : " No helpers",
 					),
 					safeWidth,
 					color,
@@ -379,7 +379,7 @@ export class SubagentDashboard implements Component {
 			);
 		}
 		const detailHeight = Math.max(0, height - listHeight - 1);
-		lines.push(borderLine(width, "├", "─", "┤", color, " selected agent "));
+		lines.push(borderLine(width, "├", "─", "┤", color, " selected helper "));
 		const details = this.detailLines(selected, detailHeight, width - 2);
 		for (let index = 0; index < detailHeight; index++)
 			lines.push(boxedLine(details[index] ?? "", width, color));
@@ -404,7 +404,7 @@ export class SubagentDashboard implements Component {
 		maxRows: number,
 		width: number,
 	): string[] {
-		if (!selected) return [this.theme.fg("dim", "Select an agent to inspect it")];
+		if (!selected) return [this.theme.fg("dim", "Select a helper to inspect it")];
 		const agent = selected.agent;
 		const duration = formatAge(
 			agent.activeDurationMs ?? Math.max(0, (agent.finishedAt ?? Date.now()) - agent.createdAt),

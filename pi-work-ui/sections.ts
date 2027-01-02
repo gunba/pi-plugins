@@ -37,7 +37,7 @@ export function subagentWorkSection(agents: readonly AgentState[]): WorkSection 
 	const ready = agents.filter((agent) => agent.state === "settled");
 	const current = attention[0] ?? waiting[0] ?? running[0];
 	return {
-		label: "Subagents",
+		label: "Helpers",
 		status: [
 			...(attention.length ? [`! ${attention.length} attention`] : []),
 			`${running.length} running`,
@@ -47,7 +47,7 @@ export function subagentWorkSection(agents: readonly AgentState[]): WorkSection 
 		summary: current ? `${current.label}${current.activity ? `: ${current.activity}` : ""}` : undefined,
 		tone: attention.length ? "error" : waiting.length ? "warning" : running.length ? "accent" : "success",
 		detail: [
-			"/subagents opens the dashboard with transcripts, follow-up and interrupt actions.", "",
+			"/helpers opens the dashboard with transcripts, follow-up and interrupt actions.", "",
 			...agents.map((agent) => `${agent.label} · ${agent.state} · ${agent.id}${agent.activity ? `\n${agent.activity}` : ""}${agent.diagnosticReason ? `\nDiagnostic: ${agent.diagnosticReason}` : ""}${agent.errorMessage ? `\nError: ${agent.errorMessage}` : ""}`),
 		].join("\n\n"),
 	};

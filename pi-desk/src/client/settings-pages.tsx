@@ -201,7 +201,7 @@ function SpendGroup({ usage, allowances }: { usage: NonNullable<NonNullable<Sess
 		["Output", usage.costs.output, "spend-output"], ["Uncached input", usage.costs.input, "spend-input"]] as const : [];
 	const total = usage.cost || 1;
 	return <section className="settings-group">
-		<Row label="Spend"><span><b>{money(usage.cost)}</b> <span className="muted">at API prices, including compaction and child agents</span></span></Row>
+		<Row label="Spend"><span><b>{money(usage.cost)}</b> <span className="muted">at API prices, including compaction and helpers</span></span></Row>
 		{parts.length > 0 && <Row label="">
 			<div className="spend-split">
 				<div className="spend-bar">{parts.map(([label, value, kind]) => <span key={label} className={kind} style={{ width: `${value / total * 100}%` }} title={`${label} ${money(value)}`} />)}</div>

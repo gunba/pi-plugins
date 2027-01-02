@@ -71,7 +71,8 @@ export interface SessionSnapshot {
 	toolDefaults?: { computer?: string[]; project?: string[]; resolved?: string[] };
 	extensions: { path: string; error?: string }[];
 	commands: import("./prompt-commands.ts").PromptCommandInfo[];
-	models: { id: string; provider: string; name: string }[];
+	/** upgrade: the "provider/id" that replaces it at no loss (host/model-upgrade.ts), given only in a computer's list for new conversations. */
+	models: { id: string; provider: string; name: string; upgrade?: string }[];
 	/** Messages waiting in Pi. `files` lists, per message, the attached files its preview leaves out. */
 	queue: { steering: QueueGroup; followUp: QueueGroup };
 	/** `estimated` when no provider-reported usage applies and the tokens are counted from characters. */
@@ -132,7 +133,7 @@ export interface ChatMessage {
 	feedback?: import("./feedback.ts").Feedback;
 	links?: { target: string; file: FileReference }[];
 	/** detail: what happened, beside the title (a watch's event). */
-	notice?: { kind: "party" | "process" | "work" | "agent" | "schedule" | "compaction" | "watch" | "learn"; title: string; detail?: string; queuedAt?: number; dueAt?: number };
+	notice?: { kind: "party" | "process" | "work" | "agent" | "schedule" | "compaction" | "watch" | "learn" | "model"; title: string; detail?: string; queuedAt?: number; dueAt?: number };
 	/** A saved summary that replaced earlier context: compaction, an encrypted Codex checkpoint, a model handoff or an abandoned branch. */
 	summary?: { kind: "compaction" | "checkpoint" | "handoff" | "branch"; tokensBefore?: number; cost?: number; model?: string };
 }

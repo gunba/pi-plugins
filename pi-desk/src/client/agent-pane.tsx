@@ -46,7 +46,7 @@ export function AgentPane({ session, context, views, history, focused, choose, c
 	const manage = async (action: UiAction) => {
 		if (!historyView || !session.ui || !connected || historyView.working) return;
 		if (action.destructive && !await confirmation.request({ title: `${action.label}?`, context, accept: action.label,
-			body: <p>Changes this conversation's agent launch settings. Existing agents keep their saved settings.</p> })) return;
+			body: <p>Changes how this conversation's helpers start. Existing helpers keep their saved settings.</p> })) return;
 		const { historyView: view, connected: online, generation } = latest.current;
 		if (!view || !online || !generation || view.working || !view.actions?.some(item => item.id === action.id)) return;
 		try { await api(`/sessions/${session.key}/command`, { id: crypto.randomUUID(), generation,
@@ -81,20 +81,20 @@ export function AgentPane({ session, context, views, history, focused, choose, c
 	if (focused) return <div className="agent-pane" ref={pane}>
 		{selected && session.ui ? <AgentConversation key={`${selected.id}:${session.ui.generation}`} session={session} context={context} view={selected}
 			connected={connected} epoch={epoch} messages={messages} onLatest={onLatest} renderMessage={renderMessage} answer={answer} back={() => choose("")} openView={openView} />
-			: <><header className="agent-conversation-heading"><button type="button" className="agent-back" onClick={() => choose("")}>← Agents</button></header>
-				<p className="muted">{loading ? "Opening its conversation…" : "This agent's conversation isn't available."}</p></>}
+			: <><header className="agent-conversation-heading"><button type="button" className="agent-back" onClick={() => choose("")}>← Helpers</button></header>
+				<p className="muted">{loading ? "Opening its conversation…" : "This helper's conversation isn't available."}</p></>}
 		{confirmation.dialog}
 	</div>;
 	return <div className="agent-pane" ref={pane}>
 		<div className="agent-toolbar">
-			{working.length + previous.length > 12 && <input aria-label="Find an agent" placeholder="Find an agent" value={search} onChange={event => setSearch(event.target.value)} />}
+			{working.length + previous.length > 12 && <input aria-label="Find a helper" placeholder="Find a helper" value={search} onChange={event => setSearch(event.target.value)} />}
 			{historyView && <WorkspaceActions view={historyView} disabled={!connected || !!historyView.working} invoke={action => void manage(action)} />}
 		</div>
 		<div className="agent-lists">
-			<AgentList rows={working.filter(matches)} label="Working" empty={search ? "No working agents match." : "No agents are working."} open={row => void open(row)} activity />
+			<AgentList rows={working.filter(matches)} label="Working" empty={search ? "No working helpers match." : "No helpers are working."} open={row => void open(row)} activity />
 			{previous.length > 0 && <>
 				<h3 className="agent-section">Finished</h3>
-				<AgentList rows={previous.filter(matches)} label="Finished" empty="No finished agents match." open={row => void open(row)} />
+				<AgentList rows={previous.filter(matches)} label="Finished" empty="No finished helpers match." open={row => void open(row)} />
 			</>}
 		</div>
 		{confirmation.dialog}
@@ -169,11 +169,11 @@ function AgentConversation({ session, context, view, connected, epoch, messages,
 		const action = mode === "followUp" ? followup ?? primary : primary;
 		if (!action || disabled || inFlight.current || !draft.trim() || !session.activation) return;
 		if (receipt && !await confirmation.request({ title: "Send as a new message?", context: `${context} · ${view.title}`, accept: "Send new message",
-			body: <><p>The earlier delivery is not confirmed. Check this agent's transcript before sending again.</p><pre className="confirmation-preview">{draft.slice(0, 2000)}</pre></> })) return;
+			body: <><p>The earlier delivery is not confirmed. Check this helper's transcript before sending again.</p><pre className="confirmation-preview">{draft.slice(0, 2000)}</pre></> })) return;
 		if (!live.current || inFlight.current) return;
 		const current = currentView.current;
 		if (!current.actions?.some(candidate => candidate.id === action.id && candidate.input === "message")) {
-			reportDeskError("This agent's controls changed. Check its current state before sending."); return;
+			reportDeskError("This helper's controls changed. Check its current state before sending."); return;
 		}
 		const operation: Receipt = { id: crypto.randomUUID(), activation: session.activation, generation: session.ui!.generation,
 			command: { kind: "action", view: view.id, revision: current.revision, action: action.id, value: draft } };
@@ -183,21 +183,21 @@ function AgentConversation({ session, context, view, connected, epoch, messages,
 	const control = async (action: UiAction) => {
 		if (disabled) return;
 		if (action.destructive && !await confirmation.request({ title: `${action.label}?`, context: `${context} · ${view.title}`, accept: action.label,
-			body: <p>Stops this agent's current work. Other agents keep running. Queued tasks stay saved.</p> })) return;
+			body: <p>Stops this helper's current work. Other helpers keep running. Queued tasks stay saved.</p> })) return;
 		if (!live.current) return;
 		const current = currentView.current;
-		if (!current.actions?.some(candidate => candidate.id === action.id)) { reportDeskError("This agent's controls changed."); return; }
+		if (!current.actions?.some(candidate => candidate.id === action.id)) { reportDeskError("This helper's controls changed."); return; }
 		try { await api(`/sessions/${session.key}/command`, { id: crypto.randomUUID(), generation: session.ui!.generation,
 			command: { kind: "action", view: view.id, revision: current.revision, action: action.id } }); }
 		catch (error) { if (live.current) reportDeskError(error); }
 	};
 	return <div className="agent-conversation">
-		<header className="agent-conversation-heading"><button type="button" className="agent-back" aria-label="All agents" title="All agents" onClick={back}>←</button>
+		<header className="agent-conversation-heading"><button type="button" className="agent-back" aria-label="All helpers" title="All helpers" onClick={back}>←</button>
 			<span className={`status-dot ${questions.length ? "waiting" : item.status}`} />
 			<h3 title={view.title}>{view.title}</h3>
 			<span className="agent-current-status">{questions.length ? "Needs input" : agentState(item.status)}{item.activity ? ` · ${item.activity}` : ""}</span>
 			<button type="button" className="quiet-action" aria-expanded={facts} onClick={() => setFacts(!facts)}>Details</button>
-			<ActionMenu actions={actions.filter(action => !action.input)} disabled={disabled} invoke={action => void control(action)} label="Agent controls" /></header>
+			<ActionMenu actions={actions.filter(action => !action.input)} disabled={disabled} invoke={action => void control(action)} label="Helper controls" /></header>
 		{facts && <div className="agent-facts"><p>{item.subtitle}</p>
 			<dl className="detail-fields">{item.fields?.map(field => <div key={field.label}><dt>{field.label}</dt><dd>{field.value}</dd></div>)}</dl>
 			{item.scope && <ViewPreviews views={session.ui!.views.filter(view => view.scope?.id === item.scope)} open={openView} />}
@@ -210,7 +210,7 @@ function AgentConversation({ session, context, view, connected, epoch, messages,
 		{source ? <TranscriptView key={source} session={session.key} source={source} generation={session.ui!.generation}
 			connected={connected && session.state === "ready"} epoch={epoch} messages={messages[transcriptKey(session.key, source)] ?? empty}
 			onLatest={onLatest} renderMessage={row => renderMessage(row, source)} latestRequest={latest} />
-			: <p className="muted">This agent has no available transcript.</p>}
+			: <p className="muted">This helper has no available transcript.</p>}
 		{receipt && <div className="agent-receipt" role="status">
 			<p>{sending ? "Confirming message admission…" : "Delivery is not confirmed. The draft is retained; check the transcript before sending again."}</p>
 			<button type="button" disabled={disabled || receipt.activation !== session.activation} onClick={() => void invoke(receipt)}>Check delivery</button>
@@ -222,7 +222,7 @@ function AgentConversation({ session, context, view, connected, epoch, messages,
 		</div>}
 		{(messaging.length > 0 || draft || receipt) && <form className="composer agent-composer"
 			onSubmit={event => { event.preventDefault(); void send(delivery); }}>
-			<textarea aria-label={`Message ${view.title}`} placeholder={primary ? `Message ${view.title}…` : "This agent cannot receive messages now"}
+			<textarea aria-label={`Message ${view.title}`} placeholder={primary ? `Message ${view.title}…` : "This helper cannot receive messages now"}
 				value={draft} disabled={sending} rows={2} maxLength={1_000_000} onChange={event => edit(event.target.value)}
 				onKeyDown={event => {
 					const action = composerKey({ key: event.key, altKey: event.altKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey,

@@ -43,7 +43,7 @@ An operation with no result after 5 minutes is stopped and returns `{error}`, so
 stalled connector, page or service call doesn't hold the turn until the user stops
 it; the program carries on. A call that ignores the stop gets 5 more seconds to
 report itself before the program moves on without it. Commands (`bash`,
-`powershell`), `watch`, `ask_user` and `agent_start` are exempt: commands have their
+`powershell`), `watch`, `ask_user`, `agent_start` and `helper_start` are exempt: commands have their
 own wait, and these can wait for the user's approval or answer (a start request sent
 after approval expires by itself). The program's own `timeout_ms` still applies.
 
@@ -60,9 +60,9 @@ budget's 40-line/3,000-byte excerpts remain in use.
   `running`, its watch's ID, and runs on in the background. Calls in `Promise.all` run at once.
 - The agent, plan, `watch` and memory operations give programs the text the model
   reads when it calls them directly; their full records are only for Desk's screens.
-  `agent_start` gives `{agent, id}`: the name or path to message it by, and the ID
-  tools such as the arenas find its session file by. When Jordan declines a primary
-  agent, it gives `{declined: true, note}`, the note saying he declined.
+  `agent_start` and `helper_start` give `{agent, id}`: the name or path to message it by,
+  and the ID tools such as the arenas find its session file by. When Jordan declines an
+  agent, `agent_start` gives `{declined: true, note}`, the note saying he declined.
 - `ask_user` exposes its response, cancellation state and question details.
 - `show` exposes its existing shown-file description.
 - A started watch's text begins `Watching as w3`; `watch({stop: "w3"})` stops it.

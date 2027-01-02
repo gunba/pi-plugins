@@ -65,7 +65,7 @@ export function receivedNotice(message: Record<string, unknown>): { notice?: Cha
 		}
 		return { notice: { kind: "work", title: "Work completed" }, content };
 	}
-	if (message.customType === "pi-subagents/notice") return { notice: { kind: "agent", title: "Agent update" }, content };
+	if (message.customType === "pi-subagents/notice") return { notice: { kind: "agent", title: "Helper update" }, content };
 	if (message.customType === "pi-watch/event") return watchNotice(message.details, content);
 	return { content };
 }

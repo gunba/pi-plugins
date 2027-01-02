@@ -34,6 +34,7 @@ import { answerCall } from "./voice.ts";
 import type { RemoteAccess } from "./relay-connector.ts";
 import { CatalogChanged, type SavedSessionIndex } from "./saved-sessions.ts";
 import { sessionRoute } from "./session-routes.ts";
+import { readPreferredModel } from "./model-upgrade.ts";
 import type { SignInChecks } from "./sign-in-checks.ts";
 import type { Teleport } from "./teleport.ts";
 import type { WatchService } from "./watches.ts";
@@ -134,7 +135,7 @@ export class HostApi {
 			if (process.env.PI_DESK_RUNTIME) void this.host.signInChecks?.()?.check();
 			return reply(await this.host.logins()!.snapshot());
 		}
-		if (url.pathname === "/api/models" && request.method === "GET") return reply({ models: await this.host.logins()!.availableModels() });
+		if (url.pathname === "/api/models" && request.method === "GET") return reply({ models: await this.host.logins()!.availableModels(readPreferredModel(this.core.directory)) });
 		if (url.pathname === "/api/logins/sign-out" && request.method === "POST") {
 			const snapshot = await this.host.logins()!.signOut(string(data.provider, 200));
 			this.host.signedOut?.();

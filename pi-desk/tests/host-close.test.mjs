@@ -107,7 +107,7 @@ test("a stopped helper with a message left in its queue doesn't hold its convers
 	assert.equal(atRest(stopped, 0), true);
 	assert.equal(waitsForUser(stopped), true);
 	const waiting = conversation({ active: true, queued: 1, status: "waiting" });
-	assert.deepEqual(restartBlockers(waiting, false), ["has agents working"]);
+	assert.deepEqual(restartBlockers(waiting, false), ["has helpers working"]);
 	assert.equal(atRest(waiting, 0), false);
 	assert.equal(waitsForUser(waiting), false);
 });

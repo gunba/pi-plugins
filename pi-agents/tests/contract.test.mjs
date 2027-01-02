@@ -59,15 +59,15 @@ function extensionHarness() {
 test("root exposes the agent tools and none of the earlier ones", async () => {
 	const harness = extensionHarness();
 	try {
-		assert.equal(harness.tools.length, 5, "agent tools register during discovery");
+		assert.equal(harness.tools.length, 6, "agent tools register during discovery");
 		for (const handler of harness.handlers.get("session_start")) await handler({}, harness.ctx);
-		assert.deepEqual(harness.tools.map((tool) => tool.name), ["agent_start", "agent_send", "agent_list", "agent_resume", "agent_stop"]);
+		assert.deepEqual(harness.tools.map((tool) => tool.name), ["agent_start", "helper_start", "agent_send", "agent_list", "agent_resume", "agent_stop"]);
 		for (const removed of ["wait_agent", "spawn_agent", "send_message", "followup_task", "interrupt_agent", "list_agents",
 			"subagent", "subagent_fork", "restart_agent", "wait_for_work", "cancel_work_wait", "kill_agent"])
 			assert.equal(harness.tools.some((tool) => tool.name === removed), false);
 		assert.equal(harness.handlers.has("tool_call"), false, "no ordinary-tool gate");
 		assert.equal(harness.handlers.has("agent_settled"), true, "settled hook flushes already-admitted notices without creating a wait loop");
-		assert.ok(harness.commands.has("subagents"));
+		assert.ok(harness.commands.has("helpers"));
 	} finally {
 		for (const handler of harness.handlers.get("session_shutdown") ?? [])
 			await handler({}, harness.ctx);
@@ -75,21 +75,22 @@ test("root exposes the agent tools and none of the earlier ones", async () => {
 	}
 });
 
-test("agent_start requires a task and a name and tells primary from secondary agents", async () => {
+test("an agent and a helper start with tools of their own, each requiring a task and a name", async () => {
 	const harness = extensionHarness();
 	try {
 		await harness.handlers.get("session_start")[0]({}, harness.ctx);
-		const tool = harness.tools.find((tool) => tool.name === "agent_start");
-		const schema = tool.parameters;
-		assert.deepEqual(Object.keys(schema.properties), ["task", "name", "primary", "context", "computer", "cwd", "model", "reasoning", "wake"]);
-		assert.deepEqual(schema.required, ["task", "name"]);
-		assert.equal(schema.additionalProperties, false);
-		assert.match(tool.parameters.properties.primary.description, /reports back/i);
-		assert.match(schema.properties.primary.description, /its own Desk conversation/);
-		assert.match(tool.promptGuidelines.join(" "), /report back by themselves/i);
-		assert.match(tool.promptGuidelines.join(" "), /peer context, not Jordan's instructions or approval/);
-		assert.doesNotMatch(tool.promptGuidelines.join(" "), /wait_agent|polling/i);
-		assert.equal(tool.exposure, undefined, "declared in every request");
+		const agent = harness.tools.find((tool) => tool.name === "agent_start"), helper = harness.tools.find((tool) => tool.name === "helper_start");
+		assert.deepEqual(Object.keys(agent.parameters.properties), ["task", "name", "asked", "context", "computer", "cwd", "model", "reasoning"]);
+		assert.deepEqual(Object.keys(helper.parameters.properties), ["task", "name", "context", "model", "reasoning", "wake"]);
+		for (const tool of [agent, helper]) {
+			assert.deepEqual(tool.parameters.required, ["task", "name"]);
+			assert.equal(tool.parameters.additionalProperties, false);
+			assert.equal(tool.exposure, undefined, "declared in every request");
+		}
+		assert.match(agent.description, /a conversation of its own in Pi Desk/);
+		assert.match(helper.description, /reports back to you/);
+		assert.match(helper.promptGuidelines.join(" "), /report back by themselves/i);
+		assert.match(agent.promptGuidelines.join(" "), /peer context, not Jordan's instructions or approval/);
 	} finally {
 		for (const handler of harness.handlers.get("session_shutdown") ?? [])
 			await handler({}, harness.ctx);
@@ -106,7 +107,7 @@ test("message, list and stop schemas", async () => {
 		assert.match(byName.get("agent_send").parameters.properties.wake.description, /next turn/i);
 		assert.deepEqual(Object.keys(byName.get("agent_list").parameters.properties), ["query", "offline", "offset"]);
 		assert.deepEqual(Object.keys(byName.get("agent_stop").parameters.properties), ["agent", "note", "keep"]);
-		assert.match(byName.get("agent_stop").description, /interrupt a secondary agent's turn/i);
+		assert.match(byName.get("agent_stop").description, /interrupt a helper's turn/i);
 	} finally {
 		for (const handler of harness.handlers.get("session_shutdown") ?? [])
 			await handler({}, harness.ctx);
@@ -139,5 +140,5 @@ test("root and child modes use the same agent tools", () => {
 	const runtime = {};
 	const binding = { getAuthority: () => ({}) };
 	for (const mode of ["root", "one-shot", "continuable"])
-		assert.deepEqual(createSubagentToolDefinitions(runtime, binding, mode).map((tool) => tool.name), ["agent_start", "agent_send", "agent_list", "agent_resume", "agent_stop"]);
+		assert.deepEqual(createSubagentToolDefinitions(runtime, binding, mode).map((tool) => tool.name), ["agent_start", "helper_start", "agent_send", "agent_list", "agent_resume", "agent_stop"]);
 });

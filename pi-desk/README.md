@@ -67,7 +67,19 @@ shows the current account and opens account management. Accounts and
 new-conversation defaults are per computer;
 changing a model does not change those defaults. Each provider uses that
 conversation's saved selection, or Pi credentials when no named account is pinned.
-Existing subagents keep their model and account. New children inherit the parent's
+
+When a model has a direct upgrade, Desk moves conversations to it by itself
+(`src/host/model-upgrade.ts`): the latest version of the same family from the same
+provider, when it costs no more, takes as much context, answers as long and has the
+conversation's reasoning level. So Opus 5.5 goes to Opus 5.6, but never to another family.
+A conversation moves while it is idle and its prompt cache has expired, or after a
+compaction, when the switch costs nothing; the conversation says so. Its reasoning level
+stays, and a context budget saved for the older model goes along to one without its own.
+New conversations and the computer's default move too. An older model picked by hand
+stays in that conversation, and one made the default keeps every conversation on it. If
+the provider refuses the newer model, Desk goes back to the older one and carries on.
+
+Existing helpers keep their model and account. New children inherit the parent's
 account selections unless their native branch already has a saved selection.
 A child cannot use an encrypted Codex checkpoint with Claude; use a fresh child
 or complete a context handoff before forking.
@@ -269,7 +281,7 @@ which also contributes to conversation spend.
 
 ### Settings
 
-Use the gear in a conversation to change its model, reasoning, pin, banner or agent limit. **Context** has the budget and compaction controls. **Activity** shows spending, tools, notices, operations and saved drafts. Click the conversation name in the panel to choose another conversation without leaving the current chat. **Settings → Conversations** opens the same list.
+Use the gear in a conversation to change its model, reasoning, pin, banner or helper limit. **Context** has the budget and compaction controls. **Activity** shows spending, tools, notices, operations and saved drafts. Click the conversation name in the panel to choose another conversation without leaving the current chat. **Settings → Conversations** opens the same list.
 
 The sidebar’s **Settings** opens a searchable directory. On a phone, tap a page and use Back to return to the list.
 
@@ -545,15 +557,14 @@ waiting; it does not invent another prompt when that queue is empty.
 An idle continuable child offers **Send** to wake it. The owning subagent runtime
 enforces direct-parent messaging and ancestor interruption, just as the terminal
 tools do. Stop targets that agent's current work, not every descendant; queued
-tasks remain saved. `/subagents` manages launches and model permissions, and
-`/subagents <id>` opens that agent's pane. The terminal dashboard is unchanged.
+tasks remain saved. `/helpers` manages launches and model permissions, and
+`/helpers <id>` opens that helper's pane. The terminal dashboard is unchanged.
 
-Secondary agents default to **32 live slots per conversation tree**. Change
-**Live agent limit** in **Conversation settings → General** or **Agents → Browse
-agents**. The setting is saved in that conversation's native history and applies
+A conversation runs at most **32 helpers at once** by default, theirs included. Change
+**Helpers at once** in **Conversation settings → General**. The setting is saved in that conversation's native history and applies
 immediately, including to descendants. Raising it releases queued work; lowering
-it does not stop existing agents. Opening and cleanup use slots too. Separate
-primary conversations have separate limits. Older conversations need the updated
+it does not stop running helpers. Opening and cleanup use slots too. Separate
+conversations have separate limits. Older conversations need the updated
 extension loaded before the control appears.
 
 Drafts are separate for each agent on this browser. Inline sends wait for native

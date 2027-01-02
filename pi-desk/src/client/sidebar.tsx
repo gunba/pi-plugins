@@ -147,7 +147,7 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
         <span><span className="session-label-line">{group && <GroupMark group={group} />}<strong>{item.pinned ? "★ " : ""}{conversationTitle(item)}</strong></span>
           <small className="session-metadata"><span className="session-activity" title={status.title}>
             {status.label}</span>{status.questions > 0 && <><span aria-hidden="true">·</span><span className="session-question" title="The agent asked you something and carries on meanwhile">
-            {asked}</span></>}<span aria-hidden="true">·</span><span className="session-folder" title={item.cwd}>{folderName(item.cwd)}</span>
+            {asked}</span></>}<span className="session-folder" title={item.cwd}><span aria-hidden="true">· </span>{folderName(item.cwd)}</span>
             <span className="session-marks"><VersionTag session={item} computer={computer} />
             {model && <span className="session-model" title={`${model.name}${thinking && thinking !== "off" ? ` · ${thinking} reasoning` : ""}${item.workerRuntime ? ` · Desk ${item.workerRuntime.version}` : ""}${item.snapshot ? "" : " · resumes with these"}`}>
               <ProviderIcon id={model.provider} title={model.name} />

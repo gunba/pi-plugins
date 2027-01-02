@@ -37,7 +37,7 @@ export function ViewCard({ view, session, generation, connected, closing, epoch,
         disabled={!!view.working || !connected} invoke={(action, value) => run({
           kind: "action", view: view.id, revision: view.revision, action: action.id, value,
         })} />
-      {view.id === "subagents" && <button onClick={openAgents}>Browse agents and history →</button>}
+      {view.id === "subagents" && <button onClick={openAgents}>Browse helpers and history →</button>}
       {(view.data as UiDetails).transcript && <TranscriptView key={(view.data as UiDetails).transcript}
         source={(view.data as UiDetails).transcript!} session={session} generation={generation}
         connected={connected} epoch={epoch}

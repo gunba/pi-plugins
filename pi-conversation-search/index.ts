@@ -82,7 +82,7 @@ export function searchText(response: SearchResponse): string {
 	if (response.issues?.length) lines.push(`Issues: ${response.issues.join("; ")}`);
 	for (const hit of response.hits) {
 		const who = hit.tool ? `${hit.role} ${hit.tool}` : hit.role;
-		lines.push(`[${hit.reference.slice(0, 16)}] ${hit.conversation}${hit.kind === "secondary" ? " (secondary)" : ""} · ${hit.project} · ${who}${hit.at ? ` · ${stamp(hit.at)}` : ""}`, hit.text, "");
+		lines.push(`[${hit.reference.slice(0, 16)}] ${hit.conversation}${hit.kind === "secondary" ? " (helper)" : ""} · ${hit.project} · ${who}${hit.at ? ` · ${stamp(hit.at)}` : ""}`, hit.text, "");
 	}
 	if (response.mode !== "status" && !response.hits.length) lines.push("No matching passages.");
 	if (response.truncated) lines.push("More was cut to fit; narrow the search or raise max_chars.");

@@ -3,7 +3,7 @@ import { useAnchoredPopover } from "./anchored-popover.ts";
 import type { SessionSnapshot, WorkerCommand } from "../shared/protocol.ts";
 import { Icon, ProviderIcon } from "./icons.tsx";
 import { useConfirmation } from "./confirmation.tsx";
-import { supersededModels } from "./model-families.ts";
+import { supersededModels } from "../shared/model-families.ts";
 type ModelContext = Extract<WorkerCommand, { kind: "model" }>["context"];
 
 type Model = SessionSnapshot["models"][number];
@@ -91,7 +91,7 @@ export function ModelPicker({ snapshot, disabled, select, accounts, history, ref
 				<p>{portable ? "Codex keeps this conversation’s earlier part in an encrypted checkpoint the new model can’t read. The new model gets the messages after it, and recalls earlier details from the conversation’s history when it needs them."
 					: "Pi will carry the current text, tool results and supported attachments into the new model. Provider-specific reasoning state and cache do not transfer."}</p>
 				{!portable && model.provider === "antigravity-acp" && <p>Antigravity takes in only about 180 KB of a conversation at once. If this one is longer, Antigravity summarises it first, which takes a few minutes.</p>}
-				<p>The original history stays saved. Tools will not be replayed. Existing subagents keep their own model.</p>
+				<p>The original history stays saved. Tools will not be replayed. Helpers already started keep their own model.</p>
 				{!portable && snapshot.activity === "running" && <p>Current work will stop and continue with the new model.</p>}
 			</> });
 		if (accepted) select(model, portable ? { mode: "portable", leaf: snapshot.leaf! } : undefined);

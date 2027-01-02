@@ -88,7 +88,7 @@ test("human and peer messages remain queued while agent creation awaits user app
 	const running = f.session.prompt("REVIEW TASK");
 	await f.started;
 	f.requests[0].finish(false, [{ type: "toolCall", id: "create", name: "agent_start", arguments: {
-		primary: true, cwd: "/fixture", name: "Reviewer", task: "Inspect the separate implementation.",
+		cwd: "/fixture", name: "Reviewer", task: "Inspect the separate implementation.",
 	} }]);
 	await entered.promise;
 	await f.session.prompt("HUMAN COMMENT WHILE WAITING", { streamingBehavior: "steer" });

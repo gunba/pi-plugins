@@ -467,7 +467,7 @@ for (const background of [true, false]) test(`${background ? "continuable" : "on
 			await waitUntil(() => factory.opens.length === 3, "the report wakes the idle parent");
 			assert.equal(factory.opens[2].input.descriptor.childSessionId, parentId);
 			assert.equal(factory.opens[2].prompts.length, 1);
-			assert.match(factory.opens[2].prompts[0], /Reports from your agents arrived/);
+			assert.match(factory.opens[2].prompts[0], /Reports from your helpers arrived/);
 		}
 		factory.opens[1].pending.resolve(completedOutcome("nested done"));
 		await waitUntil(() => inbox().some(notice => /nested done/.test(notice.content)), "parent result receipt");

@@ -695,7 +695,7 @@ export function App({ account }: { account?: BrowserAccount }) {
               <Icon name="learn" /></button>}
             {!phone && (totalAgents > 0 || agentHistory) && <button type="button" className={`header-chip${panel === "agents" ? " selected" : ""}`} aria-pressed={panel === "agents"}
               title={`${activeAgents} working · ${totalAgents} in all`} onClick={() => panel === "agents" ? setPanel(undefined) : openAgentPane()}>
-              <span className={`status-dot ${activeAgents ? "running" : "idle"}`} />Agents{activeAgents ? <b>{activeAgents}</b> : null}</button>}
+              <span className={`status-dot ${activeAgents ? "running" : "idle"}`} />Helpers{activeAgents ? <b>{activeAgents}</b> : null}</button>}
             {messagesView && <button type="button" className={`header-chip${panel === "view" && focusedView === "messages" ? " selected" : ""}`}
               aria-label={`Messages: ${(messagesView.data as UiDetails).items!.length}`}
               title={(messagesView.data as UiDetails).summary ?? "Agent messages"} onClick={() => { setFocusedView("messages"); setPanel(panel === "view" && focusedView === "messages" ? undefined : "view"); }}>
@@ -727,7 +727,7 @@ export function App({ account }: { account?: BrowserAccount }) {
         <ViewPreviews views={views.filter(view => !view.scope && (phone || view.id !== "plan"))} open={id => { setFocusedView(id); setPanel("view"); }} />
         {phone && (totalAgents > 0 || agentHistory) && <button type="button" className={`agent-activity-bar${panel === "agents" ? " selected" : ""}`}
           aria-expanded={panel === "agents"} onClick={() => panel === "agents" ? setPanel(undefined) : openAgentPane()}>
-          <strong>Agents</strong><span>{activeAgents ? `${activeAgents} working` : "None working"}</span><span>View →</span>
+          <strong>Helpers</strong><span>{activeAgents ? `${activeAgents} working` : "None working"}</span><span>View →</span>
         </button>}
         {session && <VersionBanner key={`${selected}:version`} session={session} computer={currentComputer ?? { name: host.name, release: host.release, updates: host.updates }} busy={busy || !connected} report={setError} />}
         {session && <ControlActivity key={`${selected}:controls`} session={selected} controls={controls.filter(control => control !== compactControl)} />}
@@ -869,10 +869,10 @@ export function App({ account }: { account?: BrowserAccount }) {
           openAgents={() => { setSelected(target.key); openAgentPane(); }} />} /></Suspense>
         : panel && !settingsView && (
         <Inspector className={panel === "agents" ? "agents-panel" : focusedView === "plan" ? "plan-panel" : ""}
-          title={panel === "agents" ? "Agents" : visibleViews[0]?.title ?? "Details"}
+          title={panel === "agents" ? "Helpers" : visibleViews[0]?.title ?? "Details"}
           close={() => setPanel(undefined)} back={panel === "agents" && focusedAgent ? () => setFocusedAgent("") : undefined}>
           <div className="panel-title">
-            <h2 data-surface-heading tabIndex={-1}>{panel === "agents" ? "Agents" : visibleViews[0]?.title ?? "Details"}</h2>
+            <h2 data-surface-heading tabIndex={-1}>{panel === "agents" ? "Helpers" : visibleViews[0]?.title ?? "Details"}</h2>
             <button className="icon-button" aria-label="Close panel" onClick={() => setPanel(undefined)}>×</button>
           </div>
           {panel === "agents" && session && <AgentPane key={`${selected}:agents`} session={session} views={agentViews}

@@ -57,7 +57,7 @@ test("a follow-up waits for late opening cleanup and that opening retains admiss
 		const first = await harness.runtime.start({ description: "Late", prompt: "first", context: "fresh", runInBackground: true, parent: harness.parent() });
 		await waitUntil(() => harness.runtime.snapshot().some(child => child.state === "error"));
 		harness.runtime.followupTask(harness.runtime.rootAuthority, first.subagentId, "follow-up");
-		await assert.rejects(harness.runtime.start({ description: "Other", prompt: "other", context: "fresh", runInBackground: true, parent: harness.parent() }), /root-wide subagent limit/);
+		await assert.rejects(harness.runtime.start({ description: "Other", prompt: "other", context: "fresh", runInBackground: true, parent: harness.parent() }), /limit of helpers at once/);
 		assert.equal(calls, 1);
 		opened.resolve({ dispose: async () => { disposing = true; await cleanup.promise; } });
 		await waitUntil(() => disposing);

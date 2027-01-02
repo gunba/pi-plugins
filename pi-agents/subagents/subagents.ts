@@ -277,7 +277,7 @@ export default function subagents(pi: ExtensionAPI): void {
 	const providerAuth = new Map<string, CachedProviderAuth>();
 
 	const requireRuntime = (): SubagentRuntime => {
-		if (!runtime) throw new Error("subagent runtime is not initialized");
+		if (!runtime) throw new Error("This conversation's helpers are not available yet.");
 		return runtime;
 	};
 
@@ -309,7 +309,7 @@ export default function subagents(pi: ExtensionAPI): void {
 		runtime = undefined;
 		const close = closeDashboard;
 		closeDashboard = undefined;
-		try { close?.(); } catch (error) { console.warn("Subagent dashboard close failed:", error); }
+		try { close?.(); } catch (error) { console.warn("Helper dashboard close failed:", error); }
 		activityUi?.dispose();
 		activityUi = undefined;
 		notices?.close();
@@ -346,7 +346,7 @@ export default function subagents(pi: ExtensionAPI): void {
 				display: true,
 				details: noticeBatch(batch),
 			}, { deliverAs: "steer", triggerTurn: idle });
-		}, (error) => ctx.ui.notify(`Subagent notice delivery failed; receipts remain recoverable: ${error instanceof Error ? error.message : String(error)}`, "error"));
+		}, (error) => ctx.ui.notify(`A helper's report could not be delivered; receipts remain recoverable: ${error instanceof Error ? error.message : String(error)}`, "error"));
 		notices.setPaused(!!remote?.suspended);
 		const host: RuntimeHost = {
 			rootSessionId: ctx.sessionManager.getSessionId(),
@@ -456,7 +456,7 @@ export default function subagents(pi: ExtensionAPI): void {
 		notices?.flush();
 		// A report appended while the last reply was being written would otherwise wait for Jordan's next message.
 		if (unreadReports(ctx.sessionManager.getBranch()) && ctx.isIdle() && !ctx.hasPendingMessages())
-			pi.sendMessage({ customType: REPORTS_WAKE, content: "Reports from your agents arrived after your last reply; they are above.", display: false },
+			pi.sendMessage({ customType: REPORTS_WAKE, content: "Reports from your helpers arrived after your last reply; they are above.", display: false },
 				{ triggerTurn: true });
 	});
 	pi.on("turn_end", () => { notices?.flush(); });
@@ -480,7 +480,7 @@ export default function subagents(pi: ExtensionAPI): void {
 	pi.on("session_before_tree", (_event, ctx) => {
 		if (runtime?.hasLiveDescendants(runtime.rootAuthority)) {
 			ctx.ui.notify(
-				"Settle or interrupt running subagents before changing this session branch.",
+				"Let running helpers finish, or stop them, before changing this session branch.",
 				"warning",
 			);
 			return { cancel: true };
@@ -502,24 +502,24 @@ export default function subagents(pi: ExtensionAPI): void {
 				try {
 					const value = args.trim().slice("limit".length).trim(), active = requireRuntime();
 					if (value) active.setMaxActive(parseActiveLimit(value));
-					ctx.ui.notify(`Live agent limit: ${active.maxActive} for this conversation, including descendants. ${active.activeSlots} slots in use.`, "info");
+					ctx.ui.notify(`Helper limit: ${active.maxActive} at once in this conversation, including helpers of helpers. ${active.activeSlots} running now.`, "info");
 				} catch (error) { ctx.ui.notify(error instanceof Error ? error.message : String(error), "warning"); }
 				return;
 			}
 			if (/^permissions(?:\s|$)/.test(args.trim())) {
-				if (!modelPermissions) throw new Error("subagent runtime is not initialized");
+				if (!modelPermissions) throw new Error("This conversation's helpers are not available yet.");
 				const action = args.trim().split(/\s+/).slice(1).join(" ") || "status";
 				try {
 					if (action === "allow") await modelPermissions.allow();
 					else if (action === "revoke") modelPermissions.revoke();
-					else if (action !== "status") throw new Error("Usage: /subagents permissions [status|allow|revoke]");
-					ctx.ui.notify(`Subagent model and thinking overrides: ${modelPermissions.status()} for this conversation. Applies to new children and descendants; existing children retain their settings.`, "info");
+					else if (action !== "status") throw new Error("Usage: /helpers permissions [status|allow|revoke]");
+					ctx.ui.notify(`Helpers on a model or reasoning of their own: ${modelPermissions.status()} for this conversation. Applies to new helpers and theirs; existing ones keep their settings.`, "info");
 				} catch (error) { ctx.ui.notify(error instanceof Error ? error.message : String(error), "warning"); }
 				return;
 			}
 			if (presentation) { presentation.open(args.trim() || undefined); return; }
 			if (ctx.mode !== "tui") {
-				ctx.ui.notify("The subagent dashboard requires TUI mode.", "warning");
+				ctx.ui.notify("The helper dashboard requires TUI mode.", "warning");
 				return;
 			}
 			let selectedId = args.trim() || undefined;
@@ -585,8 +585,8 @@ export default function subagents(pi: ExtensionAPI): void {
 				}
 			}
 	};
-	pi.registerCommand("subagents", {
-		description: "Inspect subagents; limit [number] sets the conversation agent limit; permissions [status|allow|revoke] controls model and thinking overrides",
+	pi.registerCommand("helpers", {
+		description: "Inspect helpers; limit [number] sets how many run at once in this conversation; permissions [status|allow|revoke] controls whether they can use another model or reasoning",
 		handler: handleSubagents,
 	});
 }

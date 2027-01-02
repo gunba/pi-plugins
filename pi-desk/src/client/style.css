@@ -489,7 +489,7 @@ details[open] > summary:before {
 }
 .session-item .session-metadata { display:flex; align-items:center; gap:4px; }
 .session-metadata .session-activity, .session-metadata > [aria-hidden] { flex:none; }
-.session-metadata .session-folder { min-width:0; overflow:hidden; text-overflow:ellipsis; flex:0 3 auto; }
+.session-metadata .session-folder { min-width:0; overflow:hidden; text-overflow:ellipsis; flex:0 1000000 auto; }
 .session-version { flex:none; display:inline-flex; color:#d08a2c; }
 .session-version .ui-icon { width:12px; height:12px; }
 .version-banner { display:flex; align-items:center; gap:10px; margin:0 28px 10px; padding:9px 12px; border:1px solid color-mix(in srgb, #d08a2c 45%, var(--border)); border-radius:10px; background:color-mix(in srgb, #d08a2c 8%, var(--surface)); font-size:12px; }
@@ -498,8 +498,9 @@ details[open] > summary:before {
 .version-banner > button { flex:none; white-space:nowrap; }
 /* On a phone the button goes under the text, in line with it, rather than squeezing it into a column. */
 @media (max-width: 760px) { .version-banner { margin:0 16px 10px; flex-wrap:wrap; } .version-banner > span { flex-basis:calc(100% - 26px); } .version-banner > button { margin-left:26px; } }
-/* The folder gives way first (flex-shrink 3), then the model's name. */
-.session-marks { flex:0 1 auto; min-width:0; max-width:60%; margin-left:auto; padding-left:6px; display:inline-flex; align-items:center; gap:6px; }
+/* The folder gives way before the model's name does: its share of the shrinking is large enough that the name's rounds to
+   nothing, as losing even part of a pixel would cut the name short. */
+.session-marks { flex:0 1 auto; min-width:0; margin-left:auto; display:inline-flex; align-items:center; gap:6px; }
 .session-metadata .session-model { display:inline-flex; align-items:center; gap:4px; min-width:0; }
 .session-model > span:last-child { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .session-model .provider-icon { width:13px; height:13px; border-radius:0; border:0; background:none; color:inherit; }
@@ -522,6 +523,9 @@ details[open] > summary:before {
   background:linear-gradient(90deg, color-mix(in srgb, var(--sidebar) 92%, transparent) 0%, color-mix(in srgb, var(--sidebar) 78%, transparent) 50%, color-mix(in srgb, var(--sidebar) 10%, transparent) 100%); }
 .session-item:has(> .session-picture) strong { text-shadow:0 1px 2px color-mix(in srgb, var(--sidebar) 80%, transparent); }
 .session-item:has(> .session-picture) small { text-shadow:0 1px 2px var(--sidebar); }
+/* The model's name lies over the clearest part of the picture, whose colours vary too much for any one text colour. */
+.session-item:has(> .session-picture) .session-marks:not(:empty) { padding:0 5px; border-radius:5px; color:var(--text);
+  background:color-mix(in srgb, var(--sidebar) 82%, transparent); text-shadow:none; }
 .session-row:has(.session-picture) :is(.session-close, .session-rename) { background:color-mix(in srgb, var(--sidebar) 72%, transparent); }
 .session-row:has(.session-picture) :is(.session-close, .session-rename):hover:not(:disabled) { background:var(--surface); }
 /* Only a banner that has just loaded fades in (picture.tsx). */

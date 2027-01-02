@@ -32,7 +32,7 @@ test("collapsed summaries retain priority state and current task, without a glob
 	assert.match(lines[1], /Plan active · 1\/3 · armed · Verify/);
 	assert.doesNotMatch(lines[1], /3\/50/);
 	assert.match(lines[1], /current/);
-	assert.match(lines[2], /Subagents ! 1 attention · 1 running/);
+	assert.match(lines[2], /Helpers ! 1 attention · 1 running/);
 	assert.match(workPanelLines(snapshot(), plain, 24)[2], /! 1 attention/);
 	assert.match(lines.join("\n"), /\/work/);
 	assert.doesNotMatch(lines.join("\n"), /alt\+|ctrl\+o/i);
@@ -75,7 +75,7 @@ test("wheel scrolling preserves navigation and allows selection in detail text",
 	data[0][1].detail = Array.from({ length: 50 }, (_, i) => `Detail ${i}`).join("\n");
 	const view = modal(data, plain, 12);
 	let lines = view.render(100);
-	assert.match(lines.join("\n"), /Party|Subagents/);
+	assert.match(lines.join("\n"), /Party|Helpers/);
 	assert.equal(view.handleMouse(mouse(2)), undefined);
 	assert.equal(view.handleMouse(mouse(2, { type: "wheel", button: "none", wheelDelta: 3 })).handled, true);
 	lines = view.render(100);

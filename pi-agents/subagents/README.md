@@ -1,22 +1,22 @@
-# Secondary agents
+# Helpers
 
-Durable native Pi agents that a conversation starts in the background (see [../README.md](../README.md) for primary
-agents and the tool set). Requires Pi 1.0. Each child uses an in-process SDK `AgentSession`, with its own context,
+Durable native Pi agents that a conversation starts in the background, also called subagents (see
+[../README.md](../README.md) for agents and the tool set). Requires Pi 1.0. Each child uses an in-process SDK `AgentSession`, with its own context,
 model runtime and native history. Children share the working directory, not a sandbox.
 
 ## Tools
 
-| Tool | Behavior with secondary agents |
+| Tool | Behavior with helpers |
 |---|---|
-| `agent_start({task, name, context?, model?, reasoning?, wake?})` | Starts asynchronously. Returns `{agent, id, kind}` (its task path and native ID) after durable admission, not completion. |
-| `agent_send({to, message, wake?})` | With `wake` (the default), gives the agent more work: an active one receives it at a safe boundary, an idle one starts a turn. `wake: false` sends information for its next turn. A message to an agent's own parent or ancestor is a report. Returns `{queued}`. |
+| `helper_start({task, name, context?, model?, reasoning?, wake?})` | Starts asynchronously. Returns `{agent, id, kind}` (its task path and native ID) after durable admission, not completion. |
+| `agent_send({to, message, wake?})` | With `wake` (the default), gives the helper more work: an active one receives it at a safe boundary, an idle one starts a turn. `wake: false` sends information for its next turn. A message to an agent's own parent or ancestor is a report. Returns `{queued}`. |
 | `agent_list({})` | Lists the registered tree, with task paths, native IDs and statuses, under `secondary`. |
 | `agent_stop({agent})` | Interrupts the current turn or initialization. Returns `{stopped, previous_status}`. Root and self targets are rejected. |
 
 The task name comes from `name`, in lowercase ASCII letters, digits and underscores, and is unique under the creating
 agent; `root` is reserved. Paths look like `/root/parser_review/tests`. Targets accept canonical paths,
 descendant-relative paths or native agent IDs. Relative paths do not support `.` or `..`. Messages cannot cross owning
-root trees; other conversations and computers are primary agents.
+root trees; other conversations and computers are agents.
 
 `context` defaults to `"copy"`: copy completed effective parent context. Use `"fresh"` for a fresh context or a
 positive integer string such as `"2"` for recent retained instruction turns. The unfinished delegation turn is
@@ -27,8 +27,8 @@ excluded. Bounded copies begin at an instruction boundary, not midway through a 
 ```
 
 Final results go to the parent automatically. A working parent reads them at its next model call; an idle parent is
-woken by them, and so is an idle secondary agent whose own agents report. Agents started with `wake: "all"` are the
-exception: while any of a parent's `wake: "all"` agents still owes a result, routine reports from them join its
+woken by them, and so is an idle helper whose own helpers report. Helpers started with `wake: "all"` are the
+exception: while any of a parent's `wake: "all"` helpers still owes a result, routine reports from them join its
 transcript without waking it, so the last one to finish wakes it once with all of them. Failures, questions and
 urgent reports still wake it at once, and the setting is saved with the agent. `agent_send` handles interim
 communication in either direction; there is no separate `report` tool.
@@ -54,9 +54,9 @@ approval for the root conversation; descendants share that decision. Invalid
 models or unsupported explicit effort fail before approval or session creation.
 A model-only override adjusts inherited effort to the model's supported levels.
 
-- `/subagents permissions` shows the decision.
-- `/subagents permissions allow` requests approval, including after a denial.
-- `/subagents permissions revoke` blocks future overrides; existing choices remain.
+- `/helpers permissions` shows the decision.
+- `/helpers permissions allow` requests approval, including after a denial.
+- `/helpers permissions revoke` blocks future overrides; existing choices remain.
 
 Headless runs cannot grant approval. The decision is stored outside copied
 conversation text at `~/.pi/agent/subagents/permissions/<root-session-id>.json`.
@@ -151,11 +151,10 @@ codemode calls; that label is not proof that the model followed the skill.
 Defaults are depth 3, **32 live child activations per root conversation** and a
 30-second opening deadline.
 
-Set the **Live agent limit** in Desk's **Conversation settings → General**, or in
-**Agents → Browse agents**. The terminal equivalent is `/subagents limit 64`;
-`/subagents limit` shows the current value and occupied slots. Limits must be
-positive whole numbers. The limit is shared by every secondary agent and
-descendant under that root, not by unrelated primary conversations.
+Set **Helpers at once** in Desk's **Conversation settings → General**. The terminal
+equivalent is `/helpers limit 64`; `/helpers limit` shows the current value and
+occupied slots. Limits must be positive whole numbers. The limit is shared by every
+helper under that root, and theirs, not by other conversations.
 
 Changes take effect immediately and are saved as native conversation metadata,
 outside model messages. Raising the limit admits waiting work; lowering it leaves
@@ -177,13 +176,13 @@ totals do not themselves include these custom background records.
 
 ## Human controls
 
-`/subagents` opens the terminal dashboard; `/work subagents` opens its shared Work
+`/helpers` opens the terminal dashboard; `/work subagents` opens its shared Work
 summary. The dashboard includes a nested tree, search, transcript preview, model,
 thinking, usage, duration and activation errors. `m` requests a follow-up from a
 continuable agent anywhere in the owning tree; `x` interrupts its current turn.
 
-In Desk, the workspace's Agents section provides fresh/fork creation, launch
-settings and permission controls. Agent panes show native transcript pages and
+In Desk, the workspace's Helpers section provides fresh/fork creation, launch
+settings and permission controls. Helper panes show native transcript pages and
 scoped questions. Active agents offer information-only steering and explicit
 follow-up; an idle agent's Send starts a turn. Inactive agents stay in compact
 history until opened. Transcript paging does not activate them.

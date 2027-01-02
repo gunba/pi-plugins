@@ -6,6 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import lockfile from "proper-lockfile";
 import { ModelRuntime, CredentialSynchronizationError, discoverAndLoadExtensions, readStoredCredential, type CreateModelRuntimeOptions } from "@earendil-works/pi-coding-agent";
 import { getSupportedThinkingLevels, type AuthPrompt, type AuthEvent, type Credential, type Provider } from "@earendil-works/pi-ai";
+import { directUpgrade, modelRef } from "./model-upgrade.ts";
 import { atomicJson } from "../../manage/store.ts";
 import { providerIdentity } from "./provider-identity.ts";
 import type { LoginProvider, LoginsSnapshot, ProviderAuthType, SignIn } from "../shared/logins.ts";
@@ -92,10 +93,14 @@ export class Logins {
 	/**
 	 * The chat models a conversation started now can use: providers signed in or with a key, extension providers
 	 * included. A running conversation's own list dates from its start, so one from before a sign-in lacks that
-	 * provider.
+	 * provider. `preferred` is the model this computer keeps to although it has a direct upgrade (model-upgrade.ts).
 	 */
-	async availableModels(): Promise<SessionSnapshot["models"]> {
-		return (await (await this.runtime()).getAvailable()).map(model => ({ id: model.id, provider: model.provider, name: model.name }));
+	async availableModels(preferred?: string): Promise<SessionSnapshot["models"]> {
+		const models = await (await this.runtime()).getAvailable();
+		return models.map(model => {
+			const upgrade = modelRef(model) === preferred ? undefined : directUpgrade(model, models);
+			return { id: model.id, provider: model.provider, name: model.name, ...(upgrade ? { upgrade: modelRef(upgrade) } : {}) };
+		});
 	}
 	async snapshot(): Promise<LoginsSnapshot> {
 		let providers: LoginProvider[];

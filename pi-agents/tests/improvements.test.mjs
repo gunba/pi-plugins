@@ -102,7 +102,7 @@ for (const [steeringMode, sameFinal] of [["all", false], ["one-at-a-time", false
 			(typeof message.content === "string" ? message.content === "child work" : message.content.some((block) => block.type === "text" && block.text === "child work")));
 		if (isChild) return ++childCalls === 1 ? toolCall("agent_send", { to: "/root", message: "EARLY FINDING" }) : assistant(sameFinal ? "EARLY FINDING" : "FINAL RESULT");
 		contexts.push(context.messages);
-		if (++rootCalls === 1) return toolCall("agent_start", { name: "offline_child", task: "child work", context: "fresh" });
+		if (++rootCalls === 1) return toolCall("helper_start", { name: "offline_child", task: "child work", context: "fresh" });
 		if (rootCalls === 2) return toolCall("hold", {});
 		return assistant("parent done");
 	}));
@@ -127,7 +127,7 @@ for (const [steeringMode, sameFinal] of [["all", false], ["one-at-a-time", false
 	await loader.reload();
 	assert.deepEqual(loader.getExtensions().errors, []);
 	({ session } = await createAgentSession({ cwd: root, agentDir: root, model, modelRuntime: runtime,
-		sessionManager: manager, settingsManager: settings, resourceLoader: loader, tools: ["hold", "agent_start", "agent_send"] }));
+		sessionManager: manager, settingsManager: settings, resourceLoader: loader, tools: ["hold", "helper_start", "agent_send"] }));
 	session.subscribe(event => {
 		if (event.type !== "message_end" || event.message.role !== "custom" || event.message.customType !== "pi-subagents/notice") return;
 		for (const id of event.message.details.messageIds) durableAdmissions.push(SessionManager.open(manager.getSessionFile()).getEntries().some(entry =>
@@ -170,7 +170,7 @@ for (const [steeringMode, sameFinal] of [["all", false], ["one-at-a-time", false
 				}));
 			},
 		}, "tui");
-		const command = runner.getCommand("subagents");
+		const command = runner.getCommand("helpers");
 		const open = command.handler("", runner.createCommandContext());
 		await waitUntil(() => openings === 1, "dashboard opening");
 		await runner.emit({ type: "session_shutdown", reason: "quit" });
@@ -201,7 +201,7 @@ test("real SDK root wakes when a late child result arrives while it is idle", as
 		const finish = message => { events.push({ type: "done", reason: message.stopReason, message }); events.end(); };
 		if (isChild) releaseChild = () => { releaseChild = undefined; finish(assistant("LATE CHILD FINAL")); };
 		else { contexts.push(context.messages); rootCalls++;
-			queueMicrotask(() => finish(rootCalls === 1 ? toolCall("agent_start", { name: "offline_child", task: "deferred child", context: "fresh" }) : assistant("parent done"))); }
+			queueMicrotask(() => finish(rootCalls === 1 ? toolCall("helper_start", { name: "offline_child", task: "deferred child", context: "fresh" }) : assistant("parent done"))); }
 		return events;
 	};
 	runtime.registerNativeProvider(offline); await runtime.setRuntimeApiKey(model.provider, "test");
@@ -210,7 +210,7 @@ test("real SDK root wakes when a late child result arrives while it is idle", as
 		noSkills: true, noThemes: true, noPromptTemplates: true, noContextFiles: true, extensionFactories: [subagents] });
 	await loader.reload(); assert.deepEqual(loader.getExtensions().errors, []);
 	({ session } = await createAgentSession({ cwd: root, agentDir: root, model, modelRuntime: runtime,
-		sessionManager: manager, settingsManager: settings, resourceLoader: loader, tools: ["agent_start"] }));
+		sessionManager: manager, settingsManager: settings, resourceLoader: loader, tools: ["helper_start"] }));
 	await session.bindExtensions({ mode: "rpc" }); await session.prompt("parent work");
 	await waitUntil(() => !!releaseChild); assert.equal(rootCalls, 2); releaseChild();
 	// The report starts a turn by itself: nobody has to prompt the root to read it.
@@ -430,7 +430,7 @@ for (const stopReason of ["completed", "error"]) test(`spawned ${stopReason} bil
 	const h = createHarness({ factory: new FakeDriverFactory(async () => ({ output: "result", stopReason, usage: cost })) });
 	t.after(h.cleanup);
 	h.host.recordBackgroundUsage = (...charge) => billed.push(charge);
-	const tool = createSubagentToolDefinitions(h.runtime, { getAuthority: () => h.runtime.rootAuthority }, "root")[0];
+	const tool = createSubagentToolDefinitions(h.runtime, { getAuthority: () => h.runtime.rootAuthority }, "root").find(item => item.name === "helper_start");
 	const result = await tool.execute("call", { name: "child", task: "work", context: "fresh" }, undefined, undefined,
 		{ ...h.parent(), isProjectTrusted: () => true });
 	await waitUntil(() => h.runtime.listAgents(h.runtime.rootAuthority)[0]?.status === "ready");
@@ -459,7 +459,7 @@ test("root-wide admission counts opening children before allocating another sess
 	t.after(async () => { opening.resolve({ dispose() {} }); await h.cleanup(); });
 	const request = { description: "child", prompt: "work", context: "fresh", runInBackground: true, parent: h.parent() };
 	await h.runtime.start(request);
-	await assert.rejects(h.runtime.start(request), /root-wide subagent limit 1/);
+	await assert.rejects(h.runtime.start(request), /limit of helpers at once \(1\)/);
 	assert.equal(h.runtime.listAgents(h.runtime.rootAuthority).length, 1);
 });
 

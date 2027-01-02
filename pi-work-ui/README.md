@@ -1,6 +1,6 @@
 # Work view
 
-Plan, Subagents and Messages share one compact panel above Pi's editor.
+Plan, Helpers and Messages share one compact panel above Pi's editor.
 Each section shows its state before the clipped preview.
 The Plan summary shows objective/current step, progress and continuation mode.
 Round usage, limit, revision and all steps are in the detail view.
@@ -19,7 +19,7 @@ Fullscreen also supports clicking tabs and using the mouse wheel. Narrow views
 show the selected section and its position. Details update while open; closing
 restores editor focus and the existing draft.
 
-Subagents reuses `/subagents` for transcripts, follow-ups and interruption. Messages
+Helpers reuses `/helpers` for transcripts, follow-ups and interruption. Messages
 opens the existing chat view. Other domain commands and tools remain available. Ctrl+O controls native tool output.
 
 ## Integration

@@ -48,7 +48,7 @@ from Desk (`desk.ts`); the watch and its events live in Desk's store,
 - An event waits in the store until the agent's Pi process has put it in the conversation. A conversation that isn't
   running when one arrives is reopened for it, from its file if Desk didn't list it; one asleep by choice closes
   again once it is at rest. One that can't be reopened is tried again every 15 minutes.
-- A secondary agent runs in the process of the conversation that started it, with its session open only while it
+- A helper runs in the process of the conversation that started it, with its session open only while it
   works. Events that come between its turns open it there, which starts its turn as a conversation's would (pi-agents'
   `attendWatchNews`, on this extension's `WATCH_NEWS`); Desk reopens that conversation first if it is closed. One its
   parent interrupted waits for its parent's next message. Its watches end when its conversation is removed from Desk or moves

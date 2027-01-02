@@ -40,7 +40,7 @@ Desk loads the public SDK factories for Codemode, tool search and MCP. The CLI's
 llama.cpp management extension is not exported through that SDK interface and is
 not loaded in Desk.
 
-Conversations and secondary agents start a stdio MCP server only when a request
+Conversations and helpers start a stdio MCP server only when a request
 needs it. A session connects with the server's last `initialize` and `tools/list`
 answers, cached under `~/.pi/agent/mcp-cache` for a day; a tool call, resource
 read or other request starts the process, and the process stops after 10 minutes
@@ -86,10 +86,10 @@ same rule, so a watch waking a conversation for a check-in does not notify.
 | `pi-fast-footer` | Conversation footer with model/thinking/context and shared recorded usage; collapsed on mobile |
 | `pi-context-ledger` | Saved initial-context cards (automatic in the terminal, `/context-ledger` on request) shown as expandable cards; excluded from model context |
 | `pi-context-window` | Capacity/automatic-compaction settings and native compaction controls |
-| `pi-agents` | Primary agents (Desk conversations on any computer, started with Jordan's approval) and secondary agents (background helpers that report back) through `agent_start`, `agent_send`, `agent_list`, `agent_stop`, `agent_group` and `agent_move`; account-wide encrypted discovery and direct messages, the Messages card, and the quest log. |
+| `pi-agents` | Agents (Desk conversations on any computer, started when Jordan asks or approves) and helpers (subagents that work in the background and report back) through `agent_start`, `helper_start`, `agent_send`, `agent_list`, `agent_stop`, `agent_group` and `agent_move`; account-wide encrypted discovery and direct messages, the Messages card, and the quest log. |
 | `pi-plan` | Visible objective/current-step summary; **Work → Plan** manages objective, steps and optional automatic continuation |
 | `pi-watch` | `watch` waits without spending turns; a **Watching** badge by the message box lists watches with a Stop action. |
-| `pi-agents` (secondary agents) | **Agents** shows active and queued work; **Previous agents** holds searchable, virtualized history. Full inactive panels open on demand without resuming work; launch settings remain under **Manage agents** and `/subagents` |
+| `pi-agents` (helpers) | **Helpers** shows active and queued work, with searchable, virtualized history below it. Full inactive panels open on demand without resuming work; `/helpers` opens the same |
 | `pi-output-budget` | Bounded previews and complete immutable artifact paging/search |
 | `pi-work-ui` | Work navigation and section targeting; browser panels show each controller once rather than repeating terminal summaries |
 | Browser skill / Chrome DevTools | Host Chrome tools and screenshots; Settings links to the installed extension's native dialogs |
@@ -117,8 +117,8 @@ See [Home](HOME.md) for scheduled jobs and Gmail sending.
 ## Account selection
 
 A computer's account default applies when a new conversation is created. Existing
-conversations retain their saved account. New subagents inherit their parent's
-selection; existing subagents retain their own saved selection on recovery.
+conversations retain their saved account. New helpers inherit their parent's
+selection; existing helpers retain their own saved selection on recovery.
 Changing a default does not sign in again or replace Pi's credential file.
 
 ## Display delivery
