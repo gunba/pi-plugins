@@ -26,6 +26,8 @@ type Peer = { epoch?: string; incoming?: Inventory; allowed: Set<string>; receiv
 type Awaiting = { computer: string; binding: SearchBinding; request: SearchRequest; resolve(value: SearchResponse): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> };
 export interface ConversationSearchOptions {
 	directory: string;
+	/** Pi's agent folder, whose sign-ins rank the results (search-rank.ts). */
+	agentDir?: string;
 	modelDirectory?: string;
 	proxy?: string;
 	scanner(): SearchScannerOptions;
@@ -61,16 +63,16 @@ export class ConversationSearch {
 		if (this.worker) void this.configure().catch(error => this.error(error));
 	}
 	private error(error: unknown): void { this.lastError = `${new Date().toISOString()}: ${(error instanceof Error ? error.message : String(error)).slice(0, 450)}`; }
-	private settings(): { semantic: boolean; exclude: string[] } {
+	private settings(): { semantic: boolean; ranking: boolean; exclude: string[] } {
 		const path = join(this.options.directory, "settings.json");
-		if (!existsSync(path)) return { semantic: true, exclude: [] };
+		if (!existsSync(path)) return { semantic: true, ranking: true, exclude: [] };
 		if (statSync(path).size > 1024 * 1024) throw Error("Conversation search settings exceed 1 MiB.");
 		let parsed: unknown;
 		try { parsed = JSON.parse(readFileSync(path, "utf8")); } catch { throw Error("Conversation search settings contain invalid JSON or cannot be read."); }
 		const value = record(parsed);
-		if (value.semantic !== undefined && typeof value.semantic !== "boolean") throw Error("Search semantic setting must be true or false.");
+		for (const name of ["semantic", "ranking"]) if (value[name] !== undefined && typeof value[name] !== "boolean") throw Error(`Search ${name} setting must be true or false.`);
 		if (value.exclude !== undefined && (!Array.isArray(value.exclude) || value.exclude.length > 10_000)) throw Error("Invalid search exclusion list.");
-		return { semantic: value.semantic !== false, exclude: (value.exclude as unknown[] | undefined ?? []).map(id => searchText(id, 200, "excluded native session")) };
+		return { semantic: value.semantic !== false, ranking: value.ranking !== false, exclude: (value.exclude as unknown[] | undefined ?? []).map(id => searchText(id, 200, "excluded native session")) };
 	}
 	private configure(): Promise<void> {
 		if (this.closed) return Promise.reject(Error("Conversation search is closed."));
@@ -79,14 +81,14 @@ export class ConversationSearch {
 			this.error(this.worker.failed); this.worker = undefined; this.configSignature = ""; this.snapshot = undefined;
 		}
 		const settings = this.settings(), role = this.options.settings(), scanner = this.options.scanner();
-		const config: SearchWorkerConfig = { computer: this.options.self() || hostname(), capture: !!this.binding || this.localRequested, semantic: role.hold && settings.semantic,
+		const config: SearchWorkerConfig = { computer: this.options.self() || hostname(), capture: !!this.binding || this.localRequested, semantic: role.hold && settings.semantic, ranking: settings.ranking,
 			share: role.send, ...(role.hold && this.binding ? { scope: indexScope(this.binding) } : {}), scanner: { ...scanner, exclude: settings.exclude } };
 		const signature = JSON.stringify(config);
 		if (signature === this.configSignature) return this.configWork;
 		this.configSignature = signature;
 		if (!this.worker) {
 			this.workerStarted = Date.now();
-			this.worker = new SearchWorkerClient({ directory: this.options.directory, modelDirectory: this.options.modelDirectory,
+			this.worker = new SearchWorkerClient({ directory: this.options.directory, agentDir: this.options.agentDir, modelDirectory: this.options.modelDirectory,
 				proxy: this.options.proxy, scanner: config.scanner }, local => { this.snapshot = undefined; if (local) this.binding?.flush(); });
 		}
 		const worker = this.worker;

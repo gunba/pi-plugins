@@ -251,7 +251,7 @@ export class DeskHost {
 				movedAway: (session, move) => { void this.moves.retire(session, move); },
 				release: session => this.moves.release(session),
 			});
-			this.search = new ConversationSearch({ directory: join(directory, "search"), proxy: this.options.proxy,
+			this.search = new ConversationSearch({ directory: join(directory, "search"), agentDir: this.options.agentDir, proxy: this.options.proxy,
 				settings: () => this.teleport!.settings, self: () => this.account.identity?.device.id ?? "",
 				branches: () => {
 					const branches = new Map<string, string | null>();

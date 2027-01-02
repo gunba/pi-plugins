@@ -1,11 +1,12 @@
 import { join } from "node:path";
 import { SEARCH_ORIGIN, type SearchCoverage, type SearchPassage, type SearchRequest, type SearchResponse, type SearchSource } from "../shared/conversation-search.ts";
 import { SearchEmbedder } from "./search-embedder.ts";
+import { SearchRanking } from "./search-rank.ts";
 import { SearchScanner, type SearchScannerOptions } from "./search-scanner.ts";
 import { SearchStore, type QueryScope } from "./search-store.ts";
 
-export interface SearchWorkerOptions { directory: string; modelDirectory?: string; proxy?: string; scanner: SearchScannerOptions }
-export interface SearchWorkerConfig { computer?: string; scope?: string; capture: boolean; semantic: boolean; share: boolean; scanner: SearchScannerOptions }
+export interface SearchWorkerOptions { directory: string; /** Pi's agent folder, whose sign-ins the ranking uses. */ agentDir?: string; modelDirectory?: string; proxy?: string; scanner: SearchScannerOptions }
+export interface SearchWorkerConfig { computer?: string; scope?: string; capture: boolean; semantic: boolean; ranking: boolean; share: boolean; scanner: SearchScannerOptions }
 export type SearchWorkerCommand =
 	| { action: "configure"; config: SearchWorkerConfig }
 	| { action: "state" }
@@ -35,7 +36,8 @@ let receive = (message: unknown) => { early.push(message); };
 process.on("message", message => receive(message));
 const options = await new Promise<SearchWorkerOptions>(resolve => { receive = message => { receive = later => { early.push(later); }; resolve(message as SearchWorkerOptions); }; });
 const store = new SearchStore(join(options.directory, "index.sqlite"));
-let config: SearchWorkerConfig = { capture: false, semantic: false, share: true, scanner: options.scanner };
+const ranking = options.agentDir ? new SearchRanking(options.agentDir) : undefined;
+let config: SearchWorkerConfig = { capture: false, semantic: false, ranking: false, share: true, scanner: options.scanner };
 let revision = 0, closing = false, embedding = false, backgroundError: string | undefined;
 /** Nothing in scope waits for an embedding. Messages out of scope can, so an empty queue wouldn't tell. */
 let embedded = false;
@@ -72,13 +74,22 @@ function kick(): void {
 		.finally(() => { embedding = false; if (!closing && !backgroundError) setImmediate(kick); });
 }
 async function query(request: SearchRequest, remote: boolean): Promise<SearchResponse> {
-	const before = revision; let vector: Float32Array | undefined, error: string | undefined;
-	if (request.action === "search" && config.semantic && embedder.ready) {
-		try { [vector] = await embedder.embed([request.query], true); } catch (cause) { error = cause instanceof Error ? cause.message : String(cause); }
+	const before = revision; let error: string | undefined;
+	const unchanged = () => { if (closing || revision !== before) throw Error("The search workspace changed while the request was running."); };
+	const embed = async (questions: string[]) => {
+		if (!config.semantic || !embedder.ready) return [];
+		try { return await embedder.embed(questions, true); } catch (cause) { error = cause instanceof Error ? cause.message : String(cause); return []; }
+		finally { unchanged(); }
+	};
+	const counted = () => { const value = coverage(remote); if (error) value.semantic_error = error.slice(0, 300); return value; };
+	if (request.action === "search") {
+		// Without a classifier, or when it fails or is late, the results are in the search's own order.
+		if (ranking && config.ranking) try { const ranked = await ranking.search(store, request, scope(remote), coverage(remote), embed); if (ranked) { unchanged(); return ranked; } }
+		catch (cause) { unchanged(); console.error("Conversation search results are not ranked:", cause instanceof Error ? cause.message : cause); }
+		const [vector] = await embed([request.query]);
+		return store.search(request, scope(remote), counted(), vector);
 	}
-	if (closing || revision !== before) throw Error("The search workspace changed while the request was running.");
-	const current = coverage(remote); if (error) current.semantic_error = error.slice(0, 300);
-	if (request.action === "search") return store.search(request, scope(remote), current, vector);
+	const current = counted();
 	if (request.action === "read") return store.read(request, scope(remote), current);
 	return { origin: SEARCH_ORIGIN, mode: "status", coverage: current, hits: [], truncated: false, issues: [...scanner.status.warnings, ...store.issues(scope(remote))].slice(0, 10),
 		warning: "Coverage includes only retained, synchronized, non-excluded history. Offline computers may have newer changes that have not arrived." };

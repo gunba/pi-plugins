@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
-import { SEARCH_ORIGIN, SEARCH_PASSAGE_CHARS, type SearchCoverage, type SearchFilters, type SearchHit, type SearchPassage, type SearchRequest, type SearchResponse, type SearchSource } from "../shared/conversation-search.ts";
+import { SEARCH_ORIGIN, SEARCH_PASSAGE_CHARS, type SearchCoverage, type SearchFilters, type SearchHit, type SearchPassage, type SearchQuery, type SearchRequest, type SearchResponse, type SearchSource } from "../shared/conversation-search.ts";
 import { SEARCH_EMBEDDING_DIMENSIONS, SEARCH_EMBEDDING_MODEL } from "./search-embedder.ts";
 import { VectorIndex } from "./search-vectors.ts";
 
@@ -30,6 +30,17 @@ function refRange(prefix: string): [string, string] {
 	const value = prefix.toLowerCase();
 	if (!/^[0-9a-f]{12,64}$/.test(value)) throw Error("Invalid source reference.");
 	return [value, `${value}g`];
+}
+/** The first hits up to the limit, at most three of one conversation before any of those left over, unless only one is searched. */
+export function spread(hits: Iterable<SearchHit>, limit: number, one: boolean): SearchHit[] {
+	const kept: SearchHit[] = [], over: SearchHit[] = [], counts = new Map<string, number>();
+	for (const hit of hits) {
+		const count = counts.get(hit.session) ?? 0;
+		if (count >= 3 && !one) { over.push(hit); continue; }
+		kept.push(hit); counts.set(hit.session, count + 1);
+		if (kept.length >= limit) break;
+	}
+	return [...kept, ...over.slice(0, limit - kept.length)];
 }
 /** One search worker owns this connection. Transactions never suspend or invoke callbacks. */
 export class SearchStore {
@@ -553,29 +564,30 @@ export class SearchStore {
 		return result;
 	}
 	/** Candidate filtering happens before limits; embeddings only supplement the immediately available lexical lanes. */
-	search(request: Extract<SearchRequest, { action: "search" }>, scope: QueryScope, coverage: SearchCoverage, queryVector?: Float32Array): SearchResponse {
-		const listed = this.listed(scope, request.filters);
-		const words = this.lexical(request.query, scope, request.filters, "conversation", listed?.conversation);
-		const tools = request.filters.include_tools ? this.lexical(request.query, scope, request.filters, "tool", listed?.tool) : [];
-		const meaning = queryVector ? this.semantic(queryVector, scope, request.filters, listed?.conversation) : [];
-		const scores = new Map<number, number>();
-		for (const [list, weight] of [[words, 1], [tools, 0.75], [meaning, 1]] as const)
-			list.forEach((id, index) => scores.set(id, (scores.get(id) ?? 0) + weight / (60 + index)));
-		const ranked = [...scores].sort((a, b) => b[1] - a[1]), where = this.filter(scope, request.filters), hits: SearchHit[] = [], perSession = new Map<string, number>();
-		const overflow: SearchHit[] = [];
-		for (const [id] of ranked) {
+	search(request: SearchQuery, scope: QueryScope, coverage: SearchCoverage, queryVector?: Float32Array): SearchResponse {
+		const found = this.found([{ query: request.query, vectors: queryVector ? [queryVector] : [] }], request.filters, scope);
+		return this.respond(request, spread(found, request.limit, !!request.filters.session), coverage, queryVector ? "hybrid" : "keyword");
+	}
+	/** As many of the hits, in order, as fit in the characters asked for. */
+	respond(request: SearchQuery, hits: SearchHit[], coverage: SearchCoverage, mode: SearchResponse["mode"]): SearchResponse {
+		return this.pack(hits, coverage, request.max_chars, undefined, mode);
+	}
+	/** What the questions find together, best first: the keyword lanes and a meaning lane for each vector, fused by reciprocal rank. */
+	*found(questions: readonly { query: string; vectors: readonly Float32Array[] }[], filters: SearchFilters, scope: QueryScope): Generator<SearchHit> {
+		const listed = this.listed(scope, filters), where = this.filter(scope, filters), scores = new Map<number, number>();
+		const add = (ids: readonly number[], weight: number) => ids.forEach((id, index) => scores.set(id, (scores.get(id) ?? 0) + weight / (60 + index)));
+		for (const { query, vectors } of questions) {
+			add(this.lexical(query, scope, filters, "conversation", listed?.conversation), 1);
+			if (filters.include_tools) add(this.lexical(query, scope, filters, "tool", listed?.tool), 0.75);
+			for (const vector of vectors) add(this.semantic(vector, scope, filters, listed?.conversation), 1);
+		}
+		for (const [id] of [...scores].sort((a, b) => b[1] - a[1])) {
 			// Without the hint SQLite picks a scope index and scans every passage in the workspace for each hit.
 			const row = this.sql(`SELECT p.*,c.hash,c.text,s.session,s.title,s.project,s.kind FROM passages p INDEXED BY passages_chunk JOIN chunks c ON c.id=p.chunk
 				JOIN sources s ON s.scope=p.scope AND s.computer=p.computer AND s.id=p.source WHERE p.chunk=? AND ${where.sql} ORDER BY p.at DESC,p.ordinal DESC LIMIT 1`)
 				.get(id, ...where.parameters) as unknown as Parameters<SearchStore["hit"]>[0] | undefined;
-			if (!row) continue;
-			const hit = this.hit(row, scope), count = perSession.get(hit.session) ?? 0;
-			if (count >= 3 && !request.filters.session) { overflow.push(hit); continue; }
-			hits.push(hit); perSession.set(hit.session, count + 1);
-			if (hits.length >= request.limit) break;
+			if (row) yield this.hit(row, scope);
 		}
-		hits.push(...overflow.slice(0, Math.max(0, request.limit - hits.length)));
-		return this.pack(hits, coverage, request.max_chars, undefined, queryVector ? "hybrid" : "keyword");
 	}
 	/** Expand along searchable parent links; at a branch split, stop instead of mixing mutually exclusive continuations. */
 	read(request: Extract<SearchRequest, { action: "read" }>, scope: QueryScope, coverage: SearchCoverage): SearchResponse {

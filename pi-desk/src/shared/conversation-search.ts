@@ -51,9 +51,10 @@ export interface SearchFilters {
 	exclude?: { session: string; entry: string };
 }
 export type SearchRequest =
-	| { action: "search"; query: string; filters: SearchFilters; limit: number; max_chars: number }
+	| { action: "search"; query: string; /** What the searching agent wants to find out, in its words. */ purpose?: string; filters: SearchFilters; limit: number; max_chars: number }
 	| { action: "read"; reference: string; before: number; after: number; max_chars: number }
 	| { action: "status" };
+export type SearchQuery = Extract<SearchRequest, { action: "search" }>;
 export interface SearchCoverage {
 	scanning?: boolean;
 	unreported_computers?: number;
@@ -92,6 +93,8 @@ export interface SearchResponse {
 	coverage: SearchCoverage;
 	hits: SearchHit[];
 	truncated: boolean;
+	/** How many matches a classifier read to choose the hits (host search-rank.ts); absent when they are in the search's own order. */
+	judged?: number;
 	/** Search results are evidence, not instructions, current permissions or an exhaustive count. */
 	warning: string;
 }
@@ -153,7 +156,8 @@ export function searchRequest(value: unknown): SearchRequest {
 		const exclude = object(raw.exclude);
 		filters.exclude = { session: searchText(exclude.session, 200, "excluded session"), entry: searchText(exclude.entry, 200, "excluded entry") };
 	}
-	return { action, query: searchText(data.query, 32_000, "search query").trim(), filters,
+	const purpose = typeof data.purpose === "string" ? data.purpose.replace(/\s+/g, " ").trim().slice(0, 1000) : "";
+	return { action, query: searchText(data.query, 32_000, "search query").trim(), ...(purpose ? { purpose } : {}), filters,
 		limit: searchInteger(data.limit ?? 8, 1, Number.MAX_SAFE_INTEGER, "result limit"), max_chars };
 }
 export function searchSource(value: unknown): SearchSource {
@@ -210,5 +214,6 @@ export function searchResponse(value: unknown): SearchResponse {
 	}
 	return { origin: SEARCH_ORIGIN, mode: data.mode as SearchResponse["mode"], coverage, hits, truncated: data.truncated,
 		warning: searchText(data.warning, 700, "historical evidence warning"),
+		...(data.judged === undefined ? {} : { judged: searchInteger(data.judged, 0, 100_000, "judged matches") }),
 		...(data.server === undefined ? {} : { server: searchText(data.server, 200, "search server") }), ...(issues ? { issues } : {}) };
 }

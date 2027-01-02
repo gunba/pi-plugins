@@ -151,7 +151,8 @@ On each source computer, optional local settings are stored at
 
 `exclude` applies to that computer's original histories; a root ID also excludes
 its secondary histories. `semantic: false` disables this host's embeddings while
-retaining keyword search. Original files are never changed by these settings.
+retaining keyword search, and `ranking: false` the choosing of results by a model.
+Original files are never changed by these settings.
 
 ## Retrieval and resources
 
@@ -162,6 +163,20 @@ and weighted reciprocal-rank fusion combine the lanes, with session variation to
 keep one long transcript from occupying every result. Project, session, date,
 workspace and speaker restrictions apply before candidate limits. Reads follow
 searchable ancestry and stop at ambiguous branch splits.
+
+A classifier then chooses the results. TypeSafe's Jev reads the first 100 matches
+beside the query and the description the agent gave its call, and judges whether each
+states a fact that is needed. Those that do are returned, best first, and the best three
+always. When fewer than ten seem to help, a small model (Claude Haiku, or the cheapest
+ChatGPT one) reads the best eight and writes up to three further searches, whose results
+Jev reads too. On 175 real searches the search's own order returned 45% of the needed
+facts, and this 73%, with fewer passages; the method is in `search-rank.ts`. It adds about
+half a second, or three seconds with a second search, and costs about a tenth of a cent.
+
+This sends the query, the description and the matching passages to TypeSafe, and when
+little was found the best eight to Anthropic or OpenAI, with the search server's
+sign-ins. `"ranking": false` in its settings (above) turns it off. Without a TypeSafe
+sign-in, or when it doesn't answer, results are in the search's own order.
 
 One process answers searches one at a time, so each has to be quick. On 2 January
 2027, with 5.2 million passages (3.7 million texts, 318,000 of them messages) on the
@@ -192,8 +207,8 @@ workspace server, where a batch of 16 took 2.5 s. The process uses roughly 1 GiB
 with 318,000 embeddings in memory. Initial backfill can take hours on a small
 server, but keyword search remains available and status reports the backlog.
 
-Indexing and retrieval use no paid inference API and send no history to an
-embedding vendor. The server pays ordinary storage/CPU costs. Returned passages
+Indexing uses no paid inference API and sends no history to an embedding vendor.
+The server pays ordinary storage/CPU costs. Returned passages
 enter the calling agent's context and its configured model provider, with the
 normal usage costs. `mode` distinguishes `hybrid`, `keyword`, `context` and
 `status`; partial coverage must not be interpreted as "this never happened."
@@ -202,7 +217,8 @@ The design follows the useful retrieval pattern in
 [Turnbook, formerly graph-mind](https://github.com/goyohan0611-png/turnbook): local
 embeddings plus keyword retrieval and bounded source expansion. It does not
 introduce a graph database, a separate search daemon, or a generative model call
-to summarize each document.
+to summarize each document. Choosing among candidates follows
+[Retrieve, Expand, Decide](https://arxiv.org/abs/2612.51072).
 
 For development, use the repository's `npm --prefix pi-desk ci --ignore-scripts`
 installation path and rebuild the required keyring dependency as usual. CPU ONNX
