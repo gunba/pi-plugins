@@ -200,18 +200,22 @@ export function CommentTool({ scope, comments, phone, added }: {
 	}, [scope]);
 	const shown = writing ?? chosen;
 	useLayoutEffect(() => {
-		const element = floating.current, root = document.querySelector(scope)?.getBoundingClientRect();
-		if (phone || !shown || !element || !root) return;
+		const element = floating.current;
+		if (phone || !shown || !element) return;
 		const place = () => {
-			const words = shown.range.getBoundingClientRect(), { width, height } = element.getBoundingClientRect(), gap = 7;
-			const below = writing ? words.bottom + gap : words.top + shown.y + 14, top = below + height <= innerHeight - gap ? below : words.top - height - gap;
-			element.style.left = `${Math.max(root.left + gap, Math.min(words.left + shown.x - (writing ? 24 : 0), root.right - width - gap))}px`;
-			element.style.top = `${Math.max(gap, top)}px`;
-			element.style.visibility = !writing && (words.bottom < root.top || words.top > root.bottom) ? "hidden" : "";
+			const area = elementOf(shown.range.startContainer)?.closest(".transcript-scroll, .home-log")?.getBoundingClientRect(), words = shown.range.getBoundingClientRect();
+			// The words' reply was drawn anew: this stays where it was.
+			if (!area || !words.height) return;
+			const { width, height } = element.getBoundingClientRect(), gap = 7, pointer = words.top + shown.y;
+			const [below, above] = writing ? [words.bottom + gap, words.top - height - gap] : [pointer + 14, pointer - height - 14];
+			element.style.left = `${Math.max(area.left + gap, Math.min(words.left + shown.x - (writing ? 24 : 0), area.right - width - gap))}px`;
+			element.style.top = `${Math.max(area.top + gap, Math.min(below + height <= area.bottom - gap ? below : above, area.bottom - height - gap))}px`;
+			// The button goes with its words. The field stays in view: hidden, it would lose what is being typed.
+			element.style.visibility = !writing && (words.bottom < area.top || words.top > area.bottom) ? "hidden" : "";
 		};
 		place(); addEventListener("scroll", place, true); addEventListener("resize", place);
 		return () => { removeEventListener("scroll", place, true); removeEventListener("resize", place); };
-	}, [shown, phone, scope]);
+	}, [shown, writing, phone]);
 	if (!shown) return null;
 	const tool = <div className={`comment-tool${phone ? "" : " floating"}`} ref={floating}>{writing
 		? <>{phone && <blockquote>{writing.words.words}</blockquote>}<CommentField label={`Comment on “${writing.words.words}”`} close={text => { setWriting(undefined); if (text) { comments.add(writing.words, text); added(); } }} /></>
