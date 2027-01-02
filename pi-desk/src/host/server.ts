@@ -365,7 +365,6 @@ export class DeskHost {
 			await this.account.start();
 			this.control.publish(directory);
 			this.updates.start();
-			void this.countAllWritten();
 			if (!restoreTicket) {
 				for (const [key, instance] of adoption) {
 					const managed = this.sessions.get(key)!;
@@ -374,6 +373,7 @@ export class DeskHost {
 				this.restoringUpdate = false;
 				this.updates.refresh();
 			}
+			void this.catchUpAll();
 			if (restoreTicket) this.restoreUpdateJob = this.restoreUpdatedConversations(restoreTicket).catch(error => {
 				console.error("Conversation restoration failed:", error instanceof Error ? error.message : String(error));
 			}).finally(() => {
@@ -699,11 +699,15 @@ export class DeskHost {
 		managed.view = { ...managed.view, written };
 		if (news) { this.events.emit({ type: "session", session: managed.view }); this.persistEvent(); }
 	}
-	/** The same for every conversation listed, one at a time: Desk may have been off while one was used, or never counted it. */
-	private async countAllWritten(): Promise<void> {
+	/** Counts again, and hears a last answer of which nothing is kept: Desk may have been off while the conversation was used, or didn't keep it yet. */
+	private async catchUp(managed: ManagedSession): Promise<void> {
+		if (managed.view.news || managed.view.snapshot?.activity === "running") await this.countWritten(managed); else await this.hear(managed);
+	}
+	/** That for every conversation without a process, one at a time; the others follow once theirs is connected (createSession). */
+	private async catchUpAll(): Promise<void> {
 		for (const managed of [...this.sessions.values()]) {
 			if (this.closing) return;
-			if (managed.view.news || managed.view.snapshot?.activity === "running") await this.countWritten(managed); else await this.hear(managed);
+			if (!managed.worker) await this.catchUp(managed);
 		}
 	}
 	private async providerName(id: string): Promise<string> {
@@ -1261,7 +1265,7 @@ export class DeskHost {
 			this.saved?.invalidate();
 			this.events.emit({ type: "session", session: managed.view });
 			this.persistEvent(true);
-			void this.countWritten(managed);
+			void (adopt ? this.catchUp(managed) : this.countWritten(managed));
 			this.refreshParties();
 			managed.reconciling = true;
 			void this.reconcileInputs(managed);

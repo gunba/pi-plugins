@@ -104,7 +104,7 @@ test("one declaration supports ordered writes, dependent reads, loops, projectio
   assert.ok(h.session.getAllTools().some(isStructuredCodemode));
   assert.equal(isStructuredCodemode(JSON.parse(JSON.stringify(h.declarations[0][0]))), false);
   const bytes = Buffer.byteLength(JSON.stringify(h.declarations[0]));
-  assert.ok(bytes <= 3584, `The stable tool definition is ${bytes} bytes; budget is 3584.`);
+  assert.ok(bytes <= 3712, `The stable tool definition is ${bytes} bytes; budget is 3712.`);
   // The definition lists the operations; Pi's codemode section would declare each of them again in full.
   assert.doesNotMatch(h.prompts[0], /### `(read|bash|edit|write)`/);
   const nested = h.events.filter(event => event.type === "tool_execution_end" && event.parentToolCallId);

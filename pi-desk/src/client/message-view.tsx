@@ -424,7 +424,9 @@ function MessageRow({ message, sessionKey, source, results, thinking, traceConti
 	const dictated = withoutDictationNote(message);
 	if (dictated) message = dictated.message;
 	return <ReferenceContext value={{ message: message.id, source }}>
-		<article className={`message message-${message.role}${activityOnly ? " message-activity" : ""}${traceContinues ? " message-trace-tail" : ""}${faded}`}>
+		{/* data-reply: the user can comment on what it says (comments.tsx). */}
+		<article className={`message message-${message.role}${activityOnly ? " message-activity" : ""}${traceContinues ? " message-trace-tail" : ""}${faded}`}
+			data-reply={message.role === "assistant" && !activityOnly && !thinking && !source ? rowKey ?? message.id : undefined}>
 			{!activityOnly && <div className="message-heading"><span className={message.role === "assistant" ? "assistant-avatar" : "message-label"}>
 				{message.role === "assistant" ? "π" : message.role === "user" ? source ? "Input" : "You" : "Note"}</span>
 				{message.role === "assistant" && <strong>Pi</strong>}{time}

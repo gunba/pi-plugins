@@ -69,6 +69,7 @@ const READERS: Record<string, (args: Args) => string> = {
 	},
 	mcp: args => [str(args.server), str(args.tool) || str(args.search)].filter(Boolean).join(" · "),
 	update_plan: args => [str(args.action), str(args.objective)].filter(Boolean).join(": "),
+	ask_user: args => str(args.question) || (Array.isArray(args.questions) ? (args.questions as Args[]).map(part => str(part?.question)).filter(Boolean).join(" · ") : ""),
 	show: args => str(args.title),
 	dashboard: args => `${str(args.action)} ${str(args.name)}`.trim(),
 	update_goal: args => [str(args.action), str(args.objective) || str(args.blocked_reason)].filter(Boolean).join(": "),

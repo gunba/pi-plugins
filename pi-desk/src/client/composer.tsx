@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import type { ChatMessage, SessionView, ViewSnapshot, WorkerCommand } from "../shared/protocol.ts";
 import { AttachmentList, type useAttachments } from "./attachments.tsx";
+import { CommentLabels, type Comments } from "./comments.tsx";
 import type { useCommandCompletion } from "./command-completion.tsx";
 import { composerKey, deliveryPreferenceKey, dictatedKey, draftKey, type Delivery } from "./composer-keys.ts";
 import { ComposerResize } from "./composer-resize.tsx";
@@ -15,7 +16,7 @@ import { ModelPicker } from "./model-picker.tsx";
  * The message box: attachments, slash-command completion, Up and Down to recall earlier messages, the model and
  * reasoning controls, the conversation's status, dictation, Stop and Send.
  */
-export function Composer({ session, selected, selectedRef, composerInput, recall, messages, draft, setDraft, attachments, completion, deliveryMode, setDeliveryMode,
+export function Composer({ session, selected, selectedRef, composerInput, recall, messages, draft, setDraft, attachments, comments, completion, deliveryMode, setDeliveryMode,
   send, command, run, commandPromise, busy, controlBusy, settingBusy, connected, closing, sending, controls, extensionErrors, computer, dictation,
   accounts, history, openView, report }: {
   session: SessionView; selected: string; selectedRef: { readonly current: string };
@@ -24,7 +25,7 @@ export function Composer({ session, selected, selectedRef, composerInput, recall
   recall: { current: Recall | undefined };
   messages: readonly ChatMessage[];
   draft: string; setDraft: Dispatch<SetStateAction<string>>;
-  attachments: ReturnType<typeof useAttachments>; completion: ReturnType<typeof useCommandCompletion>;
+  attachments: ReturnType<typeof useAttachments>; comments: Comments; completion: ReturnType<typeof useCommandCompletion>;
   deliveryMode: Delivery; setDeliveryMode: (value: Delivery) => void;
   send: (delivery?: Delivery, dictated?: string) => Promise<void>;
   command: <T = unknown>(command: WorkerCommand) => Promise<T>;
@@ -76,6 +77,7 @@ export function Composer({ session, selected, selectedRef, composerInput, recall
       if (!sending && attachments.ready) attachments.add(event.dataTransfer.files);
     }}>
     <ComposerResize input={composerInput} />
+    <CommentLabels comments={comments} />
     <AttachmentList files={attachments.files} progress={attachments.progress} disabled={sending} remove={attachments.remove} />
     <input ref={fileInput} type="file" multiple hidden aria-label="Choose attachments" disabled={sending || !attachments.ready}
       onChange={event => { if (event.target.files) attachments.add(event.target.files); event.target.value = ""; }} />
@@ -179,7 +181,7 @@ export function Composer({ session, selected, selectedRef, composerInput, recall
         <DeliveryControl value={deliveryMode} scope={selected} busy={busy && !controlBusy}
           canSendNow={!!session.workerRuntime?.sendNow} send={value => void send(value)}
           choose={value => { setDeliveryMode(value); localStorage.setItem(deliveryPreferenceKey, value); composerInput.current?.focus({ preventScroll: true }); }}
-          disabled={(!draft.trim() && !attachments.files.length) || !attachments.ready || !!extensionErrors.length
+          disabled={(!draft.trim() && !attachments.files.length && !comments.list.length) || !attachments.ready || !!extensionErrors.length
             || sending || controlBusy || !connected || !session.activation || !["starting", "ready"].includes(session.state)} />
       </div>
     </div>

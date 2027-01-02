@@ -747,6 +747,10 @@ details[open] > summary:before {
 .message-user { margin-left:0; margin-right:auto; width:fit-content; min-width:min(160px, 100%); max-width:100%; }
 /* A message on its way to Pi, until the conversation shows Pi's copy. */
 .message-outgoing { opacity:.6; }
+/* Quoted words and the answer to them stand together (comments.tsx). */
+.message-user .markdown > blockquote { margin:14px 0 3px; border-color:color-mix(in srgb, var(--accent) 75%, transparent); }
+.message-user .markdown > blockquote:first-child { margin-top:0; }
+.markdown hr { height:0; margin:14px 0; border:0; border-top:1px solid color-mix(in srgb, var(--text) 24%, transparent); }
 .message-user .message-heading { justify-content:flex-start; margin-bottom:7px; color:var(--muted); }
 /* minmax(0, 1fr): a wide code block or table scrolls in its own box instead of widening the message and the chat. */
 .message-assistant > .message-body { padding-left:34px; display:grid; grid-template-columns:minmax(0, 1fr); gap:8px; }
@@ -1436,11 +1440,23 @@ details[open] > summary:before {
 .question-scroll .choice strong { flex:0 1 auto; min-width:0; }
 .question-scroll .choice small { flex:1 1 0; min-width:0; margin:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .question-scroll .choice.chosen > span { flex-wrap:wrap; }
-.question-scroll .choice.chosen small { flex-basis:100%; white-space:normal; }
+.question-scroll .choice.chosen small { flex:0 1 auto; white-space:normal; }
 /* Ticking one of several shows no more of it, so the rest of the list stays where it is. */
 .question-scroll .choice:has([type=checkbox]) > span { flex:1; flex-wrap:wrap; column-gap:8px; row-gap:0; }
 .question-scroll .choice:has([type=checkbox]) small { flex:1 1 14em; white-space:normal; }
+.question-scroll .choice em { flex:none; color:var(--accent); font-size:11px; font-style:normal; }
 .question-scroll .question-context { max-height:min(24dvh,160px); line-height:1.5; }
+/* Several questions, one below the other. */
+.inline-question:has(.question-part) { max-height:min(66dvh,900px); }
+.question-part { padding:8px 0 2px; }
+.question-part + .question-part { margin-top:6px; border-top:1px solid var(--border); }
+.question-part-title { display:flex; align-items:center; gap:2px; min-height:32px; }
+.question-part-title > .quiet-action { flex:none; margin:0; }
+.question-part h4 { min-width:0; margin:0 8px 0 0; font-size:14px; font-weight:600; line-height:1.45; }
+.question-part h4 > span { color:var(--muted); font-weight:400; }
+.question-part .choices { margin:4px 0 8px; }
+.question-part .choices.short { flex-flow:row wrap; }
+.question-part textarea { margin:0 0 8px; }
 /* Answers start as one line and grow with what is typed. */
 .question-scroll textarea { min-height:0; field-sizing:content; max-height:min(40dvh,280px); resize:none; }
 .question-form > .dialog-actions { position:static; flex:none; margin-top:10px; padding:10px 0 0; border-top:1px solid var(--border); background:var(--surface); }

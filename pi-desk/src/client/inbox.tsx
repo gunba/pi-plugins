@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { UiAnswer } from "../../../pi-ui/index.ts";
-import { asksInBackground } from "../shared/attention.ts";
+import { asksInBackground, questionText } from "../shared/attention.ts";
 import { clip, inbox, plainText, waitingCount, type InboxItem, type InboxPlace } from "../shared/inbox.ts";
 import type { InteractionSnapshot } from "../shared/protocol.ts";
 import { backgroundWork, watchNames } from "./activity.ts";
@@ -105,7 +105,11 @@ function whenLabel(at: number): string {
 const LEAD = 130, TOPIC = 70;
 /** What a row says: a question and its details, or what the agent said, with the sentence that asks for something in bold. */
 function said({ session, questions: [question] }: Item): { before?: string; bold?: string; after?: string } {
-	if (question) return { bold: question.form.title, after: question.form.kind === "confirm" ? question.form.message : plainText(question.form.context ?? "") };
+	if (question) {
+		const { form } = question;
+		return form.kind === "question" && form.parts ? { before: `${form.title}:`, bold: form.parts.map(part => part.title).join(" · ") }
+			: { bold: form.title, after: form.kind === "confirm" ? form.message : plainText(form.context ?? "") };
+	}
 	if (session.signIn) return { bold: `Sign in to ${session.signIn.name} again.`, after: session.signIn.error };
 	if (session.state === "failed") return { after: session.error };
 	const { news } = session, asks = news?.asks;
@@ -140,16 +144,16 @@ function Row({ item, selected, group, computer, inbox, open, report }: {
 	const line = place !== "needs" && place !== "finished", { before, bold, after } = line ? {} : said(item);
 	const why = place !== "needs" ? "" : question ? asksInBackground(question.form) ? "" : "agent waits" : session.signIn ? "" : session.state === "failed" ? "not running" : session.news?.error ? "stopped on an error" : "";
 	const error = place === "needs" && !question && (session.news?.error || session.signIn || session.state === "failed");
-	const dot = place === "needs" ? error ? "error" : "waiting" : place === "finished" ? item.unread ? "finished" : "read" : place === "working" && session.snapshot?.activity === "running" ? "running" : place === "working" || place === "waiting" ? "background" : "read";
+	const dot = place === "needs" || place === "finished" ? error ? "error" : question ? "waiting" : "finished" : place === "working" && session.snapshot?.activity === "running" ? "running" : place === "working" || place === "waiting" ? "background" : "read";
 	const time = place === "snoozed" ? whenLabel(session.snoozed!.until) : place === "waiting" ? "" : age(item.at, inbox.now);
-	const text = place === "working" ? doing(session) : place === "waiting" ? waitsFor(session) : place === "snoozed" || place === "done" ? plainText(question?.form.title ?? session.news?.asks ?? session.news?.text ?? "") : undefined;
+	const text = place === "working" ? doing(session) : place === "waiting" ? waitsFor(session) : place === "snoozed" || place === "done" ? plainText(question ? questionText(question.form) : session.news?.asks ?? session.news?.text ?? "") : undefined;
 	const answer = async (answer: UiAnswer) => {
 		setAnswering(true);
 		try { await api(`/sessions/${session.key}/command`, { id: crypto.randomUUID(), generation: session.ui?.generation, command: { kind: "answer", id: question!.id, answer } }); }
 		catch (failure) { setAnswering(false); report(`${conversationTitle(session)}: ${failure instanceof Error ? failure.message : String(failure)}`); }
 	};
 	const answers = place === "needs" && question ? choices(question) : [];
-	return <li className={`inbox-row ${line ? "line" : place}${selected ? " selected" : ""}${item.unread || place === "needs" ? "" : " read"}`} data-key={session.key}>
+	return <li className={`inbox-row ${line ? "line" : place}${selected ? " selected" : ""}${line ? " read" : ""}`} data-key={session.key}>
 		{/* A row clicked with the mouse (detail is 0 from the keyboard) keeps no focus: any key pressed later, even Shift, would put the ring on it. */}
 		<button type="button" className="inbox-open" aria-current={selected ? "true" : undefined} onClick={event => { if (event.detail) event.currentTarget.blur(); open(session.key); }}>
 			<span className={`status-dot ${dot}`} aria-hidden="true" />

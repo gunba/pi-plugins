@@ -14,7 +14,8 @@ and controls; it does not run a second agent or copy plugin stores.
 | Prompt, steer, follow-up and stop | Icon send control with a browser-saved Enter default and visible queue bars; **Send now** / Ctrl+Enter interrupts the current turn and admits the new message once, preserving accepted native queues. Stop dispatches pending steering into the next native turn. Older pinned workers show Send now as unavailable. |
 | Name, pin, branch, fork, compact and reload | Inline title rename; other controls in conversation settings |
 | Close worker | Header or sidebar close action with confirmation; saved native history remains |
-| Questions | Native forms with a question chooser, drafts, deadlines and child attribution; mobile dialogs stay above the composer and within the keyboard viewport |
+| Comments on a reply | Select words in it and press **Comment**; they wait above the message box and go with the next message, each under the words it is about |
+| Questions | Native forms for one question or several, with the agent's recommendation selected and notes on a choice; a question chooser, drafts, deadlines and child attribution; mobile dialogs stay above the composer and within the keyboard viewport |
 | Briefs and reviews | Every reply that ends a turn offers **What do I need to know?** and, when the turn changed files, **Review the changes**: buttons on the latest reply, icons beside copy and rewind on earlier ones. A brief on an earlier turn is written from the conversation up to that reply, without the prompt cache |
 | Presence and notifications | Away after 15 minutes without use of Desk on any device, shown under **Settings → Notifications**; the switch there sends questions and finished work to a phone at any time |
 | What needs the user | **Inbox** (Alt+I): questions, last answers and errors of every agent, with what each is doing; answer, snooze or be done with each (README.md) |

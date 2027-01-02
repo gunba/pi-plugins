@@ -191,7 +191,7 @@ export class PhoneNotices {
 		const choices: [string, UiAnswer][] = form.kind === "confirm" ? [["Yes", { kind: "confirm", confirmed: true }], ["No", { kind: "confirm", confirmed: false }]]
 			: form.kind === "question" && !form.allowMultiple && form.options.length === 2
 				? form.options.map(option => [option.title, { kind: "selection", selections: [option.title] }] as [string, UiAnswer]) : [];
-		const detail = form.kind === "confirm" ? form.message : form.context ?? "";
+		const detail = form.kind === "confirm" ? form.message : [...(form.kind === "question" && form.parts ? form.parts.map((part, index) => `${index + 1}. ${part.title}`) : []), form.context].filter(Boolean).join("\n");
 		// Tagged by question, so one sent again replaces its notification instead of adding another.
 		this.send({ title: `${name(view)} asks`, body: excerpt([form.title, detail].filter(Boolean).join("\n"), 500), tag: `question:${this.key(view)}/${question}`,
 			session: this.key(view), urgency: "high",

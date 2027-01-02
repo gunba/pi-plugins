@@ -79,14 +79,22 @@ export interface UiView {
 	close?: boolean;
 	actions?: UiAction[];
 }
-export interface UiQuestion {
-	kind: "question";
+/** What is asked, and how it can be answered: a whole question, or one of several asked in one form. */
+export interface UiQuestionPart {
 	title: string;
 	context?: string;
 	options: { title: string; description?: string }[];
+	/** The options its asker recommends, by title: marked, and selected from the start. */
+	picks?: string[];
 	allowMultiple: boolean;
 	allowFreeform: boolean;
+	/** A note can go with the chosen options. */
 	allowComment: boolean;
+}
+export interface UiQuestion extends UiQuestionPart {
+	kind: "question";
+	/** Several questions answered in one form. The question's own title and context head them, and it has no options. */
+	parts?: UiQuestionPart[];
 	/** Asked without waiting (ask_user wait: false): the agent works on, so the conversation isn't waiting on the user. */
 	background?: boolean;
 	/**
@@ -109,10 +117,12 @@ export interface UiConfirmation { kind: "confirm"; title: string; message: strin
 export type UiInteraction = UiQuestion | UiTextInput | UiConfirmation;
 /** A file the user attached to an answer, saved on the computer the conversation runs on. */
 export type UiFile = { name: string; path: string; size: number; mimeType: string };
+export type UiPartAnswer = { kind: "selection"; selections: string[]; comment?: string } | { kind: "freeform"; text: string };
 /** Hosts that can take files give a question's answer files; other interactions never have them. */
 export type UiAnswer =
-	| { kind: "selection"; selections: string[]; comment?: string; files?: UiFile[] }
-	| { kind: "freeform"; text: string; files?: UiFile[] }
+	| UiPartAnswer & { files?: UiFile[] }
+	/** One answer for each of the question's parts, in their order; null for one left open. */
+	| { kind: "answers"; answers: (UiPartAnswer | null)[]; files?: UiFile[] }
 	| { kind: "confirm"; confirmed: boolean };
 export type UiResource = {
 	path: string; title: string; kind: "context" | "skill" | "prompt" | "extension";

@@ -19,6 +19,7 @@ import { CloseConversationButton } from "./close-conversation.tsx";
 import { useCommandCompletion } from "./command-completion.tsx";
 import { deskCommandHandlers } from "./command-handlers.ts";
 import { CompactionOverlay } from "./compaction-overlay.tsx";
+import { CommentTool, useComments } from "./comments.tsx";
 import { Composer } from "./composer.tsx";
 import { draftKey, readDelivery } from "./composer-keys.ts";
 import { useConfirmation } from "./confirmation.tsx";
@@ -196,6 +197,7 @@ export function App({ account }: { account?: BrowserAccount }) {
     ? currentComputer?.connected ?? state.host.computers.some(computer => computer.connected)
     : transportConnected;
   const epoch = currentComputer?.epoch ?? localEpoch;
+  const comments = useComments(selected);
   const attachments = useAttachments(selected, setError, session?.activation && canCompose && connected
     ? { session: session.key, send: command => api(`/sessions/${session.key}/uploads`, { activation: session.activation, command }) } : undefined);
   const ui = session?.ui, views = useMemo(() => openableViews(session), [session]);
@@ -306,7 +308,7 @@ export function App({ account }: { account?: BrowserAccount }) {
     setDraft(text); localStorage.setItem(draftKey(selected), text);
   });
   const messages = state.messages[selected] ?? emptyMessages;
-  const { send, sendText, sending, outgoing, outgoingReceipts, inFlight } = useMessageSending({ selected, selectedRef, session, messages, connected, epoch, attachments, draft, setDraft, deliveryMode,
+  const { send, sendText, sending, outgoing, outgoingReceipts, inFlight } = useMessageSending({ selected, selectedRef, session, messages, connected, epoch, attachments, comments, draft, setDraft, deliveryMode,
     controlBusy, extensionErrors, commandHandlers, command, confirmation, confirmationContext,
     show: (title, text) => setCommandOutput({ title, text }), delivered: () => setLatestRequest(value => value + 1), report: setError });
   // Reply buttons on shown work and changes quote them into the composer.
@@ -679,7 +681,7 @@ export function App({ account }: { account?: BrowserAccount }) {
         {phone && <CallStrip />}
         {(homeSelected || homeOpen) && <Home shown={homeSelected} notified={homeNotified} host={host} connected={connected} openNavigation={() => setSidebar(true)} startConversation={text => new Promise(resolve => newConversation.open(undefined, undefined, undefined, "", text, resolve))}
           openConversation={(key, view) => { setSelected(key); setSidebar(false); setPanel(view ? "view" : undefined); if (view) setFocusedView(view); }}
-          waiting={{ needs: inbox.places.needs.length, finished: inbox.places.finished.filter(item => item.unread).length, working: inbox.places.working.length }} openInbox={() => showInbox(true)}
+          waiting={{ needs: inbox.places.needs.length, finished: inbox.places.finished.length, working: inbox.places.working.length }} openInbox={() => showInbox(true)}
           openDashboards={chosen => { setDashboardChosen(chosen); setSelected("dashboards"); setPanel(undefined); }} />}
         {homeSelected ? null : phone && inboxShown ? <InboxList host={host} inbox={inbox} group={group} selected="" phone open={openWaiting} openNavigation={() => setSidebar(true)} report={setError} />
           : selected === "dashboards" ? <Dashboards host={host} connected={connected} start={dashboardChosen} openNavigation={() => setSidebar(true)}
@@ -860,8 +862,9 @@ export function App({ account }: { account?: BrowserAccount }) {
                 ? (queue, id) => { setLatestRequest(value => value + 1); run({ kind: "queue_now", queue, id }); } : undefined}
               cancel={connected && session.state === "ready" && session.workerRuntime?.queueTargets
                 ? (queue, id) => void cancelWaiting(queue, id) : undefined} />}
+            <CommentTool scope=".main:not(.main-home)" comments={comments} phone={phone} added={() => { if (!phone) composerInput.current?.focus({ preventScroll: true }); }} />
             <Composer session={session} selected={selected} selectedRef={selectedRef} composerInput={composerInput} recall={recall} messages={messages}
-              draft={draft} setDraft={setDraft} attachments={attachments} completion={completion} deliveryMode={deliveryMode} setDeliveryMode={setDeliveryMode}
+              draft={draft} setDraft={setDraft} attachments={attachments} comments={comments} completion={completion} deliveryMode={deliveryMode} setDeliveryMode={setDeliveryMode}
               send={send} command={command} run={run} commandPromise={commandPromise} busy={busy} controlBusy={controlBusy} settingBusy={settingBusy}
               connected={connected} closing={closing} sending={sending} controls={controls} extensionErrors={extensionErrors}
               computer={currentComputer?.name ?? state.host.name} dictation={dictationComputer(state.host?.computers, session?.computer, state.host?.dictation)}

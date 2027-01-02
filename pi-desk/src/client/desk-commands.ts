@@ -21,6 +21,11 @@ export function deskCommandCatalog(native: PromptCommandInfo[], handlers: DeskCo
 	return commands.map(command => command.kind === "builtin" && !command.execution && !Object.hasOwn(handlers, command.name)
 		? { ...command, unavailable: gaps[command.name] ?? "This command needs Pi's terminal UI; no Desk adapter is available." } : command);
 }
+/** Whether a message starts with a command there is: one of Pi's or Desk's, a skill or a prompt. */
+export function startsWithCommand(text: string, native: PromptCommandInfo[], handlers: DeskCommandHandlers = {}): boolean {
+	const name = promptCommandName(text);
+	return !!name && (native.some(command => command.name === name) || Object.hasOwn(handlers, name));
+}
 export function deskCommand(text: string, native: PromptCommandInfo[], handlers: DeskCommandHandlers = {}) {
 	const name = promptCommandName(text);
 	const command = name && deskCommandCatalog(native, handlers).find(command => command.name === name);

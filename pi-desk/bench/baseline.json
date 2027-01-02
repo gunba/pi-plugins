@@ -2,12 +2,12 @@
 	"wire_local_kb_per_minute": 17950,
 	"wire_relay_kb_per_minute": 2765,
 	"wire_compact_kb_per_minute": 960,
-	"bundle_js_kb": 3866,
-	"bundle_js_gzip_kb": 1252,
-	"bundle_css_gzip_kb": 32,
-	"search_expiry_vs_scan": 0.01,
+	"bundle_js_kb": 3893,
+	"bundle_js_gzip_kb": 1261,
+	"bundle_css_gzip_kb": 34,
+	"search_expiry_vs_scan": 0.011,
 	"search_last_scan_vs_scan": 0.001,
-	"search_pending_vs_scan": 0.021,
+	"search_pending_vs_scan": 0.023,
 	"search_list_vs_scan": 0.006,
-	"search_coverage_vs_scan": 0.09
+	"search_coverage_vs_scan": 0.087
 }

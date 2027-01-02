@@ -5,7 +5,8 @@ import type { DraftFile, useAttachments } from "./attachments.tsx";
 import { dictatedKey, draftKey, type Delivery } from "./composer-keys.ts";
 import type { useConfirmation } from "./confirmation.tsx";
 import { api, ApiError } from "./connection.ts";
-import { deskCommand, type DeskCommandHandlers } from "./desk-commands.ts";
+import { withComments, type Comments } from "./comments.tsx";
+import { deskCommand, startsWithCommand, type DeskCommandHandlers } from "./desk-commands.ts";
 import { withDictation } from "./dictation.tsx";
 import { arrived, newest, queuedCount, type Outgoing } from "./outgoing.ts";
 import { admittedInput, clearSubmission, createSubmission, readSubmission, submissionDraft, submissionDecision, submissionFingerprint, submissionKey, submitWithReceipt, type SubmissionReceipt } from "./input-submission.ts";
@@ -22,12 +23,12 @@ function uploadedPrompt(text: string, files: DraftFile[], session: string): Prom
  * receipt kept in this browser, so a message whose delivery was not confirmed is checked rather than sent twice,
  * including after a reload or reconnection.
  */
-export function useMessageSending({ selected, selectedRef, session, messages, connected, epoch, attachments, draft, setDraft, deliveryMode, controlBusy, extensionErrors,
+export function useMessageSending({ selected, selectedRef, session, messages, connected, epoch, attachments, comments, draft, setDraft, deliveryMode, controlBusy, extensionErrors,
   commandHandlers, command, confirmation, confirmationContext, show, delivered, report }: {
   selected: string; selectedRef: { readonly current: string }; session?: SessionView;
   /** The selected conversation's messages, where a sent message arrives. */
   messages: readonly ChatMessage[]; connected: boolean; epoch: number;
-  attachments: ReturnType<typeof useAttachments>; draft: string; setDraft: Dispatch<SetStateAction<string>>; deliveryMode: Delivery;
+  attachments: ReturnType<typeof useAttachments>; /** Go with the message, before its text. */ comments: Comments; draft: string; setDraft: Dispatch<SetStateAction<string>>; deliveryMode: Delivery;
   controlBusy: boolean; extensionErrors: readonly unknown[]; commandHandlers: DeskCommandHandlers;
   command: <T = unknown>(command: WorkerCommand) => Promise<T>;
   confirmation: ReturnType<typeof useConfirmation>; confirmationContext: string;
@@ -99,11 +100,13 @@ export function useMessageSending({ selected, selectedRef, session, messages, co
   }
   /** Sends the draft; `dictated` text is sent with it without passing through the composer. */
   async function send(delivery: Delivery = deliveryMode, dictated?: string) {
-    const shown = draft, text = dictated === undefined ? draft : withDictation(draft, dictated);
+    const shown = draft, typed = dictated === undefined ? draft : withDictation(draft, dictated);
+    // A command goes by itself; the comments wait for a message.
+    const carried = comments.list.length > 0 && !startsWithCommand(typed, session?.snapshot?.commands ?? [], commandHandlers), text = carried ? withComments(comments.list, typed) : typed;
     // Dictated words that can't be sent now stay in the draft rather than being lost.
     const keep = () => {
       if (dictated === undefined || selectedRef.current !== selected) return;
-      setDraft(current => current === shown ? text : current); localStorage.setItem(draftKey(selected), text); localStorage.setItem(dictatedKey(selected), "1");
+      setDraft(current => current === shown ? typed : current); localStorage.setItem(draftKey(selected), typed); localStorage.setItem(dictatedKey(selected), "1");
     };
     if (!text.trim() && !attachments.files.length) return;
     if (!attachments.ready || sendingRef.current || controlBusy || !connected
@@ -126,7 +129,7 @@ export function useMessageSending({ selected, selectedRef, session, messages, co
       if (selectedRef.current === selected) setDraft(next);
     };
     try {
-      const local = deskCommand(text, session.snapshot?.commands ?? [], commandHandlers);
+      const local = carried ? undefined : deskCommand(text, session.snapshot?.commands ?? [], commandHandlers);
       if (local) {
         if (fileIds.length) throw Error("Commands cannot include file attachments.");
         if (Object.hasOwn(commandHandlers, local.name)) await commandHandlers[local.name].execute(local.args);
@@ -142,6 +145,8 @@ export function useMessageSending({ selected, selectedRef, session, messages, co
         if (selectedRef.current === selected) setDraft(current => current === text ? "" : current);
         return;
       }
+      // From here the comments are part of the message's text, which the saved draft holds until it has arrived.
+      if (carried) { localStorage.setItem(draftKey(selected), text); comments.clear(); }
       const { modelText } = submissionDraft(localStorage, selected, text, dictated !== undefined);
       // The message shows in the conversation and leaves the box at once; Pi's own copy replaces it when it arrives.
       // The saved draft keeps it until delivery is confirmed.

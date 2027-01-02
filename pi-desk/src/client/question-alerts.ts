@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { SessionView } from "../shared/protocol.ts";
-import { openQuestions, questionKey } from "../shared/attention.ts";
+import { openQuestions, questionKey, questionText } from "../shared/attention.ts";
 
 /**
  * A conversation that waits for an answer (a command guard confirmation, an agent's question) must reach the
@@ -37,7 +37,7 @@ export function useQuestionAlerts(sessions: readonly SessionView[] | undefined, 
 				const minutes = item.deadline ? Math.max(1, Math.round((item.deadline - Date.now()) / 60_000)) : undefined;
 				const body = [item.form.kind === "confirm" ? item.form.message.split("\n")[0] : "",
 					minutes ? `No answer within ${minutes} minute${minutes === 1 ? "" : "s"} counts as no.` : ""].filter(Boolean).join("\n");
-				const title = `${name(session)}: ${item.form.title}`;
+				const title = `${name(session)}: ${questionText(item.form)}`;
 				void navigator.serviceWorker.ready.then(registration => {
 					if (!seen.current.has(id)) return;
 					shown.current.add(id);

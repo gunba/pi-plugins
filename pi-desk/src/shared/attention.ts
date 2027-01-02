@@ -12,6 +12,10 @@ export const asksInBackground = (form: UiInteraction | undefined) => form?.kind 
 export const deskKeeps = (item: Pick<InteractionSnapshot, "form" | "settings" | "scope">): boolean =>
 	item.form.kind === "question" && item.form.background === true && !!item.form.key && !item.settings && !item.scope;
 
+/** What a form asks, in a line: its title, and the questions in it when it asks several. */
+export const questionText = (form: UiInteraction): string =>
+	form.kind === "question" && form.parts ? `${form.title}: ${form.parts.map(part => part.title).join(" · ")}` : form.title;
+
 /** What names a question across its conversation's restarts: its key where it has one, otherwise its id. */
 export const questionKey = (item: Pick<InteractionSnapshot, "id" | "form">): string =>
 	item.form.kind === "question" && item.form.key ? `key:${item.form.key}` : item.id;

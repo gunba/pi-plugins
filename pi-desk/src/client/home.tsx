@@ -14,6 +14,7 @@ import { Icon } from "./icons.tsx";
 import { Modal, SurfaceFrame, useMedia } from "./surfaces.tsx";
 import { dragPaneWidth, resetPaneWidth } from "./pane-width.ts";
 import { AttachmentList, useAttachments } from "./attachments.tsx";
+import { CommentLabels, CommentTool, useComments, withComments } from "./comments.tsx";
 import { DictationButton, dictationComputer, withDictation } from "./dictation.tsx";
 import { withDictationNote } from "../shared/dictation-note.ts";
 import { CallEntry, CallLines, useHomeCall } from "./home-voice.tsx";
@@ -26,7 +27,7 @@ const failure = (error: unknown) => error instanceof Error ? error.message : Str
 interface Pending { id: string; text: string; attachments?: string[]; files: string[]; draft: string }
 const EMPTY: HomeSnapshot = { messages: [], busy: false };
 /** What Home asks of the message box: take back a message that was not sent, or let go of one that was. */
-interface ComposerControl { restore: (text: string) => void; clearIf: (text: string) => void }
+interface ComposerControl { restore: (text: string) => void; clearIf: (text: string) => void; focus: () => void }
 
 /** The next snapshot, keeping the previous objects where nothing changed, so only what changed renders again. */
 function shared(previous: HomeSnapshot, next: HomeSnapshot): HomeSnapshot {
@@ -84,6 +85,7 @@ function HomePage({ shown, host, connected, openConversation, openDashboards, wa
 	const key = snapshot.session ? referenceKey(computer, snapshot.session) : undefined;
 	const session = host.sessions.find(item => item.key === key);
 	// While Home sleeps they wait for the message, which opens it.
+	const comments = useComments(storageKey);
 	const attachments = useAttachments(storageKey, setError, online && key && session?.state === "ready" && session.activation
 		? { session: key, send: command => api(`/sessions/${key}/uploads`, { activation: session.activation, command }) } : undefined);
 	const latest = snapshot.messages.filter(message => message.role === "assistant").at(-1);
@@ -256,9 +258,15 @@ function HomePage({ shown, host, connected, openConversation, openDashboards, wa
 		{!logShown && latest && <LatestReply text={latest.text} />}
 		{/* In the open log a message on its way shows itself; the status line is for problems, or when the log is hidden. */}
 		{pending && (!logShown || !(online && busy)) && <div className="home-pending" role="status">{online ? busy ? "Sending…" : "Delivery not confirmed" : "Queued · offline"}<span><button className="text-button" disabled={!online || busy} onClick={() => void deliver(pending)}>Check delivery</button><button className="text-button" disabled={busy} onClick={() => setDiscardPending(true)}>Discard local attempt</button></span></div>}
+		{shown && logShown && <CommentTool scope=".main-home" comments={comments} phone={phone} added={() => { if (!phone) composer.current?.focus(); }} />}
+		<CommentLabels comments={comments} />
 		<AttachmentList files={attachments.files} progress={attachments.progress} remove={id => attachments.remove(id)} disabled={busy || !!pending} />
-		<HomeComposer key={storageKey} visible={shown} storageKey={storageKey} control={composer} ready={outboxReady} busy={busy} held={!!pending} attachments={attachments}
-			dictation={dictationComputer(host.computers, computer)} talk={talk} send={send} report={setError} />
+		<HomeComposer key={storageKey} visible={shown} storageKey={storageKey} control={composer} ready={outboxReady} busy={busy} held={!!pending} attachments={attachments} commented={comments.list.length > 0}
+			dictation={dictationComputer(host.computers, computer)} talk={talk} report={setError} send={async (text, dictated) => {
+				const sent = await send(withComments(comments.list, text), dictated);
+				if (sent) comments.clear();
+				return sent;
+			}} />
 	</>;
 	return <div className={`main main-home${drawn ? " drawn" : ""}`} inert={!shown}>
 		<header className="topbar home-topbar"><button className="icon-button mobile-nav" aria-label="Open navigation" onClick={openNavigation}>☰</button>
@@ -300,11 +308,11 @@ const NONE: never[] = [];
  * The message box, with its draft kept here so typing renders only the box. A sent message leaves it as soon as it is
  * in the outbox; one that can't be sent stays.
  */
-function HomeComposer({ visible, storageKey, control, ready, busy, held, attachments, dictation, talk, send, report }: {
+function HomeComposer({ visible, storageKey, control, ready, busy, held, attachments, commented, dictation, talk, send, report }: {
 	visible: boolean; storageKey: string; control: RefObject<ComposerControl | null>; ready: boolean; busy: boolean;
 	/** A message is in the outbox: another waits until it is delivered or discarded. */
 	held: boolean;
-	attachments: ReturnType<typeof useAttachments>; dictation: ReturnType<typeof dictationComputer>;
+	attachments: ReturnType<typeof useAttachments>; /** Comments wait to go with the message. */ commented: boolean; dictation: ReturnType<typeof dictationComputer>;
 	/** Starts a voice call, where one can be started now. */
 	talk: (() => void) | undefined;
 	send: (text: string, dictated: boolean) => Promise<boolean>; report: (error: string) => void;
@@ -315,6 +323,7 @@ function HomeComposer({ visible, storageKey, control, ready, busy, held, attachm
 	control.current = {
 		restore: text => save(draftRef.current.trim() ? `${text}\n\n${draftRef.current}` : text),
 		clearIf: text => { if (draftRef.current === text) save(""); },
+		focus: () => editor.current?.focus({ preventScroll: true }),
 	};
 	useEffect(() => {
 		const node = editor.current; if (node) { node.style.height = "auto"; node.style.height = `${Math.min(node.scrollHeight, 150)}px`; }
@@ -333,8 +342,8 @@ function HomeComposer({ visible, storageKey, control, ready, busy, held, attachm
 		{visible && <DictationButton disabled={!ready || busy || held} computer={dictation} report={report} append={text => { dictated.current = true; save(withDictation(draftRef.current, text)); }}
 			submit={text => { dictated.current = true; const next = withDictation(draftRef.current, text); save(next); submit(next); }} />}
 		{/* With nothing to send, the button starts a call. */}
-		{talk && !held && !draft.trim() && !attachments.files.length ? <button className="send-button" type="button" aria-label="Talk with Home by voice" title="Talk with Home by voice" onClick={talk}><Icon name="voice" /></button>
-			: <button className="send-button" type="submit" aria-label="Send to Home" disabled={!ready || busy || held || (!draft.trim() && !attachments.files.length)}><Icon name="send" /></button>}
+		{talk && !held && !draft.trim() && !attachments.files.length && !commented ? <button className="send-button" type="button" aria-label="Talk with Home by voice" title="Talk with Home by voice" onClick={talk}><Icon name="voice" /></button>
+			: <button className="send-button" type="submit" aria-label="Send to Home" disabled={!ready || busy || held || (!draft.trim() && !attachments.files.length && !commented)}><Icon name="send" /></button>}
 	</form>;
 }
 

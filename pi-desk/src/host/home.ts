@@ -6,7 +6,7 @@ import type { InputSubmission } from "../shared/inputs.ts";
 import type { SessionView } from "../shared/protocol.ts";
 import type { CallRecord, HomeApp, HomeSnapshot, HomeWatch, HomeWork, HomeRun } from "../shared/home.ts";
 import type { HostCore, ManagedSession } from "./host-core.ts";
-import { openQuestions, planStatus } from "../shared/attention.ts";
+import { openQuestions, planStatus, questionText } from "../shared/attention.ts";
 import { HomeAppFiles } from "./home-app.ts";
 import { HomeStore } from "./home-store.ts";
 
@@ -34,7 +34,7 @@ export function homeWork(sessions: SessionView[]): HomeWork[] {
 			}] : [];
 		});
 		return [{ id: session.key, title, status,
-			detail: questions.map(item => item.form.title).join(" · ").slice(0, 1000) || (session.signIn ? `Sign in again to ${session.signIn.name}` : "") || (blocked ? JSON.stringify(blocked.data).slice(0, 1500) : ""),
+			detail: questions.map(item => questionText(item.form)).join(" · ").slice(0, 1000) || (session.signIn ? `Sign in again to ${session.signIn.name}` : "") || (blocked ? JSON.stringify(blocked.data).slice(0, 1500) : ""),
 			...(blocked ? { view: blocked.id } : {}), ...(session.wakes ? { wakes: session.wakes } : {}) }, ...children];
 	}).slice(0, 200);
 }

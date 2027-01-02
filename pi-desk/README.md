@@ -174,8 +174,8 @@ sidebar's group filter applies to it.
 - **Working:** what each is doing now, in the words of its latest call, or what it waits for, and the step of its plan.
 - Folded: those snoozed, waiting for a time or a watch, and done today.
 
-Reading isn't done. A row leaves when Jordan replies, presses **Done** or snoozes it, and by itself a day after he read
-it, or three days when it asks for something; a question stays until it is answered. Done and Snooze change only the
+A row leaves once Jordan has looked at the conversation, replied, ticked it off (**Done**) or snoozed it; a question stays
+until it is answered. Done and Snooze change only the
 list: the conversation stays open and its watches go on. Snoozed, a row comes back at its time, or earlier with a new
 question or error. Pressed for a computer that is off, they are kept in the browser until it is back.
 
@@ -185,7 +185,7 @@ An answer is for Jordan when it follows a message of his, goes on with work it h
 something, fails, or leaves nothing that would wake the agent; what a standing watch or another agent wakes it for isn't.
 Whether it asks for something goes by its wording. With `{"classifier": true}` in `inbox.json` in Desk's data folder a
 classifier, TypeSafe's Jev, judges that and picks the sentence: of 112 answers that asked, it found 99 and the wording
-71. It is sent up to 1,600 characters of each answer, so it is off unless chosen on that computer.
+64. It is sent up to 1,600 characters of each answer, so it is off unless chosen on that computer.
 
 ## Dashboards
 
@@ -649,10 +649,14 @@ Closing a question with Back, Escape or its close button only hides it. Pi keeps
 waiting, and **Answer** reopens it with the draft intact. **Cancel** explicitly
 cancels the request. Questions identify their computer and conversation; input
 errors appear inside the form. Draft answers stay in memory and are scoped to
-their conversation and question. Switching between a comment and a freeform
-answer keeps the same text. Long questions scroll while their answer actions
+their conversation and question. Long questions scroll while their answer actions
 stay visible within the viewport. A question with several answers has tick boxes,
 and **Select all** when it lists three options or more.
+
+The option an agent recommends is marked and already selected. **Add a note** says
+something about a choice. Several questions asked together stand one below the other:
+Enter goes to the next and, from the last, to **Send**; Ctrl+Enter sends from anywhere.
+Some can stay open, and the button says how many are answered (**Send 2 of 3**).
 
 A question an agent asks without waiting (`ask_user` with `wait: false`) appears the
 same way, but the agent keeps working: the sidebar shows "Question" beside its
@@ -793,6 +797,16 @@ Streamed text beyond that preview is not repeatedly transmitted.
 
 Viewport measurement uses [TanStack Virtual](https://tanstack.com/virtual/latest/docs/api/virtualizer),
 pinned and bundled into the client. It is not a host or terminal dependency.
+
+### Comments on a reply
+
+Select words in a reply and press **Comment** to write one on them; on a phone the button
+stands above the message box. Enter or a press elsewhere keeps it, Escape leaves it.
+Comments on any number of replies wait above the message box, where a press changes one and
+× removes it, and their words stay marked. They go with the next message, each under the
+words it is about; a few words are quoted with their sentence. They can be sent without
+any other text, but wait when the message is a command. Like a draft, they stay in this
+browser until sent. Home's conversation takes them too.
 
 ### Files
 

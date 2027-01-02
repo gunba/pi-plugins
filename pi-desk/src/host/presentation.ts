@@ -13,6 +13,8 @@ import {
 	type UiAnswer,
 	type UiFile,
 	type UiInteraction,
+	type UiPartAnswer,
+	type UiQuestionPart,
 	type UiValue,
 	type UiView,
 	type UiDetails,
@@ -428,19 +430,33 @@ export function validateAnswer(form: UiInteraction, input: unknown): UiAnswer | 
 		if (form.kind === "question" && !answer.text.trim() && !files.files) throw new Error("Enter an answer.");
 		return { kind: "freeform", text: answer.text, ...files };
 	}
-	if (form.kind !== "question" || answer.kind !== "selection" || !Array.isArray(answer.selections)) throw new Error("Invalid selection.");
+	if (form.kind === "question" && form.parts) {
+		const given = answer.answers;
+		if (answer.kind !== "answers" || !Array.isArray(given) || given.length !== form.parts.length) throw new Error("Invalid answers.");
+		const answers = form.parts.map((part, index): UiPartAnswer | null => {
+			const own = given[index] as Record<string, unknown> | null;
+			if (own?.kind !== "freeform") return own ? chosen(part, own) : null;
+			if (!part.allowFreeform || typeof own.text !== "string" || !own.text.trim() || own.text.length > 1_000_000) throw new Error("Invalid text answer.");
+			return { kind: "freeform", text: own.text };
+		});
+		if (!answers.some(Boolean) && !files.files) throw new Error("Answer at least one of the questions.");
+		return { kind: "answers", answers, ...files };
+	}
+	if (form.kind !== "question") throw new Error("Invalid selection.");
+	return { ...chosen(form, answer), ...files };
+}
+/** The options chosen for a question, with the note to them. */
+function chosen(question: UiQuestionPart, answer: Record<string, unknown>): UiPartAnswer {
+	if (answer.kind !== "selection" || !Array.isArray(answer.selections)) throw new Error("Invalid selection.");
 	const selections = [...new Set(answer.selections)];
-	if (!selections.length || (!form.allowMultiple && selections.length !== 1)
-		|| selections.some(value => typeof value !== "string" || !form.options.some(option => option.title === value))) {
+	if (!selections.length || (!question.allowMultiple && selections.length !== 1)
+		|| selections.some(value => typeof value !== "string" || !question.options.some(option => option.title === value))) {
 		throw new Error("Choose from the listed options.");
 	}
-	if (answer.comment !== undefined && (!form.allowComment || typeof answer.comment !== "string" || answer.comment.length > 100_000)) {
+	if (answer.comment !== undefined && (!question.allowComment || typeof answer.comment !== "string" || answer.comment.length > 100_000)) {
 		throw new Error("Invalid comment.");
 	}
-	return {
-		kind: "selection", selections: selections as string[],
-		...(typeof answer.comment === "string" ? { comment: answer.comment } : {}), ...files,
-	};
+	return { kind: "selection", selections: selections as string[], ...(typeof answer.comment === "string" ? { comment: answer.comment } : {}) };
 }
 /** An answer's files, which the worker sets from the app's uploads (DeskEngine.withFiles); only questions take them. */
 function answerFiles(form: UiInteraction, value: unknown): { files?: UiFile[] } {

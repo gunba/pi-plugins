@@ -31,9 +31,10 @@
 .inbox-row.line .inbox-name > span:last-child { flex:1 1 0; min-width:0; overflow:hidden; text-overflow:ellipsis; color:var(--muted); font-size:12.5px; }
 .inbox-answers { display:flex; flex-wrap:wrap; gap:6px; padding:0 44px 9px 28px; }
 .inbox-answers button { min-height:28px; padding:3px 12px; font-size:12.5px; }
-/* Over the row's time, while the pointer or the keyboard is on the row. */
-.inbox-act { position:absolute; right:6px; top:4px; display:grid; place-items:center; width:28px; height:28px; min-width:0; min-height:0; padding:0; border:0; border-radius:7px; background:var(--surface); color:var(--muted); opacity:0; }
-.inbox-row.line .inbox-act { top:1px; }
+/* Under the row's time. */
+.inbox-row:not(.line) .inbox-said { padding-right:30px; }
+.inbox-act { position:absolute; right:6px; top:30px; display:grid; place-items:center; width:28px; height:28px; min-width:0; min-height:0; padding:0; border:0; border-radius:7px; background:var(--surface); color:var(--muted); }
+.inbox-row.line .inbox-act { top:1px; opacity:0; }
 .inbox-act:hover { background:var(--accent-soft); color:var(--text); }
 .inbox-act .ui-icon { width:16px; height:16px; }
 .inbox-row:is(:hover, :focus-within) .inbox-act { opacity:1; }
@@ -55,6 +56,6 @@
   .inbox-row:not(.line) .inbox-open { padding-right:50px; }
   .inbox-answers button { min-height:38px; padding:6px 16px; font-size:14px; }
   .inbox-act { width:44px; height:44px; right:2px; top:auto; bottom:4px; background:none; opacity:1; }
-  .inbox-row:not(.line) .inbox-open > small { justify-self:end; margin-right:-40px; }
+  .inbox-row:not(.line):has(.inbox-said) .inbox-open > small { justify-self:end; margin-right:-40px; }
   .inbox-undo { padding-block:12px; }
 }

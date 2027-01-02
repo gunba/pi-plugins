@@ -23,8 +23,6 @@ const TEXT = 420, SENTENCE = 260, SHORT = 80;
 const FIRST = 6, LAST = 18;
 /** Work that said it would go on soon and hasn't for this long is shown as finished. */
 const SOON = 60 * 60_000;
-/** An answer leaves the list by itself this long after it was read: one that only reports, and one that asks for something. */
-const READ_STAYS = 24 * 60 * 60_000, UNANSWERED_STAYS = 3 * READ_STAYS;
 
 export const clip = (text: string, max: number) => text.length > max ? `${text.slice(0, max - 1).replace(/\s+\S*$/, "")}…` : text;
 /** Markdown as plain text on one line (paragraphs). */
@@ -39,6 +37,10 @@ function paragraphs(text: string): string[] {
 const sentences = (text: string) => text.split(/(?<=[.!?…:]["'”’)\]]*)\s+(?=["'“‘([]*[\p{Lu}\d])/u).map(part => part.trim()).filter(part => /\p{L}.*\s/u.test(part));
 const ASKS = /\b(?:let me know|tell me|say the word|your call|up to you|(?:do|would|which .{0,30}) you (?:want|like|prefer)|waiting (?:for|on) you|needs? you|you(?:['’]ll)? need to|needs? your|should i|shall i|please \w+|i need your|for you to (?:decide|do|check|try))\b/i;
 
+/** "Nothing needs your attention" has such words and asks nothing. */
+const NOTHING = /\b(?:nothing|no (?:action|decision|answer|input|reply))\b(?:\s+[\w'’]+){0,3}?\s+(?:needs?|needed|waiting|waits|requires?|required|for you)\b[^,;:]*/gi;
+const wordsAsk = (sentence: string) => ASKS.test(sentence.replace(NOTHING, ""));
+
 const clipped = (parts: string[]) => [...new Set(parts.flatMap(sentences).map(part => clip(part, SENTENCE)))];
 /** The sentences of a reply one of which may ask for something. */
 export function sentencesOf(reply: string): string[] {
@@ -47,7 +49,7 @@ export function sentencesOf(reply: string): string[] {
 }
 /** Which of them asks, going by words: the last question near the reply's end, or else wording that asks; -1 for none. */
 function asking(reply: string, all: readonly string[]): number {
-	const parts = paragraphs(reply), late = clipped(parts.slice(-3)).filter(part => part.endsWith("?")), worded = clipped(parts.slice(-2)).filter(part => ASKS.test(part));
+	const parts = paragraphs(reply), late = clipped(parts.slice(-3)).filter(part => part.endsWith("?")), worded = clipped(parts.slice(-2)).filter(wordsAsk);
 	return all.lastIndexOf(late.at(-1) ?? worded.at(-1) ?? "");
 }
 /** What a reply's row shows: its beginning, and the sentence that asks for something, if any. `chosen`: a classifier's choice among sentencesOf, instead of the words'. */
@@ -84,23 +86,22 @@ export interface InboxItem<View extends SessionView = SessionView> {
 }
 /**
  * Where the inbox lists a conversation, if at all. Questions, errors and answers that ask for something come first, then
- * answers that only report, then those at work or waiting for a time or a watch. He takes one off by replying, by saying
- * he is done with it or by putting it off; a question stays until it is answered, and one put off comes back early for a
- * new question or error.
+ * answers that only report, then those at work or waiting for a time or a watch. An answer leaves once he has looked at
+ * it, replied, ticked it off or put it off; a question stays until it is answered, and one put off comes back early for
+ * a new question or error.
  */
 export function inboxItem<View extends SessionView>(session: View, now = Date.now()): InboxItem<View> | undefined {
 	// A computer on an older Desk tells only that a conversation finished.
 	const questions = openQuestions(session), news: News | undefined = session.news ?? (session.finished ? { at: session.finished, text: "" } : undefined), removed = session.state === "closed" && !session.kept;
 	if (session.home || session.moved || removed || !followed(session) && !questions.length) return;
 	const unread = (session.seen ?? 0) < newsAt(session, now);
-	const since = (at: number) => (session.done ?? 0) < at, stays = news?.asks || news?.error ? UNANSWERED_STAYS : READ_STAYS;
-	const open = !!news && (session.written?.last ?? 0) <= news.at && since(news.at) && (unread || now - session.seen! < stays);
+	const since = (at: number) => (session.done ?? 0) < at, put = session.snoozed && session.snoozed.until > now ? session.snoozed : undefined;
+	const open = !!news && (session.written?.last ?? 0) <= news.at && since(news.at) && (unread || !!put);
 	const asked = questions.length ? Math.min(...questions.map(item => item.asked ?? 0)) : undefined;
 	const item = (place: InboxPlace, at: number): InboxItem<View> => ({ session, place, at, unread, questions });
 	// One whose process didn't start, or whose sign-in is refused, can do nothing until he has seen to it.
 	const stopped = session.signIn && !working(session, now) ? session.signIn.at : session.state === "failed" ? news?.at ?? session.created : 0;
 	const needs = asked ?? (since(stopped) ? stopped : open && (news.error || news.asks) ? news.at : undefined);
-	const put = session.snoozed && session.snoozed.until > now ? session.snoozed : undefined;
 	if (needs !== undefined) return item(put && needs <= put.at ? "snoozed" : "needs", needs);
 	if (working(session, now)) return item("working", session.snapshot?.doing?.since ?? news?.at ?? now);
 	if (open) return item(put ? "snoozed" : "finished", news.at);
@@ -122,5 +123,5 @@ export function inbox<View extends SessionView>(sessions: readonly View[], now =
 	for (const place of Object.keys(places) as InboxPlace[]) places[place].sort(ORDER[place]);
 	return places;
 }
-/** How many wait for him: everything that needs an answer, and answers he hasn't read. */
-export const waitingCount = (places: Record<InboxPlace, InboxItem[]>): number => places.needs.length + places.finished.filter(item => item.unread).length;
+/** How many wait for him. */
+export const waitingCount = (places: Record<InboxPlace, InboxItem[]>): number => places.needs.length + places.finished.length;

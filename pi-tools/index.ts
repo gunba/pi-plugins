@@ -54,7 +54,7 @@ bash({command,wait?,warn?,progress?}) -> {output,exit_code,truncated,full_output
 edit({path,edits:[{oldText,newText}]}) -> text. Each oldText must occur once in the original file; edits must not overlap.
 write({path,content}) -> text. Creates folders; replaces the file: for new files or rewrites.
 Common operations:
-ask_user({question,options?:[text],allowMultiple?,context?,done_when?,wait?,withdraw?}) -> {response,cancelled}: when only Jordan can decide or provide; allowMultiple: tick boxes. done_when: command exiting 0 when done; wait:false: the answer wakes you.
+ask_user({question,options?:[text|{title,description}],pick?,allowMultiple?,context?,questions?,done_when?,wait?,withdraw?}) -> {response,cancelled}: when only Jordan can decide or provide. pick: the option you recommend; questions: several in one form, [{question,options?,pick?,allowMultiple?,context?}]; done_when: command exiting 0 when done; wait:false: the answer wakes you.
 web_search({goal,queries}) -> {pages,failures}: current facts. web_fetch({urls,goal?,full?}) -> {pages,failures}: read pages and PDFs by URL.
 watch({command?,program?,every?,until?,wake_when?,stop?}): end with a watch to be woken by a command, program, time or change; with every, checks run without you. Never loop to wait.
 Other operations (describeTool(name) gives one's contract):

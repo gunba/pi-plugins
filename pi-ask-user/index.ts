@@ -32,7 +32,7 @@ import {
 } from "@earendil-works/pi-tui";
 import { renderSingleSelectRows } from "./single-select-layout.ts";
 import { shellInput, type Shell } from "../pi-watch/common.ts";
-import { getPresentation, type UiFile } from "../pi-ui/index.ts";
+import { getPresentation, type UiAnswer, type UiFile, type UiQuestion } from "../pi-ui/index.ts";
 
 import { stripVTControlCharacters } from "node:util";
 import { readFileSync } from "node:fs";
@@ -78,17 +78,36 @@ type AskOptionInput = QuestionOption | string;
 
 type AskDisplayMode = "overlay" | "inline";
 
-interface AskParams {
-   question?: string;
+/** One question as the agent gives it. */
+interface QuestionInput {
+   question: string;
    context?: string;
    options?: AskOptionInput[];
+   pick?: string | string[];
    allowMultiple?: boolean;
+}
+
+interface AskParams extends Partial<QuestionInput> {
+   questions?: QuestionInput[];
    allowFreeform?: boolean;
    allowComment?: boolean;
    timeout?: number;
    done_when?: string;
    wait?: boolean;
    withdraw?: string;
+}
+
+/** A question ready to be asked. With `parts` it is several, asked in one form under this one's text and context. */
+interface Question {
+   question: string;
+   context?: string;
+   options: QuestionOption[];
+   /** The options the agent recommends, by title: selected from the start. */
+   picks?: string[];
+   allowMultiple: boolean;
+   allowFreeform: boolean;
+   allowComment: boolean;
+   parts?: Question[];
 }
 
 /** files: what the user attached in Desk, saved on the computer the conversation runs on. */
@@ -103,7 +122,14 @@ type AskResponse =
       kind: "freeform";
       text: string;
       files?: UiFile[];
+   }
+   | {
+      /** One for each of several questions, in the order they were asked. */
+      kind: "answers";
+      answers: PartResponse[];
+      files?: UiFile[];
    };
+type PartResponse = { question: string } & ({ kind: "selection"; selections: string[]; comment?: string } | { kind: "freeform"; text: string } | { kind: "unanswered" });
 
 interface AskToolDetails {
    question: string;
@@ -125,7 +151,7 @@ interface AskToolDetails {
 }
 
 /** A question asked without waiting, as recorded in the conversation so it is asked again after a restart. */
-interface BackgroundQuestion { id: string; question: string; context?: string; options: QuestionOption[]; allowMultiple: boolean; allowFreeform: boolean; allowComment: boolean }
+interface BackgroundQuestion extends Question { id: string }
 type BackgroundRecord = { op: "ask"; question: BackgroundQuestion } | { op: "done"; id: string; withdrawn?: true };
 const BACKGROUND_ENTRY = "pi-ask-user/background";
 const ANSWER_MESSAGE = "pi-ask-user/answer";
@@ -156,6 +182,36 @@ function normalizeOptions(given: AskOptionInput[] | string): QuestionOption[] {
          return null;
       })
       .filter((option): option is QuestionOption => option !== null);
+}
+
+/** A question as the agent gave it, cleaned for display and with its picks checked against its options. */
+function readyQuestion(given: QuestionInput, allowFreeform: boolean, allowComment: boolean): Question {
+   const question = displayText(given.question), context = displayText(given.context ?? "").trim(), options = normalizeOptions(given.options ?? []), allowMultiple = given.allowMultiple ?? false;
+   const picks = [given.pick ?? []].flat().map(pick => {
+      const wanted = displayText(pick).trim().toLowerCase(), option = options.find(option => option.title.trim().toLowerCase() === wanted);
+      if (!option) throw new Error(`pick is the title of the option you recommend, and "${pick}" is not an option of "${question}".`);
+      return option.title;
+   });
+   if (picks.length > 1 && !allowMultiple) throw new Error(`"${question}" takes one of its options: pick one, or set allowMultiple.`);
+   return { question, ...(context ? { context } : {}), options, ...(picks.length ? { picks } : {}), allowMultiple, allowFreeform, allowComment };
+}
+
+/** What a call asks: one question, or several as the parts of one. */
+function readQuestion(given: AskParams, comments: boolean): Question {
+   const { question, questions = [], allowFreeform = true, allowComment = comments } = given;
+   if (!questions.length || questions.length === 1 && question === undefined) {
+      const only = questions[0] ?? given;
+      if (typeof only.question !== "string") throw new Error("question is required, except to withdraw a question.");
+      return readyQuestion(only as QuestionInput, allowFreeform, allowComment);
+   }
+   if (given.options?.length || given.pick !== undefined) throw new Error("With questions, options and pick belong to each of them; question is then only their heading.");
+   return { ...readyQuestion({ question: question ?? `${questions.length} questions`, context: given.context }, true, allowComment),
+      parts: questions.map(part => readyQuestion(part, allowFreeform, allowComment)) };
+}
+
+function formatQuestionForMessage(item: Question): string {
+   if (item.parts) return [item.question, item.context, ...item.parts.map((part, index) => `${index + 1}. ${formatQuestionForMessage(part)}`)].filter(Boolean).join("\n\n");
+   return [item.question, item.context && `Context:\n${item.context}`, item.options.length && `Options:\n${formatOptionsForMessage(item.options)}`].filter(Boolean).join("\n\n");
 }
 
 function formatOptionsForMessage(options: QuestionOption[]): string {
@@ -190,9 +246,17 @@ function createSelectionResponse(selections: string[], comment?: string | null, 
 }
 
 /** A Desk answer as ask_user reports it. */
-function fromAnswer(answer: { kind: string; selections?: string[]; comment?: string; text?: string; files?: UiFile[] } | null): AskResponse | null {
-   return answer?.kind === "selection" ? createSelectionResponse(answer.selections ?? [], answer.comment, answer.files)
-      : answer?.kind === "freeform" ? createFreeformResponse(answer.text, answer.files) : null;
+function fromAnswer(answer: UiAnswer | null, item: Question): AskResponse | null {
+   switch (answer?.kind) {
+      case "selection": return createSelectionResponse(answer.selections, answer.comment, answer.files);
+      case "freeform": return createFreeformResponse(answer.text, answer.files);
+      case "answers": return { kind: "answers", answers: (item.parts ?? []).map((part, index) => partResponse(part, fromAnswer(answer.answers[index] ?? null, part))),
+         ...(answer.files?.length ? { files: answer.files } : {}) };
+      default: return null;
+   }
+}
+function partResponse(part: Question, response: AskResponse | null): PartResponse {
+   return { question: part.question, ...(response && response.kind !== "answers" ? response : { kind: "unanswered" as const }) };
 }
 
 /**
@@ -215,10 +279,23 @@ async function answerContent(text: string, response: AskResponse | null, images:
 }
 
 function formatResponseSummary(response: AskResponse): string {
+   if (response.kind === "answers") return response.answers.map((answer, index) =>
+      `${index + 1}. ${answer.question} ${answer.kind === "unanswered" ? "(left open)" : formatResponseSummary(answer)}`).join("\n");
    if (response.kind === "freeform") return response.text || `(${response.files?.length ?? 0} attached file${response.files?.length === 1 ? "" : "s"})`;
 
    const selections = response.selections.join(", ");
    return response.comment ? `${selections} — ${response.comment}` : selections;
+}
+
+/** An answer after the words that introduce it: on the same line, or a line for each question. */
+function formatAnswer(response: AskResponse): string {
+   return (response.kind === "answers" ? "\n" : " ") + formatResponseSummary(response);
+}
+
+/** A question as Desk's form shows it. */
+function toForm(item: Question): Omit<UiQuestion, "kind"> {
+   return { title: item.question, context: item.context, options: item.options, ...(item.picks ? { picks: item.picks } : {}), allowMultiple: item.allowMultiple,
+      allowFreeform: item.options.length === 0 || item.allowFreeform, allowComment: item.allowComment, ...(item.parts ? { parts: item.parts.map(toForm) } : {}) };
 }
 
 function buildCommentPrompt(prompt: string, selections: string[]): string {
@@ -1518,6 +1595,9 @@ function whenDone(command: string, ctx: ExtensionContext, signal: AbortSignal): 
    });
 }
 
+const OPTIONS = Type.Array(Type.Union([Type.String(), Type.Object({ title: Type.String(), description: Type.Optional(Type.String()) })]));
+const PICK = Type.Union([Type.String(), Type.Array(Type.String())], { description: "The option you recommend, by its title; several with allowMultiple. It is marked and selected from the start, so the user only has to send it." });
+
 export default function(pi: ExtensionAPI) {
    /**
     * Questions asked without waiting stay open in Desk, marked as not blocking, while the agent works on; the answer
@@ -1550,14 +1630,12 @@ export default function(pi: ExtensionAPI) {
       if (!presentation || asking.has(item.id)) return;
       const open = { stop: new AbortController(), answered: false }, { signal } = open.stop;
       asking.set(item.id, open);
-      void presentation.request({ kind: "question", title: item.question, context: item.context, options: item.options,
-         allowMultiple: item.allowMultiple, allowFreeform: item.options.length === 0 || item.allowFreeform, allowComment: item.allowComment, background: true, key: item.id },
-         { signal }).then(async answer => {
+      void presentation.request({ kind: "question", ...toForm(item), background: true, key: item.id }, { signal }).then(async answer => {
             // Withdrawn, or closed with the conversation and asked again when it restarts.
             if (signal.aborted) return;
             open.answered = true;
-            const response = fromAnswer(answer);
-            const content = await answerContent(response ? `The user answered your question ${item.id} ("${item.question}"): ${formatResponseSummary(response)}`
+            const response = fromAnswer(answer, item);
+            const content = await answerContent(response ? `The user answered your question ${item.id} ("${item.question}"):${formatAnswer(response)}`
                : `The user closed your question ${item.id} ("${item.question}") without answering.`, response, images());
             if (signal.aborted) return;
             pi.appendEntry(BACKGROUND_ENTRY, { op: "done", id: item.id } satisfies BackgroundRecord);
@@ -1607,23 +1685,19 @@ export default function(pi: ExtensionAPI) {
       // (potentially with side effects) before the user sees the prompt.
       executionMode: "sequential",
       parameters: Type.Object({
-         question: Type.Optional(Type.String({ description: "Required, except to withdraw a question." })),
+         question: Type.Optional(Type.String({ description: "Required, except with questions, where it is an optional heading, or to withdraw a question." })),
          context: Type.Optional(
             Type.String({
-               description: "Shown above the question.",
+               description: "Shown above the question: what the user needs to know to answer it.",
             }),
          ),
-         options: Type.Optional(
-            Type.Array(
-               Type.Union([
-                  Type.String(),
-                  Type.Object({ title: Type.String(), description: Type.Optional(Type.String()) }),
-               ]),
-            ),
-         ),
+         options: Type.Optional(OPTIONS),
+         pick: Type.Optional(PICK),
          allowMultiple: Type.Optional(
             Type.Boolean({ description: "Tick boxes: the user can choose any number of the options, such as which items on a list to act on." }),
          ),
+         questions: Type.Optional(Type.Array(Type.Object({ question: Type.String(), context: Type.Optional(Type.String()), options: Type.Optional(OPTIONS), pick: Type.Optional(PICK),
+            allowMultiple: Type.Optional(Type.Boolean()) }), { description: "Several decisions in one form, answered together: use it rather than a numbered list of questions in a reply. Each works as a single one does; context above them all goes in context." })),
          allowFreeform: Type.Optional(
             Type.Boolean({ description: "Default true." }),
          ),
@@ -1637,24 +1711,21 @@ export default function(pi: ExtensionAPI) {
       }),
 
       async execute(_toolCallId, params, toolSignal, onUpdate, ctx) {
-         const withdrawn = (params as AskParams).withdraw?.trim();
+         const given = params as AskParams, withdrawn = given.withdraw?.trim();
          if (withdrawn) return withdraw(withdrawn, ctx);
-         const given = params as AskParams;
-         if (typeof given.question !== "string") throw new Error("question is required, except to withdraw a question.");
+         // Desk offers a note on every choice; the terminal only when asked to, because it adds a row there.
+         const presentation = getPresentation(pi), item = readQuestion(given, !!presentation), { question } = item;
+         const details = (rest: Partial<AskToolDetails>): AskToolDetails => ({ question, context: item.context, options: item.options, response: null, cancelled: false, ...rest });
          if (given.wait === false) {
             if (given.done_when !== undefined || given.timeout !== undefined) throw new Error("wait: false takes neither done_when nor timeout: the question stays open until the user answers.");
-            if (!getPresentation(pi)) throw new Error("wait: false needs Desk; here, ask and wait for the answer.");
-            const item: BackgroundQuestion = { id: `q${randomUUID().slice(0, 8)}`, question: displayText(given.question),
-               ...(given.context && displayText(given.context).trim() ? { context: displayText(given.context).trim() } : {}),
-               options: normalizeOptions(given.options ?? []), allowMultiple: given.allowMultiple ?? false, allowFreeform: given.allowFreeform ?? true,
-               allowComment: given.allowComment ?? false };
-            pi.appendEntry(BACKGROUND_ENTRY, { op: "ask", question: item } satisfies BackgroundRecord);
-            askInBackground(item);
-            const note = `Asked as ${item.id}; carry on with work that doesn't depend on the answer. It wakes you when the user answers. If the answer stops being needed, withdraw it: ask_user({withdraw: "${item.id}"}).`;
-            return { content: [{ type: "text", text: note }],
-               details: { question: item.question, context: item.context, options: item.options, response: null, cancelled: false, pending: item.id, note } as AskToolDetails };
+            if (!presentation) throw new Error("wait: false needs Desk; here, ask and wait for the answer.");
+            const asked: BackgroundQuestion = { id: `q${randomUUID().slice(0, 8)}`, ...item };
+            pi.appendEntry(BACKGROUND_ENTRY, { op: "ask", question: asked } satisfies BackgroundRecord);
+            askInBackground(asked);
+            const note = `Asked as ${asked.id}; carry on with work that doesn't depend on the answer. It wakes you when the user answers. If the answer stops being needed, withdraw it: ask_user({withdraw: "${asked.id}"}).`;
+            return { content: [{ type: "text", text: note }], details: details({ pending: asked.id, note }) };
          }
-         const doneWhen = (params as AskParams).done_when?.trim();
+         const doneWhen = given.done_when?.trim(), { timeout } = given;
          let detected = false;
          if (!doneWhen || !ctx.hasUI) return ask(toolSignal);
          // With done_when, the question is withdrawn through a signal of its own when the check succeeds or the turn
@@ -1665,98 +1736,68 @@ export default function(pi: ExtensionAPI) {
          try { return await ask(local.signal); } finally { toolSignal?.removeEventListener("abort", forward); local.abort(); }
 
          async function ask(signal: AbortSignal | undefined): Promise<AgentToolResult<AskToolDetails | { error: string }>> {
-         if (signal?.aborted) {
-            return {
-               content: [{ type: "text", text: "Cancelled" }],
-               details: { question: params.question, options: [], response: null, cancelled: true } as AskToolDetails,
-            };
-         }
-
-         const {
-            // Checked above.
-            question: rawQuestion = "",
-            context,
-            options: rawOptions = [],
-            allowMultiple = false,
-            allowFreeform = true,
-            allowComment = false,
-            timeout,
-         } = params as AskParams;
-         // A question that ends unanswered says how it ended: a timeout or a stopped turn is not the user saying no.
-         const asked = Date.now();
-         const unanswered = () => {
-            if (detected) return { content: [{ type: "text" as const, text: `Done: \`${doneWhen}\` succeeded, so the question closed without an answer.` }],
-               details: { question, context: normalizedContext, options, response: null, cancelled: false, detected: true } as AskToolDetails };
+            if (signal?.aborted) return { content: [{ type: "text", text: "Cancelled" }], details: details({ options: [], cancelled: true }) };
+            if (!ctx.hasUI || !ctx.ui) {
+               const freely = item.parts || item.allowFreeform ? "\n\nYou can also answer freely." : "";
+               return { content: [{ type: "text", text: `Ask requires interactive mode. Please answer:\n\n${formatQuestionForMessage(item)}${freely}` }],
+                  isError: true, details: details({ cancelled: true }) };
+            }
+            const asked = Date.now();
+            let response: AskResponse | null;
+            try {
+               onUpdate?.({ content: [{ type: "text", text: "Waiting for user input..." }], details: details({}) });
+               response = presentation ? fromAnswer(await presentation.request({ kind: "question", ...toForm(item) }, { signal, timeout }), item)
+                  : item.parts ? await askInTurn(item.parts, signal) : await askInTerminal(item, signal);
+            } catch (error) {
+               const message = error instanceof Error ? `${error.message}\n${error.stack ?? ""}` : String(error);
+               return { content: [{ type: "text", text: `Ask tool failed: ${message}` }], isError: true, details: { error: message } };
+            }
+            if (response && !signal?.aborted) return {
+               content: await answerContent(`User answered:${formatAnswer(response)}`, response, ctx.model?.input.includes("image") ?? false), details: details({ response }) };
+            // A question that ends unanswered says how it ended: a timeout or a stopped turn is not the user saying no.
+            if (detected) return { content: [{ type: "text", text: `Done: \`${doneWhen}\` succeeded, so the question closed without an answer.` }], details: details({ detected: true }) };
             const timedOut = !toolSignal?.aborted && !!timeout && timeout > 0 && Date.now() - asked >= timeout - 100;
             const text = toolSignal?.aborted ? "The question was withdrawn because the turn stopped. The user did not answer it."
                : timedOut ? `No answer within ${Math.round(timeout! / 1000)} seconds, so the question closed. This is not a refusal; the user may not have seen it.`
                : "The user closed the question without answering.";
-            return { content: [{ type: "text" as const, text }],
-               details: { question, context: normalizedContext, options, response: null, cancelled: true, ...(timedOut ? { timedOut: true } : {}) } as AskToolDetails };
-         };
-         const effectiveDisplayMode: AskDisplayMode = process.env.PI_ASK_USER_DISPLAY_MODE === "inline" ? "inline" : "overlay";
-         const shortcuts: ResolvedAskShortcuts = {
-            overlayToggle: resolveShortcut(process.env.PI_ASK_USER_OVERLAY_TOGGLE_KEY, DEFAULT_OVERLAY_TOGGLE_KEY),
-            commentToggle: resolveShortcut(process.env.PI_ASK_USER_COMMENT_TOGGLE_KEY, DEFAULT_COMMENT_TOGGLE_KEY),
-         };
-         const question = displayText(rawQuestion);
-         const options = normalizeOptions(rawOptions);
-         const normalizedContext = context ? displayText(context).trim() || undefined : undefined;
-
-         const presentation = getPresentation(pi);
-         if (!ctx.hasUI || !ctx.ui) {
-            const optionText = options.length > 0 ? `\n\nOptions:\n${formatOptionsForMessage(options)}` : "";
-            const freeformHint = allowFreeform ? "\n\nYou can also answer freely." : "";
-            const commentHint = allowComment ? "\n\nAfter choosing an option, you may add an optional comment." : "";
-            const contextText = normalizedContext ? `\n\nContext:\n${normalizedContext}` : "";
-            return {
-               content: [
-                  {
-                     type: "text",
-                     text: `Ask requires interactive mode. Please answer:\n\n${question}${contextText}${optionText}${freeformHint}${commentHint}`,
-                  },
-               ],
-               isError: true,
-               details: { question, context: normalizedContext, options, response: null, cancelled: true } as AskToolDetails,
-            };
+            return { content: [{ type: "text", text }], details: details({ cancelled: true, ...(timedOut ? { timedOut: true } : {}) }) };
          }
 
-         if (options.length === 0 && !presentation) {
-            const prompt = normalizedContext ? `${question}\n\nContext:\n${normalizedContext}` : question;
-            const answer = await ctx.ui.input(prompt, "Type your answer...", { signal, ...(timeout ? { timeout } : {}) });
-            const response = signal?.aborted ? null : createFreeformResponse(answer);
-
-            if (!response) return unanswered();
-
-            return {
-               content: [{ type: "text", text: `User answered: ${formatResponseSummary(response)}` }],
-               details: { question, context: normalizedContext, options, response, cancelled: false } as AskToolDetails,
-            };
+         /** Several questions one after the other, until one is closed without an answer; the rest stay open. */
+         async function askInTurn(parts: Question[], signal: AbortSignal | undefined): Promise<AskResponse | null> {
+            const responses: (AskResponse | null)[] = [];
+            for (const [index, part] of parts.entries()) {
+               const context = [...(index ? [] : [given.question && question, item.context]), part.context].filter(Boolean).join("\n\n");
+               const response = await askInTerminal({ ...part, question: `${index + 1} of ${parts.length}: ${part.question}`, ...(context ? { context } : {}) }, signal);
+               if (signal?.aborted || !response) break;
+               responses.push(response);
+            }
+            return responses.length ? { kind: "answers", answers: parts.map((part, index) => partResponse(part, responses[index] ?? null)) } : null;
          }
 
-         onUpdate?.({
-            content: [{ type: "text", text: "Waiting for user input..." }],
-            details: { question, context: normalizedContext, options, response: null, cancelled: false },
-         });
+         async function askInTerminal(item: Question, signal: AbortSignal | undefined): Promise<AskResponse | null> {
+            const { question, context, allowMultiple, allowFreeform, allowComment } = item;
+            const options = item.options.map(option => !item.picks?.includes(option.title) ? option
+               : { ...option, description: ["Recommended.", option.description].filter(Boolean).join(" ") });
+            if (options.length === 0) {
+               const prompt = context ? `${question}\n\nContext:\n${context}` : question;
+               return createFreeformResponse(await ctx.ui.input(prompt, "Type your answer...", { signal, ...(timeout ? { timeout } : {}) }));
+            }
+            // RPC clients surface select()/input() through their native modal protocol.
+            // ctx.ui.custom() is TUI-only (RPC returns undefined), so skip it here to
+            // avoid a no-op custom UI before the real user-choice request is emitted.
+            if (ctx.mode !== "tui") return askViaDialogs(ctx.ui, question, context, options, allowMultiple, allowFreeform, allowComment, timeout, signal);
 
-         let result: AskUIResult | null;
-         let overlayHandle: OverlayHandle | undefined;
-         let removeOverlayInputListener: (() => void) | undefined;
-         let cleanupDialog: (() => void) | undefined;
-         let hasAnnouncedHide = false;
-         try {
-            if (presentation) {
-               const answer = await presentation.request({
-                  kind: "question", title: question, context: normalizedContext, options,
-                  allowMultiple, allowFreeform: options.length === 0 || allowFreeform, allowComment,
-               }, { signal, timeout });
-               result = fromAnswer(answer);
-            } else if (ctx.mode !== "tui") {
-               // RPC clients surface select()/input() through their native modal protocol.
-               // ctx.ui.custom() is TUI-only (RPC returns undefined), so skip it here to
-               // avoid a no-op custom UI before the real user-choice request is emitted.
-               result = await askViaDialogs(ctx.ui, question, normalizedContext, options, allowMultiple, allowFreeform, allowComment, timeout, signal);
-            } else {
+            const displayMode: AskDisplayMode = process.env.PI_ASK_USER_DISPLAY_MODE === "inline" ? "inline" : "overlay";
+            const shortcuts: ResolvedAskShortcuts = {
+               overlayToggle: resolveShortcut(process.env.PI_ASK_USER_OVERLAY_TOGGLE_KEY, DEFAULT_OVERLAY_TOGGLE_KEY),
+               commentToggle: resolveShortcut(process.env.PI_ASK_USER_COMMENT_TOGGLE_KEY, DEFAULT_COMMENT_TOGGLE_KEY),
+            };
+            let overlayHandle: OverlayHandle | undefined;
+            let removeOverlayInputListener: (() => void) | undefined;
+            let cleanupDialog: (() => void) | undefined;
+            let hasAnnouncedHide = false;
+            try {
                const customFactory = (tui: TUI, theme: Theme, keybindings: KeybindingsManager, done: (result: AskUIResult | null) => void) => {
                   let completed = false;
                   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1773,12 +1814,12 @@ export default function(pi: ExtensionAPI) {
                   };
                   const component = new AskComponent(
                      question,
-                     normalizedContext,
+                     context,
                      options,
                      allowMultiple,
                      allowFreeform,
                      allowComment,
-                     effectiveDisplayMode,
+                     displayMode,
                      tui,
                      theme,
                      keybindings,
@@ -1796,7 +1837,7 @@ export default function(pi: ExtensionAPI) {
                // receive input). Inline mode does not need this because the prompt is
                // already non-modal. Skipped entirely if the user disabled the shortcut.
                const overlayToggle = shortcuts.overlayToggle;
-               if (effectiveDisplayMode === "overlay" && !overlayToggle.disabled) {
+               if (displayMode === "overlay" && !overlayToggle.disabled) {
                   removeOverlayInputListener = ctx.ui.onTerminalInput((data) => {
                      if (!overlayToggle.matches(data) || !overlayHandle) return undefined;
                      const nextHidden = !overlayHandle.isHidden();
@@ -1809,45 +1850,23 @@ export default function(pi: ExtensionAPI) {
                   });
                }
 
-               result = await ctx.ui.custom<AskUIResult | null>(
+               return await ctx.ui.custom<AskUIResult | null>(
                   customFactory,
-                  buildCustomUIOptions(effectiveDisplayMode, (handle) => {
+                  buildCustomUIOptions(displayMode, (handle) => {
                      overlayHandle = handle;
                   }),
                );
+            } finally {
+               cleanupDialog?.();
+               removeOverlayInputListener?.();
             }
-         } catch (error) {
-            const message =
-               error instanceof Error ? `${error.message}\n${error.stack ?? ""}` : String(error);
-            return {
-               content: [{ type: "text", text: `Ask tool failed: ${message}` }],
-               isError: true,
-               details: { error: message },
-            };
-         } finally {
-            cleanupDialog?.();
-            removeOverlayInputListener?.();
-         }
-
-         if (signal?.aborted) result = null;
-         if (result === null) return unanswered();
-
-         return {
-            content: await answerContent(`User answered: ${formatResponseSummary(result)}`, result, ctx.model?.input.includes("image") ?? false),
-            details: {
-               question,
-               context: normalizedContext,
-               options,
-               response: result,
-               cancelled: false,
-            } as AskToolDetails,
-         };
          }
       },
 
       renderCall(args, theme) {
          if (typeof args.withdraw === "string" && args.withdraw.trim()) return new Text(theme.fg("toolTitle", theme.bold("ask_user ")) + theme.fg("muted", `withdraw ${args.withdraw.trim()}`), 0, 0);
-         const question = (args.question as string) || "";
+         const several = Array.isArray(args.questions) ? args.questions as Partial<QuestionInput>[] : [];
+         const question = several.length ? [args.question, ...several.map((part, index) => `${index + 1}. ${part?.question ?? ""}`)].filter(Boolean).join("\n  ") : (args.question as string) || "";
          const rawOptions = Array.isArray(args.options) ? args.options : [];
          let text = theme.fg("toolTitle", theme.bold("ask_user "));
          text += theme.fg("muted", question);
@@ -1895,7 +1914,7 @@ export default function(pi: ExtensionAPI) {
          if (response.kind === "freeform") {
             text += theme.fg("muted", "(wrote) ");
          }
-         text += theme.fg("accent", formatResponseSummary(response));
+         text += theme.fg("accent", formatResponseSummary(response).replaceAll("\n", "\n  "));
          if (response.files?.length) text += theme.fg("dim", ` · ${response.files.map(file => file.name).join(", ")}`);
 
          if (options.expanded) {

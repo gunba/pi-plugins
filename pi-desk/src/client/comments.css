@@ -1,0 +1,36 @@
+/* The words commented on, in the reply. */
+::highlight(reply-comments) { background-color:color-mix(in srgb, var(--accent) 30%, transparent); }
+::highlight(reply-comment-current) { background-color:color-mix(in srgb, var(--accent) 48%, transparent); }
+.comment-tool.floating { position:fixed; z-index:30; left:0; top:0; }
+.comment-offer { display:inline-flex; align-items:center; gap:6px; min-height:0; padding:5px 10px; border:1px solid var(--focus-border); border-radius:8px; background:var(--surface); color:var(--text); font-size:12.5px; box-shadow:0 4px 16px #0003; }
+.comment-offer .ui-icon { width:15px; height:15px; color:var(--accent); }
+.comment-field { display:flex; align-items:flex-end; gap:2px; padding:3px 4px 3px 10px; border:1px solid var(--focus-border); border-radius:10px; background:var(--surface); }
+.comment-field textarea:is(*, .composer *) { flex:1; min-width:0; min-height:0; max-height:min(40dvh, 280px); margin:0; padding:5px 0; border:0; outline:0; background:none; box-shadow:none; font-size:13.5px; line-height:20px; resize:none; field-sizing:content; }
+.comment-field textarea:focus { border:0; outline:0; box-shadow:none; }
+.comment-field button { flex:none; width:30px; height:30px; min-width:0; min-height:0; padding:0; border:0; background:none; color:var(--muted); }
+.comment-field button.keep { color:var(--accent); }
+.comment-field button:hover { background:var(--hover); }
+.comment-field .ui-icon { width:16px; height:16px; }
+.floating .comment-field { width:min(420px, calc(100vw - 20px)); box-shadow:0 8px 28px #0004; }
+/* Waiting above the message box. */
+.comment-labels { display:flex; flex-wrap:wrap; gap:6px; max-height:30dvh; padding:10px 12px 0; overflow-y:auto; }
+.comment-labels > .comment-field { flex:1 0 100%; }
+.comment-label { display:flex; min-width:0; max-width:min(440px, 100%); border:1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius:8px; background:var(--accent-soft); }
+.comment-label button { min-width:0; min-height:0; padding:5px 9px; border:0; background:none; color:var(--text); font-size:12.5px; line-height:1.45; }
+.comment-label button:hover { background:color-mix(in srgb, var(--accent) 16%, transparent); }
+.comment-label button:first-child { flex:0 1 auto; display:flex; gap:7px; border-radius:7px 0 0 7px; text-align:left; }
+.comment-label button:last-child { flex:none; display:grid; place-items:center; width:26px; padding:0; border-radius:0 7px 7px 0; color:var(--muted); }
+.comment-label .ui-icon { width:13px; height:13px; }
+.comment-label :is(q, span) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.comment-label q { flex:none; max-width:170px; color:var(--muted); }
+.comment-label span { flex:0 1 auto; min-width:0; }
+/* On a phone they stand above the message box. */
+.comment-tool:not(.floating) { display:grid; gap:6px; margin-bottom:8px; }
+.comment-tool:not(.floating) > .comment-offer { justify-self:start; min-height:42px; padding:8px 16px; font-size:14px; }
+.comment-tool > blockquote { max-height:4.4em; margin:0; padding-left:10px; border-left:3px solid var(--accent); overflow:hidden; color:var(--muted); font-size:13px; line-height:1.45; }
+@media (max-width:760px) {
+  .comment-field textarea:is(*, .composer *) { font-size:16px; line-height:24px; }
+  .comment-field button { width:42px; height:38px; }
+  .comment-label button { padding-block:9px; font-size:13.5px; }
+  .comment-label button:last-child { width:40px; }
+}

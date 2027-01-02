@@ -20,7 +20,7 @@ const backSoon = (watches: readonly WatchSpec[], now: number) => watches.some(wa
 
 /**
  * On 312 of Jordan's agents' last answers (2 January 2027), sorted by Claude Opus 5.6, Jev above 0.7 found 99 of the 112
- * that asked him for something, and took 10 of 168 that only reported for one; the words (excerpt) found 71 and took 20.
+ * that asked him for something, and took 10 of 168 that only reported for one; the words (excerpt) found 64 and took 5.
  * It chose Claude's sentence for 85 of the 112, and mostly another request in the same answer for the others.
  */
 const ASKS_ABOVE = 0.7, BEGINNING = 300, END = 1300;
