@@ -36,7 +36,9 @@ process.on("message", message => receive(message));
 const options = await new Promise<SearchWorkerOptions>(resolve => { receive = message => { receive = later => { early.push(later); }; resolve(message as SearchWorkerOptions); }; });
 const store = new SearchStore(join(options.directory, "index.sqlite"));
 let config: SearchWorkerConfig = { capture: false, semantic: false, share: true, scanner: options.scanner };
-let revision = 0, closing = false, embedding = false, recentQuery = 0, backgroundError: string | undefined;
+let revision = 0, closing = false, embedding = false, backgroundError: string | undefined;
+/** Nothing in scope waits for an embedding. Messages out of scope can, so an empty queue wouldn't tell. */
+let embedded = false;
 let notification: ReturnType<typeof setTimeout> | undefined, maintenance: ReturnType<typeof setInterval>;
 let localChanged = false;
 const changed = (local = false) => {
@@ -50,7 +52,7 @@ let embedder = createEmbedder();
 const scope = (remote = false): QueryScope => ({ ...(config.scope ? { remote: config.scope } : {}), local: !remote || config.share, localComputer: config.computer });
 function coverage(remote = false): SearchCoverage {
 	const value = store.coverage(scope(remote), config.semantic ? embedder.error ? "error" : !embedder.ready ? "preparing" : "indexing" : "disabled", embedder.error ?? backgroundError);
-	if (value.semantic === "indexing" && value.embedded_passages >= value.semantic_passages) value.semantic = "ready";
+	if (value.semantic === "indexing" && embedded) { value.semantic = "ready"; value.semantic_passages = value.embedded_passages; }
 	value.scanning = config.capture && (!scanner.status.ready || scanner.status.scanning);
 	value.warnings += scanner.status.warnings.length;
 	return value;
@@ -59,18 +61,19 @@ function kick(): void {
 	if (closing || embedding || backgroundError || !config.semantic) return;
 	// A complete persisted index still needs the model to embed queries after a restart.
 	if (!embedder.ready) { if (store.hasSemanticText(scope())) embedder.prepare(); return; }
-	const batch = store.pending(scope(), Date.now() - recentQuery < 20_000 ? 4 : 16);
-	if (!batch.length) return;
+	// One at a time: a question waits for the message being embedded, and on a processor 16 together took half as long again.
+	const [next] = store.pending(scope(), 1);
+	embedded = !next;
+	if (!next) return;
 	embedding = true;
-	void embedder.embed(batch.map(item => item.text)).then(vectors => {
-		if (!closing) { store.putVectors(batch.map((item, index) => ({ id: item.id, hash: item.hash, vector: vectors[index]! }))); backgroundError = undefined; changed(); }
+	void embedder.embed([next.text]).then(([vector]) => {
+		if (!closing) { store.putVectors([{ id: next.id, hash: next.hash, vector: vector! }]); backgroundError = undefined; changed(); }
 	}).catch(error => { backgroundError = error instanceof Error ? error.message : String(error); changed(); })
 		.finally(() => { embedding = false; if (!closing && !backgroundError) setImmediate(kick); });
 }
 async function query(request: SearchRequest, remote: boolean): Promise<SearchResponse> {
 	const before = revision; let vector: Float32Array | undefined, error: string | undefined;
 	if (request.action === "search" && config.semantic && embedder.ready) {
-		recentQuery = Date.now();
 		try { [vector] = await embedder.embed([request.query], true); } catch (cause) { error = cause instanceof Error ? cause.message : String(cause); }
 	}
 	if (closing || revision !== before) throw Error("The search workspace changed while the request was running.");

@@ -16,6 +16,12 @@ export interface SearchFileState { file: string; id: string; stamp: string; offs
 export interface IndexedEntry { id: string; parent?: string | null; ordinal: number; passages: Omit<SearchPassage, "sequence" | "entry" | "parent" | "ordinal">[] }
 export interface QueryScope { remote?: string; local: boolean; localComputer?: string }
 
+/** How many texts may hold the words that a result must hold one of (match). */
+const SCORED = 40_000;
+/** The most passages a filter may leave for them to be listed before the words are matched (listed). */
+const LISTED = 50_000;
+/** How many of the nearest meanings are looked at for ones that the filters leave. */
+const NEAREST = 5_000;
 const visible = "p.id NOT IN (SELECT id FROM off_branch)";
 const sourcesWithHeads = "SELECT s.*,b.head FROM sources s LEFT JOIN branch_heads b USING(scope,computer,id)";
 
@@ -31,8 +37,6 @@ export class SearchStore {
 	private statements = new Map<string, StatementSync>();
 	/** Loaded by the first semantic search, then kept current as vectors are stored and chunks removed. */
 	private index?: VectorIndex;
-	/** Counting every passage takes about a second on the workspace server; searches reuse a recent count. */
-	private counted?: { key: string; at: number; value: SearchCoverage };
 	readonly epoch: string;
 	constructor(file: string) {
 		mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
@@ -55,6 +59,8 @@ export class SearchStore {
 				CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(text, content='chunks', content_rowid='id', tokenize='unicode61');
 				CREATE TRIGGER IF NOT EXISTS chunks_insert AFTER INSERT ON chunks BEGIN INSERT INTO chunks_fts(rowid,text) VALUES(new.id,new.text); END;
 				CREATE TRIGGER IF NOT EXISTS chunks_delete AFTER DELETE ON chunks BEGIN INSERT INTO chunks_fts(chunks_fts,rowid,text) VALUES('delete',old.id,old.text); END;
+				CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(text, content='', contentless_delete=1, tokenize='unicode61');
+				CREATE TRIGGER IF NOT EXISTS chunks_message_delete AFTER DELETE ON chunks BEGIN DELETE FROM messages_fts WHERE rowid=old.id; END;
 				CREATE TABLE IF NOT EXISTS passages (id INTEGER PRIMARY KEY, scope TEXT NOT NULL, computer TEXT NOT NULL, source TEXT NOT NULL,
 					seq INTEGER NOT NULL, ref TEXT NOT NULL, entry TEXT NOT NULL, parent TEXT, ordinal INTEGER NOT NULL, start INTEGER NOT NULL,
 					role TEXT NOT NULL, tool TEXT, at INTEGER, chunk INTEGER NOT NULL REFERENCES chunks(id),
@@ -66,6 +72,11 @@ export class SearchStore {
 				CREATE INDEX IF NOT EXISTS passages_parent ON passages(scope,computer,source,parent);
 				CREATE INDEX IF NOT EXISTS passages_time ON passages(at);
 				CREATE INDEX IF NOT EXISTS passages_natural ON passages(scope,computer,source,chunk) WHERE role<>'tool';
+				CREATE TRIGGER IF NOT EXISTS passages_message AFTER INSERT ON passages WHEN new.role<>'tool'
+					AND NOT EXISTS (SELECT 1 FROM messages_fts_docsize WHERE id=new.chunk)
+					BEGIN INSERT INTO messages_fts(rowid,text) SELECT id,text FROM chunks WHERE id=new.chunk; END;
+				CREATE TABLE IF NOT EXISTS loose_chunks (id INTEGER PRIMARY KEY);
+				CREATE TRIGGER IF NOT EXISTS passages_delete AFTER DELETE ON passages BEGIN INSERT OR IGNORE INTO loose_chunks VALUES(old.chunk); END;
 				CREATE INDEX IF NOT EXISTS chunks_embedded ON chunks(model) WHERE vector IS NOT NULL;
 				CREATE TABLE IF NOT EXISTS branch_heads (scope TEXT, computer TEXT, id TEXT, head TEXT NOT NULL,
 					PRIMARY KEY(scope,computer,id), FOREIGN KEY(scope,computer,id) REFERENCES sources(scope,computer,id) ON DELETE CASCADE);
@@ -101,6 +112,15 @@ export class SearchStore {
 					WHERE p.role<>'tool' AND (c.vector IS NULL OR c.model<>?)`).run(SEARCH_EMBEDDING_MODEL);
 				this.set("embed_queue", SEARCH_EMBEDDING_MODEL);
 			});
+			this.db.exec(`CREATE VIRTUAL TABLE temp.chunks_fts_words USING fts5vocab(main,chunks_fts,row);
+				CREATE VIRTUAL TABLE temp.messages_fts_words USING fts5vocab(main,messages_fts,row)`);
+			// Messages have a word index of their own, a tenth of the whole: ranking every text for them, mostly tool output,
+			// was most of a search's time. An index made before it fills it once, in about ten seconds on the workspace server.
+			if (!this.get("messages_fts")) this.transaction(() => {
+				this.db.exec(`INSERT INTO messages_fts(rowid,text) SELECT id,text FROM chunks
+					WHERE id IN (SELECT chunk FROM passages WHERE role<>'tool') AND id NOT IN (SELECT id FROM messages_fts_docsize)`);
+				this.set("messages_fts", "1");
+			});
 		} catch (error) { this.db.close(); throw error; }
 	}
 	private sql(text: string): StatementSync {
@@ -108,9 +128,7 @@ export class SearchStore {
 		if (!statement) { if (this.statements.size >= 256) this.statements.clear(); this.statements.set(text, statement = this.db.prepare(text)); }
 		return statement;
 	}
-	/** A write to the passages leaves the cached coverage count out of date; storing vectors does not (`counts` false). */
-	private transaction<T>(run: () => T, counts = true): T {
-		if (counts) this.counted = undefined;
+	private transaction<T>(run: () => T): T {
 		this.db.exec("BEGIN IMMEDIATE");
 		try { const result = run(); this.db.exec("COMMIT"); return result; }
 		catch (error) { this.db.exec("ROLLBACK"); throw error; }
@@ -353,11 +371,16 @@ export class SearchStore {
 		return { sql: `${here.sql} AND s.rowid=(SELECT other.rowid FROM sources other WHERE other.session=s.session
 			AND ${other.sql} ORDER BY other.updated DESC,other.rowid DESC LIMIT 1)`, parameters: [...here.parameters, ...other.parameters] };
 	}
+	/** The conversations a search covers. */
+	private sources(scope: QueryScope, filters?: SearchFilters) {
+		const where = this.current(scope), parts = [where.sql], parameters = where.parameters;
+		for (const [column, value] of [["project", filters?.project], ["title", filters?.agent]] as const) if (value) { parts.push(`instr(lower(s.${column}),lower(?))>0`); parameters.push(value); }
+		if (filters?.session) { parts.push("s.session=?"); parameters.push(filters.session); }
+		return { sql: parts.join(" AND "), parameters };
+	}
 	private filter(scope: QueryScope, filters?: SearchFilters, role?: "conversation" | "tool") {
-		const where = this.current(scope), parts = [where.sql, visible], parameters = where.parameters;
+		const where = this.sources(scope, filters), parts = [where.sql, visible], parameters = where.parameters;
 		if (filters) {
-			for (const [column, value] of [["project", filters.project], ["title", filters.agent]] as const) if (value) { parts.push(`instr(lower(s.${column}),lower(?))>0`); parameters.push(value); }
-			if (filters.session) { parts.push("s.session=?"); parameters.push(filters.session); }
 			if (filters.after !== undefined) { parts.push("p.at>=?"); parameters.push(filters.after); }
 			if (filters.before !== undefined) { parts.push("p.at<?"); parameters.push(filters.before); }
 			if (!filters.include_tools) parts.push("p.role<>'tool'");
@@ -367,15 +390,16 @@ export class SearchStore {
 		return { sql: parts.join(" AND "), parameters };
 	}
 	private join = "FROM passages p JOIN chunks c ON c.id=p.chunk JOIN sources s ON s.scope=p.scope AND s.computer=p.computer AND s.id=p.source";
-	/** Materialize eligibility once; correlated lookups can rescan an entire source for every chunk. */
-	private eligible(where: string): string {
-		return `SELECT p.chunk FROM passages p JOIN sources s ON s.scope=p.scope AND s.computer=p.computer AND s.id=p.source WHERE ${where}`;
-	}
+	/** Delete the texts that no passage uses any more, among those of the passages deleted since the last time. */
 	private collect(): void {
-		const removed = this.sql("SELECT id FROM chunks c WHERE NOT EXISTS(SELECT 1 FROM passages p WHERE p.chunk=c.id)").all() as { id: number }[];
-		this.transaction(() => { for (const { id } of removed) { this.sql("DELETE FROM chunks WHERE id=?").run(id); this.sql("DELETE FROM embed_queue WHERE chunk=?").run(id); } });
+		const removed = this.transaction(() => {
+			const ids = this.sql(`SELECT id FROM loose_chunks l WHERE NOT EXISTS(SELECT 1 FROM passages p WHERE p.chunk=l.id)`).all() as { id: number }[];
+			for (const { id } of ids) { this.sql("DELETE FROM chunks WHERE id=?").run(id); this.sql("DELETE FROM embed_queue WHERE chunk=?").run(id); }
+			this.sql("DELETE FROM loose_chunks").run();
+			return ids;
+		});
 		for (const { id } of removed) this.index?.delete(id);
-		this.db.exec("PRAGMA incremental_vacuum(4096)");
+		if (removed.length) this.db.exec("PRAGMA incremental_vacuum(4096)");
 	}
 	/** Enforce known expiries offline. Empty source metadata prevents expired inventory members appearing as unfinished imports. */
 	expire(now = Date.now()): void {
@@ -394,13 +418,17 @@ export class SearchStore {
 		const where = this.filter(scope, undefined, "conversation");
 		return !!this.sql(`SELECT 1 ${this.join} WHERE ${where.sql} LIMIT 1`).get(...where.parameters);
 	}
+	/** The newest messages in scope that still need an embedding. */
 	pending(scope: QueryScope, limit = 8): { id: number; hash: string; text: string }[] {
 		const where = this.filter(scope, undefined, "conversation");
+		const rows = this.sql(`SELECT c.id,c.hash,c.text FROM embed_queue q CROSS JOIN chunks c ON c.id=q.chunk
+			WHERE EXISTS(SELECT 1 FROM passages p INDEXED BY passages_chunk JOIN sources s ON s.scope=p.scope AND s.computer=p.computer AND s.id=p.source
+			WHERE p.chunk=q.chunk AND ${where.sql}) ORDER BY q.chunk DESC LIMIT ?`).all(...where.parameters, limit) as unknown as { id: number; hash: string; text: string }[];
 		// Blank text (a passage cut at a NUL, say) cannot be embedded, and one in a batch failed the whole batch every time.
-		return this.sql(`SELECT c.id,c.hash,c.text FROM embed_queue q JOIN chunks c ON c.id=q.chunk WHERE (c.vector IS NULL OR c.model<>?) AND trim(c.text)<>''
-			AND EXISTS(SELECT 1 FROM passages p INDEXED BY passages_chunk JOIN sources s ON s.scope=p.scope AND s.computer=p.computer AND s.id=p.source
-			WHERE p.chunk=q.chunk AND ${where.sql}) ORDER BY q.chunk DESC LIMIT ?`)
-			.all(SEARCH_EMBEDDING_MODEL, ...where.parameters, limit) as unknown as { id: number; hash: string; text: string }[];
+		const blank = rows.filter(row => !row.text.trim());
+		if (!blank.length) return rows;
+		this.transaction(() => { for (const { id } of blank) this.sql("DELETE FROM embed_queue WHERE chunk=?").run(id); });
+		return this.pending(scope, limit);
 	}
 	/** SQLite can reuse a deleted row ID; completion must still identify the exact text that was embedded. */
 	putVectors(rows: readonly { id: number; hash: string; vector: Float32Array }[]): void {
@@ -412,62 +440,88 @@ export class SearchStore {
 					.run(Buffer.from(vector.buffer, vector.byteOffset, vector.byteLength), SEARCH_EMBEDDING_MODEL, id, hash, Date.now());
 				if (saved.changes) { this.index?.set(id, vector); this.sql("DELETE FROM embed_queue WHERE chunk=?").run(id); }
 			}
-		}, false);
+		});
 	}
 	/** The oldest completed scan among the computers in scope; undefined before any. */
 	lastScan(scope: QueryScope): number | undefined {
 		const scanned = [scope.local ? Number(this.get("scanned") ?? 0) : 0, scope.remote ? Number(this.sql("SELECT min(scanned) AS scanned FROM inventories WHERE scope=?").get(scope.remote)?.scanned ?? 0) : 0].filter(Boolean);
 		return scanned.length ? Math.min(...scanned) : undefined;
 	}
+	/**
+	 * What the index holds, in numbers that are at hand, because every search reports them. Passages hidden by a rewind
+	 * count, and so do embeddings of conversations out of scope.
+	 */
 	coverage(scope: QueryScope, semantic: SearchCoverage["semantic"], error?: string): SearchCoverage {
-		const key = JSON.stringify([scope, semantic, error ?? ""]), now = Date.now();
-		if (this.counted?.key === key && now - this.counted.at < 30_000) return structuredClone(this.counted.value);
-		const value = this.count(scope, semantic, error);
-		this.counted = { key, at: now, value };
-		return structuredClone(value);
-	}
-	private count(scope: QueryScope, semantic: SearchCoverage["semantic"], error?: string): SearchCoverage {
-		const where = this.current(scope), filter = this.filter(scope, undefined, "conversation");
+		const where = this.sources(scope);
 		const sources = this.sql(`SELECT count(*) AS sources,coalesce(sum(cursor),0) AS passages,coalesce(sum(complete=0),0) AS pending_sources,
 			coalesce(sum(warning IS NOT NULL),0) AS warnings FROM sources s WHERE ${where.sql}`).get(...where.parameters)!;
-		// Choose the current copy once per source, then visit the text of each distinct chunk in rowid order.
-		const vectors = this.sql(`WITH eligible AS MATERIALIZED (
-			SELECT DISTINCT p.chunk FROM sources s CROSS JOIN passages p INDEXED BY passages_natural
-			ON s.scope=p.scope AND s.computer=p.computer AND s.id=p.source WHERE ${filter.sql} ORDER BY p.chunk
-		) SELECT count(*) FILTER (WHERE trim(c.text)<>'') AS semantic_passages,
-			count(*) FILTER (WHERE c.model=? AND c.vector IS NOT NULL) AS embedded_passages
-			FROM eligible e CROSS JOIN chunks c ON c.id=e.chunk`).get(...filter.parameters, SEARCH_EMBEDDING_MODEL)!;
-		const hidden = this.sql(`SELECT count(*) AS n FROM off_branch b CROSS JOIN passages p ON p.id=b.id
-			JOIN sources s ON s.scope=p.scope AND s.computer=p.computer AND s.id=p.source WHERE ${where.sql}`).get(...where.parameters)!;
+		const embedded = this.index?.size ?? Number(this.sql("SELECT count(*) AS n FROM chunks WHERE model=? AND vector IS NOT NULL").get(SEARCH_EMBEDDING_MODEL)!.n);
 		const missing = scope.remote ? Number(this.sql(`SELECT count(*) AS count FROM inventory_sources i WHERE i.scope=? AND NOT EXISTS
 			(SELECT 1 FROM sources s WHERE s.scope=i.scope AND s.computer=i.computer AND s.id=i.source)`).get(scope.remote)!.count) : 0;
 		const scanned = this.lastScan(scope);
 		return { sources: Number(sources.sources) + missing, pending_sources: Number(sources.pending_sources) + missing, warnings: Number(sources.warnings),
-			passages: Number(sources.passages) - Number(hidden.n), semantic_passages: Number(vectors.semantic_passages), embedded_passages: Number(vectors.embedded_passages),
+			passages: Number(sources.passages), semantic_passages: embedded + Number(this.sql("SELECT count(*) AS n FROM embed_queue").get()!.n), embedded_passages: embedded,
 			...(scanned !== undefined ? { last_scan: scanned } : {}), semantic, ...(error ? { semantic_error: error.slice(0, 300) } : {}) };
 	}
-	private lexical(query: string, scope: QueryScope, filters: SearchFilters, role: "conversation" | "tool"): number[] {
+	/**
+	 * The texts that a narrow filter leaves, messages and tool output apart. Otherwise each match of the words is checked
+	 * against the filter in turn, best first, which takes seconds when nearly all of them fail it. Undefined without a
+	 * filter, or when it leaves so many passages that the best matches soon hold enough of them.
+	 */
+	private listed(scope: QueryScope, filters: SearchFilters): Record<"conversation" | "tool", number[]> | undefined {
+		const timed = filters.after !== undefined || filters.before !== undefined;
+		if (!timed && !filters.project && !filters.agent && !filters.session) return;
+		const sources = this.sources(scope, filters);
+		const held = Number(this.sql(`SELECT coalesce(sum(cursor),0) AS n FROM sources s WHERE ${sources.sql}`).get(...sources.parameters)!.n);
+		const dated = !timed ? Infinity : Number(this.sql(`SELECT count(*) AS n FROM (SELECT 1 FROM passages INDEXED BY passages_time WHERE at>=? AND at<? LIMIT ${LISTED + 1})`)
+			.get(filters.after ?? 0, filters.before ?? Number.MAX_SAFE_INTEGER)!.n);
+		if (Math.min(held, dated) > LISTED) return;
+		const where = this.filter(scope, filters), ids = { conversation: [] as number[], tool: [] as number[] };
+		// CROSS JOIN keeps the smaller side first.
+		const from = held <= dated ? "sources s CROSS JOIN passages p ON p.scope=s.scope AND p.computer=s.computer AND p.source=s.id"
+			: "passages p INDEXED BY passages_time CROSS JOIN sources s ON s.scope=p.scope AND s.computer=p.computer AND s.id=p.source";
+		for (const row of this.sql(`SELECT DISTINCT p.chunk AS id,p.role='tool' AS tool FROM ${from} WHERE ${where.sql}`).all(...where.parameters))
+			ids[row.tool ? "tool" : "conversation"].push(Number(row.id));
+		return ids;
+	}
+	/**
+	 * Finds the texts that hold one of the rarer words, with every word counting in their rank. Scoring a text takes much
+	 * longer than finding it, and one that holds only the commonest words comes out near the top only when there is nothing
+	 * better. Each word stands in the expression twice, so that all count alike.
+	 */
+	private match(index: "chunks_fts" | "messages_fts", terms: readonly string[]): string {
+		const count = this.sql(`SELECT doc FROM temp.${index}_words WHERE term=?`);
+		// The index keeps words without accents. One joined by underscores is a phrase there, and taken for rare.
+		const words = terms.map(term => ({ term, texts: Number(count.get(term.normalize("NFD").replace(/\p{Mn}/gu, "").normalize("NFC"))?.doc ?? 0) })).sort((a, b) => a.texts - b.texts);
+		let texts = 0;
+		const rarer = words.filter(word => { const first = !texts; texts += word.texts; return first || texts <= SCORED; }), common = words.slice(rarer.length);
+		const any = (list: typeof words) => list.map(word => `"${word.term}"`).join(" OR ");
+		return common.length ? `(${any(rarer)}) AND (${any([...rarer, ...common, ...common])})` : any(words);
+	}
+	private lexical(query: string, scope: QueryScope, filters: SearchFilters, role: "conversation" | "tool", listed?: readonly number[]): number[] {
 		const terms = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}_]{2,80}/gu) ?? [])].slice(0, 32);
 		if (!terms.length) return [];
-		const where = this.filter(scope, filters, role), match = terms.map(term => `"${term.replaceAll('"', '""')}"`).join(" OR ");
-		// Each FTS candidate needs a chunk lookup, not a scan of all passages in its source.
-		return (this.sql(`SELECT chunks_fts.rowid AS id FROM chunks_fts WHERE chunks_fts MATCH ? AND EXISTS
+		const index = role === "tool" ? "chunks_fts" : "messages_fts", ids = (rows: unknown[]) => (rows as { id: number }[]).map(row => row.id);
+		// Ordering by bm25() rather than rank makes SQLite drop the other texts before it scores any.
+		if (listed) return ids(this.sql(`SELECT rowid AS id FROM ${index} WHERE ${index} MATCH ? AND +rowid IN (SELECT value FROM json_each(?)) ORDER BY bm25(${index}) LIMIT 50`)
+			.all(terms.map(term => `"${term}"`).join(" OR "), JSON.stringify(listed)));
+		const where = this.filter(scope, filters, role);
+		// Each match needs a chunk lookup, not a scan of all passages in its source.
+		return ids(this.sql(`SELECT rowid AS id FROM ${index} WHERE ${index} MATCH ? AND EXISTS
 			(SELECT 1 FROM passages p INDEXED BY passages_chunk JOIN sources s ON s.scope=p.scope AND s.computer=p.computer AND s.id=p.source
-			WHERE p.chunk=chunks_fts.rowid AND ${where.sql}) ORDER BY rank LIMIT 50`).all(match, ...where.parameters) as { id: number }[]).map(row => row.id);
+			WHERE p.chunk=${index}.rowid AND ${where.sql}) ORDER BY rank LIMIT 50`).all(this.match(index, terms), ...where.parameters));
 	}
-	private semantic(query: Float32Array, scope: QueryScope, filters: SearchFilters): { id: number; score: number }[] {
-		const index = this.vectorIndex(), where = this.filter(scope, filters, "conversation");
-		// A search within one conversation, project or period scores only its own passages.
-		if (filters.session || filters.project || filters.agent || filters.after !== undefined || filters.before !== undefined) {
-			const eligible = this.sql(`SELECT c.id FROM chunks c WHERE c.model=? AND c.vector IS NOT NULL AND c.id IN (${this.eligible(where.sql)})`)
-				.all(SEARCH_EMBEDDING_MODEL, ...where.parameters) as { id: number }[];
-			return index.top(query, 50, 0.1, new Set(eligible.map(row => Number(row.id))));
+	private semantic(query: Float32Array, scope: QueryScope, filters: SearchFilters, listed?: readonly number[]): number[] {
+		const index = this.vectorIndex();
+		if (listed) return index.top(query, 50, 0.1, new Set(listed)).map(item => item.id);
+		const where = this.filter(scope, filters, "conversation"), found: number[] = [];
+		const check = this.sql(`SELECT 1 FROM passages p INDEXED BY passages_chunk JOIN sources s ON s.scope=p.scope AND s.computer=p.computer AND s.id=p.source
+			WHERE p.chunk=? AND ${where.sql} LIMIT 1`);
+		for (const { id } of index.top(query, NEAREST, 0.1)) {
+			if (!check.get(id, ...where.parameters)) continue;
+			found.push(id); if (found.length === 50) break;
 		}
-		// Otherwise nearly every vector is eligible: take the best overall, then drop those outside the scope or expired.
-		const check = this.sql(`SELECT 1 FROM chunks c WHERE c.id=? AND c.model=? AND c.vector IS NOT NULL AND EXISTS
-			(SELECT 1 FROM passages p INDEXED BY passages_chunk JOIN sources s ON s.scope=p.scope AND s.computer=p.computer AND s.id=p.source
-			WHERE p.chunk=c.id AND ${where.sql})`);
-		return index.top(query, 400, 0.1).filter(item => check.get(item.id, SEARCH_EMBEDDING_MODEL, ...where.parameters)).slice(0, 50);
+		return found;
 	}
 	/** Loading takes several seconds on the workspace server, so the worker does it when it starts, not in a search. */
 	vectorIndex(): VectorIndex {
@@ -500,10 +554,12 @@ export class SearchStore {
 	}
 	/** Candidate filtering happens before limits; embeddings only supplement the immediately available lexical lanes. */
 	search(request: Extract<SearchRequest, { action: "search" }>, scope: QueryScope, coverage: SearchCoverage, queryVector?: Float32Array): SearchResponse {
-		const words = this.lexical(request.query, scope, request.filters, "conversation"), tools = request.filters.include_tools ? this.lexical(request.query, scope, request.filters, "tool") : [];
-		const meaning = queryVector ? this.semantic(queryVector, scope, request.filters) : [];
+		const listed = this.listed(scope, request.filters);
+		const words = this.lexical(request.query, scope, request.filters, "conversation", listed?.conversation);
+		const tools = request.filters.include_tools ? this.lexical(request.query, scope, request.filters, "tool", listed?.tool) : [];
+		const meaning = queryVector ? this.semantic(queryVector, scope, request.filters, listed?.conversation) : [];
 		const scores = new Map<number, number>();
-		for (const [list, weight] of [[words, 1], [tools, 0.75], [meaning.map(item => item.id), 1]] as const)
+		for (const [list, weight] of [[words, 1], [tools, 0.75], [meaning, 1]] as const)
 			list.forEach((id, index) => scores.set(id, (scores.get(id) ?? 0) + weight / (60 + index)));
 		const ranked = [...scores].sort((a, b) => b[1] - a[1]), where = this.filter(scope, request.filters), hits: SearchHit[] = [], perSession = new Map<string, number>();
 		const overflow: SearchHit[] = [];
@@ -570,6 +626,6 @@ export class SearchStore {
 		return (this.sql(`SELECT title,warning FROM sources s WHERE warning IS NOT NULL AND ${where.sql} LIMIT 10`).all(...where.parameters) as { title: string; warning: string }[])
 			.map(row => `${row.title || "Untitled conversation"}: ${row.warning}`.slice(0, 500));
 	}
-	dropVectorCache(): void { this.index = undefined; this.counted = undefined; }
+	dropVectorCache(): void { this.index = undefined; }
 	close(): void { this.statements.clear(); this.index = undefined; this.db.close(); }
 }

@@ -155,12 +155,26 @@ retaining keyword search. Original files are never changed by these settings.
 
 ## Retrieval and resources
 
-SQLite FTS5 supplies keyword candidates; natural text also has normalized,
-768-dimensional embeddings. Tool results are not bulk-embedded. Exact cosine
-search and weighted reciprocal-rank fusion combine the lanes, with session
-variation to keep one long transcript from occupying every result. Project,
-session, date, workspace and speaker restrictions apply before candidate limits.
-Reads follow searchable ancestry and stop at ambiguous branch splits.
+SQLite FTS5 supplies keyword candidates, from one index of messages and one of all
+text for tool results; natural text also has normalized, 768-dimensional
+embeddings. Tool results are not bulk-embedded. Cosine search over every embedding
+and weighted reciprocal-rank fusion combine the lanes, with session variation to
+keep one long transcript from occupying every result. Project, session, date,
+workspace and speaker restrictions apply before candidate limits. Reads follow
+searchable ancestry and stop at ambiguous branch splits.
+
+One process answers searches one at a time, so each has to be quick. On 2 January
+2027, with 5.2 million passages (3.7 million texts, 318,000 of them messages) on the
+workspace server, 150 real searches took a median of 0.17 s, and the slowest 0.6 s.
+What keeps them quick:
+
+- a keyword result must hold one of the question's rarer words (at most 40,000
+  texts hold those); scoring every text with any of the words took up to 3.5 s;
+- a filter that leaves at most 50,000 passages lists them first, rather than
+  checking each match against it;
+- embeddings are scored in memory, by WebAssembly SIMD;
+- the counts in a response are ones at hand, and nothing scans all texts: those no
+  passage uses any more are noted as their passages go.
 
 The model is
 [`paraphrase-multilingual-mpnet-base-v2`](https://huggingface.co/sentence-transformers/paraphrase-multilingual-mpnet-base-v2/blob/4328cf26390c98c5e3c738b4460a05b95f4911f5/README.md),
@@ -172,12 +186,10 @@ characters; unusually token-dense passages can be truncated for embeddings while
 their full stored text remains keyword-searchable and readable.
 
 ONNX Runtime uses CPU only. On multicore machines it reserves at least a quarter of logical CPUs and
-caps inference at 16 threads; background batches shrink after recent queries.
-Measured on a 24-logical-core Linux desktop, long-passage throughput increased
-from about 7 to 14 passages/second when using the verified larger configuration.
-The embedding process used roughly 0.7–0.9 GiB RSS in that synthetic measurement;
-actual index size, machine performance, and capture load change the footprint.
-The in-memory vector cache is bounded. Initial backfill can take time on a small
+caps inference at 16 threads. Messages are embedded one at a time, newest first, so
+that a question waits for at most one: about 0.1 s for a long passage on the
+workspace server, where a batch of 16 took 2.5 s. The process uses roughly 1 GiB
+with 318,000 embeddings in memory. Initial backfill can take hours on a small
 server, but keyword search remains available and status reports the backlog.
 
 Indexing and retrieval use no paid inference API and send no history to an

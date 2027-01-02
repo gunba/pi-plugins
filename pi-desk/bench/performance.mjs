@@ -111,8 +111,9 @@ function bundle() {
 
 /**
  * The search store's routine work against one full read of its passages, the same measure on any machine: expiry runs
- * every minute, and the host asks for the last scan and the worker for passages to embed on every change, so none of
- * them may read every passage.
+ * every minute, each computer sends its list of conversations every five, the host asks for the last scan and the
+ * worker for passages to embed on every change, and every search reports what the index holds, so none of them may read
+ * every passage.
  */
 function search() {
 	const directory = mkdtempSync(join(tmpdir(), "desk-bench-search-")), store = new SearchStore(join(directory, "index.sqlite"));
@@ -127,8 +128,11 @@ function search() {
 		const scan = median(() => store.db.prepare("SELECT sum(length(p.entry)) FROM passages p").get());
 		const scope = { local: true }, vector = new Float32Array(SEARCH_EMBEDDING_DIMENSIONS); vector[0] = 1;
 		for (let batch; (batch = store.pending(scope, 4096)).length;) store.putVectors(batch.map(item => ({ id: item.id, hash: item.hash, vector })));
+		store.vectorIndex(); // The worker loads it when it starts.
 		return { search_expiry_vs_scan: +(median(() => store.expire()) / scan).toFixed(3), search_last_scan_vs_scan: +(median(() => store.lastScan(scope)) / scan).toFixed(3),
-			search_pending_vs_scan: +(median(() => store.pending(scope, 16)) / scan).toFixed(3) };
+			search_pending_vs_scan: +(median(() => store.pending(scope, 16)) / scan).toFixed(3),
+			search_list_vs_scan: +(median(() => store.inventory("bench", "computer", "epoch", "list", [], 1)) / scan).toFixed(3),
+			search_coverage_vs_scan: +(median(() => store.coverage(scope, "ready")) / scan).toFixed(3) };
 	} finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
 }
 
