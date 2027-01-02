@@ -1,21 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { UiAnswer } from "../../../pi-ui/index.ts";
 import { asksInBackground, questionText } from "../shared/attention.ts";
-import { clip, inbox, plainText, waitingCount, type InboxItem, type InboxPlace } from "../shared/inbox.ts";
+import { clip, inbox, plainText, waitingCount, withItem, type InboxItem, type InboxPlace } from "../shared/inbox.ts";
 import type { InteractionSnapshot } from "../shared/protocol.ts";
 import { backgroundWork, watchNames } from "./activity.ts";
 import { useAnchoredPopover } from "./anchored-popover.ts";
-import { api, computerHere } from "./connection.ts";
+import { api } from "./connection.ts";
 import { conversationGroups, GroupMark, type ConversationGroup } from "./groups.tsx";
 import { Icon } from "./icons.tsx";
 import { HOUR_MINUTE, localDate, localTime } from "./local-format.ts";
-import { dragPaneWidth, resetPaneWidth } from "./pane-width.ts";
 import { conversationTitle, type WorkspaceSession, type WorkspaceState } from "./workspace.ts";
 import "./inbox.css";
 
-type Item = InboxItem<WorkspaceSession>;
+export type Item = InboxItem<WorkspaceSession>;
 
-/** Done with a conversation's news or put off, pressed in this browser; neither takes an earlier press back. */
+/** A conversation ticked off or put off, pressed in this browser; neither takes an earlier press back. */
 interface Mark { done?: number; snoozed?: { until: number; at: number } }
 const MARKS = "pi-desk:inbox-marks", MARKS_KEPT = 14 * 24 * 60 * 60_000;
 /** A press its computer has taken is dropped here this much later, when the conversation's own state has come back with it. */
@@ -31,7 +30,8 @@ export interface Inbox {
 	places: Record<InboxPlace, Item[]>; count: number; now: number;
 	/** Of every group's conversations, whichever are listed. */
 	total: number;
-	done: (item: Item) => void; snooze: (item: Item, until: number) => void; bringBack: (item: Item) => void;
+	/** Ticks them off: one press, which one Undo takes back. Undo also calls `undone`. */
+	done: (items: readonly Item[], undone?: () => void) => void; snooze: (item: Item, until: number, undone?: () => void) => void; bringBack: (item: Item) => void;
 	/** The last press, for a few seconds. */
 	last?: { text: string; undo: () => void };
 }
@@ -57,10 +57,11 @@ export function useInbox(host: WorkspaceState | undefined, group: string, online
 	}, [reached]);
 	const [last, setLast] = useState<Inbox["last"]>();
 	useEffect(() => { if (!last) return; const timer = setTimeout(() => setLast(undefined), 8000); return () => clearTimeout(timer); }, [last]);
-	const press = ({ session }: Item, mark: Mark, text?: string) => {
-		const before: Mark = { done: session.done, snoozed: session.snoozed };
-		change(session.key, mark); send(session.key, mark);
-		setLast(text ? { text: `${text}: ${conversationTitle(session)}`, undo: () => { setLast(undefined); change(session.key, before); send(session.key, before); } } : undefined);
+	const press = (items: readonly Item[], mark: (item: Item) => Mark, text?: string, undone?: () => void) => {
+		const set = (marks: [string, Mark][]) => { for (const [key, mark] of marks) { change(key, mark); send(key, mark); } };
+		const before = items.map(({ session }): [string, Mark] => [session.key, { done: session.done, snoozed: session.snoozed }]);
+		set(items.map(item => [item.session.key, mark(item)]));
+		setLast(text ? { text: `${text}: ${items.length === 1 ? conversationTitle(items[0]!.session) : `${items.length} agents`}`, undo: () => { setLast(undefined); set(before); undone?.(); } } : undefined);
 	};
 	const lists = useMemo(() => {
 		const sessions = (host?.sessions ?? []).map(session => marks[session.key] ? { ...session, done: marks[session.key]!.done, snoozed: marks[session.key]!.snoozed } : session);
@@ -69,10 +70,10 @@ export function useInbox(host: WorkspaceState | undefined, group: string, online
 		return { total: waitingCount(all), places: members ? inbox(sessions.filter(session => members.has(session.key)), now) : all };
 	}, [host, marks, group, now]);
 	return { ...lists, count: waitingCount(lists.places), now, last,
-		// The news may carry its computer's time, a little ahead of this one's.
-		done: item => press(item, { done: Math.max(Date.now(), item.session.news?.at ?? 0, item.session.finished ?? 0) }, "Done"),
-		snooze: (item, until) => press(item, { snoozed: { until, at: Date.now() } }, `Snoozed until ${whenLabel(until)}`),
-		bringBack: item => press(item, {}) };
+		// What is ticked off may carry its computer's time, a little ahead of this one's.
+		done: (items, undone) => press(items, ({ session, questions }) => ({ done: Math.max(Date.now(), session.news?.at ?? 0, session.finished ?? 0, ...questions.map(question => question.asked ?? 0)) }), "Ticked off", undone),
+		snooze: (item, until, undone) => press([item], () => ({ snoozed: { until, at: Date.now() } }), `Snoozed until ${whenLabel(until)}`, undone),
+		bringBack: item => press([item], () => ({})) };
 }
 
 /** Keys pressed while nothing is being typed; with Alt they work in the message box too. `altOnly`: never without Alt. */
@@ -123,11 +124,11 @@ function waitsFor(session: WorkspaceSession): string | undefined {
 	const work = backgroundWork(session), names = work?.kind === "agents" ? [] : watchNames(session);
 	return work && (work.kind === "watch" && !session.watchEvery && names.length ? `Waits for: ${names.join(", ")}` : [work.label, ...names].join(" · "));
 }
-/** What an agent at work does: its latest call in its own words, or what it waits for; then the step of its plan. */
+/** What an agent at work does, as far as its computer says: its latest call in its own words, or what it waits for; then the step of its plan. */
 function doing(session: WorkspaceSession): string {
 	const plan = session.ui?.views.find(view => view.plan?.of && view.plan.phase !== "complete")?.plan, { snapshot } = session;
-	const now = snapshot?.compacting ? "Shortening its conversation" : snapshot?.activity === "running" ? snapshot.doing?.text ?? plan?.step : waitsFor(session);
-	return [now ?? "Working", plan?.of ? `step ${Math.min(plan.done! + 1, plan.of)} of ${plan.of}` : ""].filter(Boolean).join(" · ");
+	const now = session.state === "starting" || session.updating ? "Starting" : snapshot?.compacting ? "Shortening its conversation" : snapshot?.activity === "running" ? snapshot.doing?.text ?? plan?.step : waitsFor(session);
+	return [now, plan?.of ? `step ${Math.min(plan.done! + 1, plan.of)} of ${plan.of}` : ""].filter(Boolean).join(" · ");
 }
 /** A question's answers as a row's buttons: yes or no when all of what it asks can be read there, or two or three short choices. */
 function choices({ form }: InteractionSnapshot): { title: string; about?: string; answer: UiAnswer }[] {
@@ -136,35 +137,32 @@ function choices({ form }: InteractionSnapshot): { title: string; about?: string
 	return form.options.map(option => ({ title: option.title, about: option.description, answer: { kind: "selection", selections: [option.title] } }));
 }
 
-function Row({ item, selected, group, computer, inbox, open, report }: {
-	item: Item; selected: boolean; group?: ConversationGroup; /** Its name, for a conversation on another computer than this one. */ computer?: string;
-	inbox: Inbox; open: (key: string) => void; report: (error: string) => void;
+/** An agent's row: what it says or does and, while it waits for him, a tick and the answers to a short question. */
+function Row({ item, shown, group, inbox, show, tick, report }: Pick<ListProps, "inbox" | "show" | "tick" | "report"> & {
+	item: Item; /** Its conversation is open beside the list. */ shown: boolean; group?: ConversationGroup;
 }) {
-	const { session, place, questions: [question] } = item, [answering, setAnswering] = useState(false);
-	const line = place !== "needs" && place !== "finished", { before, bold, after } = line ? {} : said(item);
-	const why = place !== "needs" ? "" : question ? asksInBackground(question.form) ? "" : "agent waits" : session.signIn ? "" : session.state === "failed" ? "not running" : session.news?.error ? "stopped on an error" : "";
-	const error = place === "needs" && !question && (session.news?.error || session.signIn || session.state === "failed");
-	const dot = place === "needs" || place === "finished" ? error ? "error" : question ? "waiting" : "finished" : place === "working" && session.snapshot?.activity === "running" ? "running" : place === "working" || place === "waiting" ? "background" : "read";
+	const { session, place, questions: [question] } = item, [answering, setAnswering] = useState(false), title = conversationTitle(session);
+	const waits = place === "needs" || place === "finished", { before, bold, after }: ReturnType<typeof said> = waits ? said(item) : { after: place === "working" ? doing(session) : undefined };
+	const why = place !== "needs" ? "" : question ? asksInBackground(question.form) ? "" : "waits for you" : session.signIn ? "" : session.state === "failed" ? "not running" : session.news?.error ? "stopped on an error" : "";
 	const time = place === "snoozed" ? whenLabel(session.snoozed!.until) : place === "waiting" ? "" : age(item.at, inbox.now);
-	const text = place === "working" ? doing(session) : place === "waiting" ? waitsFor(session) : place === "snoozed" || place === "done" ? plainText(question ? questionText(question.form) : session.news?.asks ?? session.news?.text ?? "") : undefined;
+	const line = place === "waiting" ? waitsFor(session) : place === "snoozed" ? plainText(question ? questionText(question.form) : session.news?.asks ?? session.news?.text ?? "") : undefined;
 	const answer = async (answer: UiAnswer) => {
 		setAnswering(true);
 		try { await api(`/sessions/${session.key}/command`, { id: crypto.randomUUID(), generation: session.ui?.generation, command: { kind: "answer", id: question!.id, answer } }); }
-		catch (failure) { setAnswering(false); report(`${conversationTitle(session)}: ${failure instanceof Error ? failure.message : String(failure)}`); }
+		catch (failure) { setAnswering(false); report(`${title}: ${failure instanceof Error ? failure.message : String(failure)}`); }
 	};
 	const answers = place === "needs" && question ? choices(question) : [];
-	return <li className={`inbox-row ${line ? "line" : place}${selected ? " selected" : ""}${line ? " read" : ""}`} data-key={session.key}>
+	return <li className={`inbox-row ${line === undefined ? place : "line"}${shown ? " selected" : ""}`} data-key={session.key}>
+		{waits ? <button type="button" className="inbox-tick" role="checkbox" aria-checked={false} aria-label={`Tick off ${title}`} title="Tick it off: it leaves this list until there is something new" onClick={() => tick([item])}><Icon name="check" /></button>
+			: <span className={`status-dot ${place === "snoozed" ? "sleeping" : place === "working" && (session.snapshot?.activity === "running" || session.state === "starting") ? "running" : "background"}`} aria-hidden="true" />}
 		{/* A row clicked with the mouse (detail is 0 from the keyboard) keeps no focus: any key pressed later, even Shift, would put the ring on it. */}
-		<button type="button" className="inbox-open" aria-current={selected ? "true" : undefined} onClick={event => { if (event.detail) event.currentTarget.blur(); open(session.key); }}>
-			<span className={`status-dot ${dot}`} aria-hidden="true" />
-			<span className="inbox-name">{group && <GroupMark group={group} />}<strong>{conversationTitle(session)}</strong>{line && <span>{text}</span>}</span>
-			<small>{[computer, why, time].filter(Boolean).join(" · ")}</small>
+		<button type="button" className="inbox-open" aria-current={shown ? "true" : undefined} onClick={event => { if (event.detail) event.currentTarget.blur(); show(item); }}>
+			<span className="inbox-name">{group && <GroupMark group={group} />}<strong>{title}</strong>{line !== undefined && <span>{line}</span>}</span>
+			<small>{question && place === "needs" && <b>?</b>}{[why, time].filter(Boolean).join(" · ")}</small>
 			{(before || bold || after) && <span className="inbox-said">{before}{before && " "}{bold && <b>{bold}</b>}{bold && after && " "}{after}</span>}
 		</button>
 		{answers.length > 0 && <div className="inbox-answers">{answers.map(choice => <button type="button" key={choice.title} title={choice.about} disabled={answering} onClick={() => void answer(choice.answer)}>{choice.title}</button>)}</div>}
-		{(place === "finished" || place === "needs" && !question) && <button type="button" className="icon-button inbox-act" aria-label={`Done with ${conversationTitle(session)}`} title="Done (E): off this list until there is something new"
-			onClick={() => inbox.done(item)}><Icon name="check" /></button>}
-		{(place === "snoozed" || place === "done") && <button type="button" className="icon-button inbox-act" aria-label={`Bring back ${conversationTitle(session)}`} title="Bring back" onClick={() => inbox.bringBack(item)}><Icon name="rewind" /></button>}
+		{place === "snoozed" && <button type="button" className="icon-button inbox-back" aria-label={`Bring back ${title}`} title="Bring back" onClick={() => inbox.bringBack(item)}><Icon name="rewind" /></button>}
 	</li>;
 }
 
@@ -174,62 +172,74 @@ function snoozeTimes(now = new Date()): { label: string; until: number }[] {
 	return [{ label: "In an hour", until: now.getTime() + 60 * MINUTE }, ...(now.getHours() < 17 ? [{ label: "This evening", until: at(0, 18) }] : []),
 		{ label: "Tomorrow", until: at(1, 8) }, { label: monday === 1 ? "In a week" : "Monday", until: at(monday === 1 ? 7 : monday, 8) }];
 }
-/** Snooze, Done and Next for the open conversation, in its top bar, while the inbox lists it. */
-export function InboxActions({ item, inbox, phone, next, leave }: {
-	item: Item; inbox: Inbox; phone: boolean; /** Opens the next that waits, if there is one. */ next?: () => void;
-	/** Goes on once this one is off the list. */ leave: () => void;
+/** For the conversation opened from the list, in its top bar: snooze it or tick it off while it waits for him, and on a computer go on to the next, make it the whole page or close it. */
+export function InboxActions({ item, phone, next, tick, snooze, reply, whole, leave }: {
+	/** Its row among those that wait for him, if it has one. */ item?: Item; phone: boolean; /** Opens the next that waits, if there is one. */ next?: () => void;
+	tick: () => void; snooze: (until: number) => void; /** Puts the cursor in its message box. */ reply: () => void; whole: () => void; /** Goes back to the list. */ leave: () => void;
 }) {
-	const menu = useAnchoredPopover(item.session.key, false, 210), className = phone ? "icon-button" : "header-chip";
-	const done = () => { leave(); inbox.done(item); };
-	// A question stays on the list until it is answered, or is put off.
-	const asked = item.questions.length > 0;
-	useKeys({ e: asked ? undefined : done, s: () => menu.trigger.current?.click(), j: next });
+	const menu = useAnchoredPopover("inbox-snooze", false, 210), className = phone ? "icon-button" : "header-chip";
+	useKeys({ r: reply, o: whole, ...(item ? { e: tick, s: () => menu.trigger.current?.click() } : {}) });
 	return <div className="inbox-actions">
-		<button type="button" ref={menu.trigger} className={className} popoverTarget={menu.id} aria-haspopup="menu" aria-expanded={menu.open} aria-label="Snooze" title="Snooze (S): off this list until a time, or until it asks something new">
+		{item && <><button type="button" ref={menu.trigger} className={className} popoverTarget={menu.id} aria-haspopup="menu" aria-expanded={menu.open} aria-label="Snooze" title="Snooze (S): off the list until a time, or until it asks something new">
 			<Icon name="clock" />{!phone && <>Snooze <kbd>S</kbd></>}</button>
 		<div ref={menu.panel} id={menu.id} popover="auto" className="delivery-menu" role="menu" aria-label="Snooze" onBeforeToggle={menu.beforeToggle} onToggle={menu.toggle} onKeyDown={menu.menuKeyDown}>
 			{menu.open && snoozeTimes().map((time, index) => <button type="button" role="menuitem" key={time.label} tabIndex={-1} data-autofocus={index === 0 ? true : undefined}
-				onClick={() => { menu.close(); leave(); inbox.snooze(item, time.until); }}><span><strong>{time.label}</strong></span><small>{whenLabel(time.until)}</small></button>)}
-		</div>
-		{!asked && <button type="button" className={className} aria-label="Done" title="Done (E): off this list until there is something new" onClick={done}><Icon name="check" />{!phone && <>Done <kbd>E</kbd></>}</button>}
-		{!phone && next && <button type="button" className="header-chip" title="Next (J)" onClick={next}>Next <kbd>J</kbd></button>}
+				onClick={() => { menu.close(); snooze(time.until); }}><span><strong>{time.label}</strong></span><small>{whenLabel(time.until)}</small></button>)}
+		</div></>}
+		{phone ? item && <button type="button" className="icon-button" aria-label="Tick off" title="Tick it off" onClick={tick}><Icon name="check" /></button> : <>
+			{next && <button type="button" className="header-chip" title="The next that waits for you (J)" onClick={next}>Next <kbd>J</kbd></button>}
+			<button type="button" className="icon-button" aria-label="Open as the whole page" title="Open as the whole page (O)" onClick={whole}><Icon name="expand" /></button>
+			<button type="button" className="icon-button" aria-label="Close" title="Close (Esc)" onClick={leave}><Icon name="close" /></button></>}
 	</div>;
 }
 
-const SECTIONS: { place: InboxPlace; title: string; folds?: true }[] = [{ place: "needs", title: "Needs you" }, { place: "finished", title: "Finished" }, { place: "working", title: "Working" },
-	{ place: "snoozed", title: "Snoozed", folds: true }, { place: "waiting", title: "Waiting for a time or a watch", folds: true }, { place: "done", title: "Done today", folds: true }];
-/**
- * What waits for the user across every agent: questions, what finished and what is at work, each row with what was said
- * last. Beside the conversation it opens on a computer, a page of its own on a phone.
- */
-export function InboxList({ host, inbox, group, selected, phone, open, openNavigation, report }: {
-	host: WorkspaceState; inbox: Inbox; group: string; selected: string; phone: boolean;
-	open: (key: string) => void; openNavigation: () => void; report: (error: string) => void;
-}) {
-	const [shown, setShown] = useState<InboxPlace[]>([]), groups = conversationGroups(host), chosen = groups.find(item => item.key === group);
-	const here = computerHere(), names = new Map(host.computers?.map(computer => [computer.id, computer.name])), list = useRef<HTMLDivElement>(null);
-	const { places } = inbox, waiting = [...places.needs, ...places.finished], at = waiting.findIndex(item => item.session.key === selected);
-	const go = (index: number) => { const item = waiting[index]; if (item) open(item.session.key); };
-	useKeys({ j: at < 0 ? () => go(0) : undefined, k: () => go(at - 1), z: inbox.last?.undo });
-	useEffect(() => { list.current?.querySelector(`[data-key="${CSS.escape(selected)}"]`)?.scrollIntoView({ block: "nearest" }); }, [selected]);
-	return <section className="inbox" aria-label="Inbox">
-		<header className="topbar">{phone && <button type="button" className="icon-button mobile-nav" aria-label="Open navigation" onClick={openNavigation}>☰</button>}
-			<div className="conversation-heading"><strong>Inbox</strong></div>{groups.length > 0 && <small>{chosen?.name ?? "All groups"}</small>}</header>
+/** Those that wait for him, as they are listed. Looking at the one he opened (`opened`: as it was listed then; `session`: as it is) takes it off, but not before he leaves it. */
+export function waitingItems({ places }: Inbox, opened: Item | undefined, session: WorkspaceSession | undefined): Item[] {
+	const { needs, finished } = places, listed = Object.values(places).some(items => items.some(item => item.session.key === opened?.session.key));
+	if (!opened || !session || listed) return [...needs, ...finished];
+	const { news } = session, held: Item = { session, place: news?.asks || news?.error ? "needs" : "finished", at: news?.at ?? opened.at, questions: [] };
+	return held.place === "needs" ? [...withItem(needs, held), ...finished] : [...needs, ...withItem(finished, held)];
+}
+
+interface ListProps {
+	host: WorkspaceState; inbox: Inbox; /** The key of the group whose agents it lists, all when empty. */ group: string;
+	waiting: Item[]; /** The key of the conversation open beside it. */ opened?: string;
+	show: (item: Item) => void; tick: (items: readonly Item[]) => void; report: (error: string) => void;
+}
+/** Those that wait for him and those at work, a row each; the rest stand behind one line. */
+function Rows({ host, group, waiting, opened, ...rest }: ListProps) {
+	const [all, setAll] = useState(false), groups = conversationGroups(host), chosen = groups.some(item => item.key === group), { places: { working, waiting: later, snoozed }, last } = rest.inbox, list = useRef<HTMLDivElement>(null);
+	useEffect(() => { if (opened) list.current?.querySelector(`[data-key="${CSS.escape(opened)}"]`)?.scrollIntoView({ block: "nearest" }); }, [opened]);
+	const rows = (items: Item[], label: string) => items.length > 0 && <ul aria-label={label}>{items.map(item => <Row key={item.session.key} item={item} shown={item.session.key === opened} {...rest}
+		group={chosen ? undefined : groups.find(group => group.items.some(member => member.key === item.session.key))} />)}</ul>;
+	return <>
 		<div className="inbox-rows" ref={list}>
-			{!waiting.length && <p className="muted">Nothing waits for you.</p>}
-			{SECTIONS.map(({ place, title, folds }) => {
-				const items = places[place], folded = folds && !shown.includes(place);
-				return items.length > 0 && <section key={place} aria-label={title}>
-					{folds ? <button type="button" className="resting-toggle" aria-expanded={!folded} onClick={() => setShown(folded ? [...shown, place] : shown.filter(item => item !== place))}>
-						<Icon name="chevron" /><span>{title}</span><span className="computer-count">{items.length}</span></button> : <h2>{title}<span>{items.length}</span></h2>}
-					{!folded && <ul>{items.map(item => <Row key={item.session.key} item={item} selected={!phone && item.session.key === selected} inbox={inbox} open={open} report={report}
-						group={chosen ? undefined : groups.find(group => group.items.some(member => member.key === item.session.key))}
-						computer={item.session.computer && item.session.computer !== here?.id ? names.get(item.session.computer) : undefined} />)}</ul>}
-				</section>;
-			})}
+			{rows(waiting, "Waiting for you") || <p className="muted">Nothing waits for you.</p>}
+			{rows(working, "Working")}
+			{later.length + snoozed.length > 0 && <button type="button" className="resting-toggle" aria-expanded={all} onClick={() => setAll(!all)}><Icon name="chevron" />
+				<span>{[later.length && `${later.length} waiting for a time or a watch`, snoozed.length && `${snoozed.length} snoozed`].filter(Boolean).join(" · ")}</span></button>}
+			{all && rows([...snoozed, ...later], "Not now")}
 		</div>
-		{inbox.last && <div className="inbox-undo" role="status"><span>{inbox.last.text}</span><button type="button" className="text-button" onClick={inbox.last.undo}>Undo{!phone && <> <kbd>Z</kbd></>}</button></div>}
-		{!phone && <div className="pane-resize sidebar-resize" aria-hidden="true" title="Drag to resize · double-click for the usual width"
-			onPointerDown={event => dragPaneWidth(event, event.currentTarget.parentElement, "--inbox-width")} onDoubleClick={() => resetPaneWidth("--inbox-width")} />}
+		{last && <div className="inbox-undo" role="status"><span>{last.text}</span><button type="button" onClick={last.undo}>Undo</button></div>}
+	</>;
+}
+/** What waits for the user across every agent and what each is doing, in Home's side column. */
+export function HomeAgents({ active, next, ...list }: ListProps & { /** Home is the page on show. */ active: boolean; /** Opens the one after (1) or before (-1) the open one. */ next: (by: 1 | -1) => void }) {
+	const { inbox: { places: { working }, last }, waiting, host, group, tick } = list, finished = waiting.filter(item => item.place === "finished"), chosen = conversationGroups(host).find(item => item.key === group);
+	useKeys(active ? { j: () => next(1), k: () => next(-1), z: last?.undo } : {});
+	return <section className="home-agents" aria-label="Agents">
+		<header title="Keys: J and K go to the next and the one before, R replies, E ticks off, S snoozes, Z takes it back, Esc closes"><Icon name="send-now" /><strong>{chosen ? `Agents in ${chosen.name}` : "Agents"}</strong>
+			<small>{[waiting.length && `${waiting.length} waiting`, working.length && `${working.length} working`].filter(Boolean).join(" · ")}</small>
+			{finished.length > 1 && <button type="button" title={`Tick off the ${finished.length} that have finished`} onClick={() => tick(finished)}>Tick all</button>}</header>
+		<Rows {...list} />
+	</section>;
+}
+/** The same as a page, on a phone. */
+export function InboxPage({ openNavigation, ...list }: ListProps & { openNavigation: () => void }) {
+	const chosen = conversationGroups(list.host).find(item => item.key === list.group);
+	return <section className="inbox" aria-label="Inbox">
+		<header className="topbar"><button type="button" className="icon-button mobile-nav" aria-label="Open navigation" onClick={openNavigation}>☰</button>
+			<div className="conversation-heading"><strong>Inbox</strong></div>{chosen && <small>{chosen.name}</small>}</header>
+		<Rows {...list} />
 	</section>;
 }

@@ -24,7 +24,7 @@ interface Props {
 	app?: HomeApp;
 	/** Saves the tasks file; absent while it can't change. */
 	save?: SavePage;
-	/** Whether the page should leave room for the conversation, and where it did. */
+	/** Whether the page should leave room for the agents and the conversation, which Desk draws there, and where it did. Without that room the page lists the agents itself. */
 	chat: boolean; place: (place: ChatPlace | undefined) => void;
 	open: (work: Pick<HomeWork, "id" | "computer" | "view">) => void; openWatches: () => void;
 	/** Sends Jordan's message to Home, or to another conversation. */
@@ -55,7 +55,7 @@ export const HomeBoard = memo(function HomeBoard({ visible, loaded, page, versio
 	const side = useSideWidth();
 	const tasks = useMemo(() => outline(lines), [lines]);
 	const shownWatches = useMemo(() => watches.map(watch => ({ ...watch, title: watchTitle(watch.title) })), [watches]);
-	const input = useMemo(() => ({ tasks, work, watches: shownWatches, editable: !!save && !!version, chat, side, data: app?.data ?? {}, pictures: app?.pictures ?? {}, state: app?.state ?? {} }),
+	const input = useMemo(() => ({ tasks, work, watches: shownWatches, editable: !!save && !!version, chat, agents: !chat, side, data: app?.data ?? {}, pictures: app?.pictures ?? {}, state: app?.state ?? {} }),
 		[tasks, work, shownWatches, save, version, chat, side, app]);
 	const given = useRef<Partial<typeof input>>({});
 	const post = (message: unknown) => frame.current?.contentWindow?.postMessage(message, "*");

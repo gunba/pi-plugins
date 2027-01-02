@@ -10,11 +10,12 @@ desk.input, kept current, with desk.oninput(changedKeys) called after each chang
   work      conversations: { id, computer, title, status, detail, wakes, parent }; watches: Home's own { id, title, at }
   data      data/NAME.json as data.NAME; pictures: the images that data names, as pictures["pictures/FILE"]
   state     what desk.save({ key: value }) kept; editable: whether tasks can change now
-  chat      whether to leave room for the conversation; side: the width Jordan gave that column
+  chat      whether to leave room for the agents and the conversation, which Desk draws there itself; side: the width Jordan gave that column
+  agents    whether the page lists the agents, as on a phone, where there is no such room
 desk.act(name, details), a promise that rejects with a reason to show:
   change    { kind: "tick", done } | { kind: "text", text } | { kind: "add", text, task, beneath } | { kind: "shift", inward } | { kind: "delete" },
             each with the line and original it is for, or { kind: "heading", text }; resolves to { line, original } afterwards
-  undo, file (the tasks file as text), open { id, computer }, watches, place { x, y, width, height } (the room for the conversation)
+  undo, file (the tasks file as text), open { id, computer }, watches, place { x, y, width, height } (the room for the agents and the conversation)
   ask { text } (to Home), send { to: { id, computer }, text }, start { text } (a new conversation; resolves to whether he created it): only after a click
 The frame blocks form submission, pop-ups and alerts: use buttons and keys.
 Call desk.ready() once the page is drawn. If it is never called, Desk shows the last version that worked and offers Jordan to have it fixed.
@@ -35,7 +36,7 @@ svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.9;
 :focus-visible { outline:2px solid var(--accent); outline-offset:1px; border-radius:5px; }
 .num { font-variant-numeric:tabular-nums; }
 
-.panel { flex:none; min-height:0; display:flex; flex-direction:column; border:1px solid var(--edge); border-radius:11px; background:var(--panel); box-shadow:var(--shadow); } .panel.fill { flex:1 1 0; }
+.panel { flex:none; min-height:0; display:flex; flex-direction:column; border:1px solid var(--edge); border-radius:11px; background:var(--panel); box-shadow:var(--shadow); } .panel.fill { flex:1 1 0; } .panel[hidden] { display:none; }
 .in { min-height:0; overflow:auto; padding:0 7px 8px; scrollbar-width:thin; scrollbar-color:var(--edge) transparent; }
 
 /* One row: a tick, perhaps a date, the words, and what trails them. */
@@ -60,7 +61,7 @@ svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.9;
 .send { flex:none; display:none; flex-wrap:wrap; align-items:center; gap:8px; padding:9px 12px 10px 13px; border-top:1px solid var(--edge); background:color-mix(in srgb,var(--accent) 7%,var(--panel)); border-radius:0 0 10px 10px; } .send.on { display:flex; } .send b { font-weight:600; white-space:nowrap; } .send select, .send input { height:28px; border:1px solid var(--edge); border-radius:7px; background:var(--panel); padding:0 8px; } .send select { flex:1; } .send input { flex:1 1 100%; order:5; } .send .go { height:28px; padding:0 13px; border-radius:7px; background:var(--accent); color:var(--panel); font-weight:600; } .send .clear { color:var(--muted); }
 .cols { height:100%; display:grid; gap:10px; padding:0 12px 12px; grid-template-columns:minmax(0,1.08fr) minmax(0,1fr) minmax(0,1.6fr) var(--side); }
 .col { min-width:0; min-height:0; display:flex; flex-direction:column; gap:10px; }
-#agents { max-height:54%; } .no-chat #agents { max-height:none; } #chat { flex:1; min-height:0; } .no-chat #chat { display:none; }
+#chat { flex:1; min-height:0; }
 .head { flex:none; position:relative; display:flex; align-items:center; gap:8px; height:36px; padding:0 9px 0 13px; } .head > svg { color:var(--hue); } .head h2 { font-size:13px; font-weight:650; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .head .count { color:var(--muted); font-size:12px; } .head .count button:hover { color:var(--text); }
 .head .right { margin-left:auto; display:flex; gap:2px; } .icon { width:24px; height:24px; border-radius:6px; display:grid; place-items:center; color:var(--muted); } .icon:hover { background:var(--hover); color:var(--text); } .head .more { opacity:0; } .panel:hover .head .more, .head .more:focus-visible, .head .more[aria-expanded="true"] { opacity:1; }
 .menu { position:absolute; z-index:4; top:32px; right:8px; min-width:168px; padding:4px; border:1px solid var(--edge); border-radius:9px; background:var(--panel); box-shadow:0 10px 30px light-dark(#0002,#0008); } .menu button { display:block; width:100%; padding:4px 9px; border-radius:6px; } .menu button:hover { background:var(--hover); } .menu .danger { color:var(--red); }
@@ -79,18 +80,15 @@ svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.9;
 @keyframes landed { from { background:color-mix(in srgb,var(--accent) 24%,transparent); } } .landed { animation:landed 1.6s ease-out; }
 .mail { border-top:1px solid var(--line); margin:5px 6px 0; padding-top:6px; } .gone { position:relative; } .mail a { display:flex; align-items:center; gap:9px; margin:0 -6px; padding:3px 6px; border-radius:6px; color:var(--soft); } .mail a:hover { background:var(--hover); color:var(--text); } .mail svg { color:var(--muted); } .mail span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .gone > .tools { top:50%; transform:translateY(-50%); } .gone:hover > .tools { opacity:1; pointer-events:auto; }
-.watch a { display:grid; grid-template-columns:58px minmax(0,1fr); gap:10px; align-items:center; padding:2.5px 6px; border-radius:7px; } .watch a:hover { background:var(--hover); } .watch img, .watch .none { width:58px; height:33px; object-fit:cover; border-radius:5px; display:grid; place-items:center; background:var(--hover); color:var(--muted); } .watch b { display:block; font-weight:550; line-height:17px; } .watch small { display:block; color:var(--muted); font-size:12px; line-height:16px; } .watch :is(b, small) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.watch a { display:grid; grid-template-columns:58px minmax(0,1fr); gap:10px; align-items:center; padding:2.5px 6px; border-radius:7px; } .watch a:hover { background:var(--hover); } .watch img, .watch .none { width:58px; height:33px; object-fit:cover; border-radius:5px; display:grid; place-items:center; background:var(--hover); color:var(--muted); } .watch b { display:block; font-weight:550; line-height:17px; } .watch small { display:block; color:var(--muted); font-size:12px; line-height:16px; } .watch :is(b, small) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .part + .part { margin-top:8px; }
 .sent { flex:none; color:var(--green); } .item footer > .why { flex:0 1 auto; } .empty { padding:3px 6px 6px; color:var(--muted); } .lead { padding:0 14px 8px; color:var(--soft); }
 .toast { position:fixed; left:50%; bottom:22px; transform:translateX(-50%); display:flex; gap:16px; max-width:min(560px,92vw); padding:8px 14px; border-radius:9px; background:var(--text); color:var(--bg); box-shadow:0 8px 30px #0006; visibility:hidden; z-index:5; } .toast.on { visibility:visible; } .toast button { font-weight:650; } .toast button:empty { display:none; }
 .jump { display:none; }
-/* Without the conversation, Agents goes above the news. */
-@media (min-width:1241px) { .no-chat .cols { grid-template:auto minmax(0,1fr) / minmax(0,1fr) minmax(0,1fr) minmax(0,1.6fr); } .no-chat :is(.a, .b) { grid-row:1/3; } .no-chat .d { grid-area:1/3; } .no-chat .c { grid-area:2/3; } .no-chat #agents { max-height:34vh; } }
 @media (min-width:761px) and (max-width:1240px) {
  body { overflow:auto; } .cols { height:auto; grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) var(--side); align-items:start; } .a { grid-area:1/1; } .b { grid-area:2/1; } .c { grid-area:1/2/3/3; } .d { grid-area:1/3/3/4; } .c, .d { position:sticky; top:0; height:calc(100vh - 12px); } .a .fill, .b .fill { flex:none; }
- .no-chat .cols { grid-template-columns:minmax(0,1fr) minmax(0,1.25fr); } .no-chat .c { grid-row:1/4; } .no-chat .d { grid-area:3/1; position:static; height:auto; }
 }
 @media (max-width:760px) {
- body { font-size:15px; line-height:22px; overflow:auto; } .cols { display:flex; flex-direction:column; height:auto; padding:8px 8px 12px; } .col { display:contents; } .panel, .panel.fill, #agents { flex:none; max-height:none; } .in { overflow:visible; } .panel { scroll-margin-top:46px; } #chat { display:none; } #news { order:1; } #coming { order:2; } .b > *, #lists > * { order:3; } #agents { order:4; } #watch { order:5; }
+ body { font-size:15px; line-height:22px; overflow:auto; } .cols { display:flex; flex-direction:column; height:auto; padding:8px 8px 12px; } .col { display:contents; } .panel, .panel.fill { flex:none; } .in { overflow:visible; } .panel { scroll-margin-top:46px; } #chat { display:none; } #news { order:1; } #coming { order:2; } .b > *, #lists > * { order:3; } #agents { order:4; } #watch { order:5; }
  .row, .agent, .mail a { padding-top:6px; padding-bottom:6px; } .dated .row { padding-top:5px; padding-bottom:5px; } .head { height:42px; } .head h2 { font-size:15px; } .head .more { opacity:1; } .tick { width:18px; height:18px; } .row { grid-template-columns:18px minmax(0,1fr) auto; } .dated .row { grid-template-columns:18px 80px minmax(0,1fr) auto; } .agent { grid-template-columns:18px minmax(0,1fr) auto; } .under { font-size:13.5px; line-height:20px; } .later .row:not(.open) .words { white-space:normal; }
  .item { grid-template-columns:18px minmax(0,1fr); gap:0 12px; padding:13px; } .item h3 a { font-size:15.5px; } .item p { line-height:22px; } .item footer { flex-wrap:wrap; gap:7px 10px; font-size:13px; } .item footer > .why { flex:1 1 100%; order:-1; line-height:19px; } .give { height:30px; padding:0 11px; }
  .send { position:sticky; bottom:0; } .send :is(input, select) { height:36px; } .send .go { height:36px; } .field :is(textarea, input), .send input { font-size:16px; }
@@ -210,6 +208,7 @@ function drawTasks() {
 const top_ = () => input.work.filter(item => !item.parent), key = item => (item.computer ?? "") + "|" + item.id;
 function drawAgents() {
 	paint($("#agents"), () => {
+		if (input.agents === false) return "";
 		const all = top_(), helpers = item => input.work.filter(each => each.parent && key(each) === key(item)).length, needs = all.filter(item => /waiting|sign in|block|fail/i.test(item.status)), busy = all.filter(item => item.status === "Working" && !needs.includes(item));
 		const waking = all.filter(item => item.wakes && !needs.includes(item) && !busy.includes(item)).sort((a, b) => a.wakes - b.wakes), idle = all.filter(item => !item.wakes && !needs.includes(item) && !busy.includes(item) && item.status !== "Closed");
 		const line = (item, status, kind = "") => '<button type="button" class="agent ' + kind + '" data-do="open" data-key="' + esc(key(item)) + '" title="' + esc(item.detail || item.title) + '"><i></i><span>' + esc(item.title) + '</span><small class="num">' + esc(status) + "</small></button>";
@@ -220,7 +219,8 @@ function drawAgents() {
 	});
 }
 function drawWatch() {
-	paint($("#watch"), () => { const items = (input.data.watch?.items ?? []).filter(item => !hidden(item.url) && recent(item, 5)); return items.length ? head("Watch", "film", "red", items.length) + '<div class="in watch">' + items.map(item => '<div class="gone"><a href="' + esc(item.url) + '" title="' + esc(item.title + (item.why ? "\n" + item.why : "")) + '">' + (pictures(item.picture) ? '<img alt="" src="' + pictures(item.picture) + '">' : '<span class="none">' + icon("play") + "</span>") + "<div><b>" + esc(item.title) + "</b><small>" + esc(item.detail) + "</small></div></a>" + dismiss(item.url) + "</div>").join("") + "</div>" : ""; });
+	paint($("#watch"), () => { const items = (input.data.watch?.items ?? []).filter(item => !hidden(item.url) && recent(item, 5)); const card = item => '<div class="gone"><a href="' + esc(item.url) + '" title="' + esc(item.title + (item.why ? "\n" + item.why : "")) + '">' + (pictures(item.picture) ? '<img alt="" src="' + pictures(item.picture) + '">' : '<span class="none">' + icon("play") + "</span>") + "<div><b>" + esc(item.title) + "</b><small>" + esc(item.detail) + "</small></div></a>" + dismiss(item.url) + "</div>", youtube = item => /^https:\/\/(www\.)?(youtube\.com|youtu\.be)\//.test(item.url), part = (title, these) => these.length ? '<div class="part"><div class="label"><span>' + title + "</span></div>" + these.map(card).join("") + "</div>" : "";
+		return items.length ? head("Watch", "film", "red", items.length) + '<div class="in watch">' + part("Shows and films", items.filter(item => !youtube(item))) + part("YouTube", items.filter(youtube)) + "</div>" : ""; });
 }
 
 /* News: what to read and what to hand on. */
@@ -343,9 +343,9 @@ document.addEventListener("click", event => {
 document.addEventListener("keydown", event => { if (event.key === "Enter" && !event.isComposing && event.target.matches(".send input")) attempt(sendStories); });
 document.addEventListener("input", event => { if (event.target.matches(".send select")) to_ = event.target.value; if (event.target.matches(".send input")) asked = event.target.value; });
 
-/* The room left for the conversation, which Desk draws there */
+/* The room left for the agents and the conversation, which Desk draws there */
 const room = () => { const box = $("#chat").getBoundingClientRect(); desk.act("place", input.chat && innerWidth > 760 && box.width ? { x:box.x, y:box.y, width:box.width, height:box.height } : null); };
-function layout() { document.documentElement.style.setProperty("--side", input.side + "px"); document.body.classList.toggle("no-chat", !input.chat); room(); }
+function layout() { document.documentElement.style.setProperty("--side", input.side + "px"); room(); }
 new ResizeObserver(room).observe($("#chat")); addEventListener("resize", room);
 function drawAll() { drawTasks(); drawNews(); drawWatch(); drawAgents(); }
 desk.state = input.state;

@@ -50,7 +50,7 @@ import { PlanHeader } from "./plan-header.tsx";
 import { askForNotificationsOnFirstClick, useQuestionAlerts } from "./question-alerts.ts";
 import { trackUse } from "./presence.ts";
 import { useSeen, useTyping, useWaitingBadge } from "./finished.ts";
-import { InboxActions, InboxList, useInbox, useKeys } from "./inbox.tsx";
+import { HomeAgents, InboxActions, InboxPage, useInbox, useKeys, waitingItems, type Item as InboxItem } from "./inbox.tsx";
 import { useNoticeLinks, useSharedTask } from "./notice-links.ts";
 import { WakeNotice, waitsToWake } from "./wake-notice.tsx";
 import { ResumeConversation } from "./resume.tsx";
@@ -104,7 +104,15 @@ export function App({ account }: { account?: BrowserAccount }) {
   const [selected, setSelected] = useState(
     ["dot", "quests", ""].includes(localStorage.getItem("pi-desk:selected") ?? "") ? "home" : localStorage.getItem("pi-desk:selected")!,
   );
-  const homeSelected = selected === "home";
+  // Below this width the sidebar is a drawer, so the header names the conversation and closes it.
+  const phone = useMedia("(max-width: 760px)");
+  // The inbox is a page of its own on a phone; elsewhere it is part of Home.
+  const homeSelected = selected === "home" || selected === "inbox" && !phone;
+  /** The agent opened from the inbox, as it was listed then: on a phone it takes the list's place, elsewhere it opens over Home, beside the list. */
+  const [opened, setOpened] = useState<InboxItem>();
+  const fromInbox = opened?.session.key === selected ? opened : undefined;
+  // Opened again in any other way, it has a page of its own.
+  useEffect(() => { if (opened && !fromInbox) setOpened(undefined); }, [selected]);
   /** Whether the Dashboards page was opened by choosing one on Home. */
   const [dashboardChosen, setDashboardChosen] = useState(false);
   const workspaceServer = state.host?.computers?.find(computer => computer.teleport?.hold)?.id;
@@ -112,8 +120,6 @@ export function App({ account }: { account?: BrowserAccount }) {
   const [localEpoch, setEpoch] = useState(0);
   const [sidebar, setSidebar] = useState(false);
   const wideWorkspace = useMedia("(min-width: 1280px)");
-  // Below this width the sidebar is a drawer, so the header names the conversation and closes it.
-  const phone = useMedia("(max-width: 760px)");
   // Home stays open behind the other pages: opened afresh, it filled in piece by piece for half a second. On a computer
   // it opens by itself once Desk has loaded, so that its first visit shows it complete too.
   const [homeOpen, setHomeOpen] = useState(homeSelected || callLeft);
@@ -160,6 +166,7 @@ export function App({ account }: { account?: BrowserAccount }) {
   const session = state.host?.sessions.find(
     (session) => session.key === selected,
   );
+  const overHome = !!fromInbox && !phone && !!session, homeShown = homeSelected || overHome;
   const previousSession = useRef<string | undefined>(undefined);
   // The agent shown, so that one which moves itself to another computer is followed there: its conversation leaves
   // this computer before it starts on the other.
@@ -169,7 +176,7 @@ export function App({ account }: { account?: BrowserAccount }) {
   useEffect(() => {
     if ((!session || session.moved) && previousSession.current === selected && following.current) following.current.until = Date.now() + 120_000;
     if (!session && previousSession.current === selected) {
-      setSelected(""); setPanel(undefined);
+      setSelected(fromInbox ? phone ? "inbox" : "home" : ""); setPanel(undefined);
     }
     previousSession.current = session?.key;
   }, [session?.key, session?.moved, selected]);
@@ -268,20 +275,22 @@ export function App({ account }: { account?: BrowserAccount }) {
   const typed = useTyping(session);
   // The group whose conversations the sidebar and the inbox list, by its key; all of them when empty.
   const [group, setGroup] = useState(() => localStorage.getItem("pi-desk-group") ?? "");
-  const inbox = useInbox(state.host, group, transportConnected);
+  const inbox = useInbox(state.host, group, transportConnected), waitingAgents = waitingItems(inbox, fromInbox, session);
   useWaitingBadge(inbox.total);
-  // On a computer the inbox is a list beside the conversation; on a phone, a page ("inbox") that its conversations return to.
-  const [inboxOpen, setInboxOpen] = useState(() => localStorage.getItem("pi-desk:inbox") === "true"), [fromInbox, setFromInbox] = useState("");
-  const inboxShown = phone ? selected === "inbox" : selected === "inbox" || inboxOpen && !homeSelected && selected !== "dashboards", backToInbox = phone && !!fromInbox && fromInbox === selected;
-  const showInbox = (open: boolean) => {
-    setInboxOpen(open); localStorage.setItem("pi-desk:inbox", String(open)); setSidebar(false); setPanel(undefined);
-    const first = inbox.places.needs[0] ?? inbox.places.finished[0];
-    if (phone) setSelected("inbox"); else if (open ? !session : selected === "inbox") setSelected(!open ? "" : first?.session.key ?? "inbox");
+  const showInbox = () => { setSelected(phone ? "inbox" : "home"); setSidebar(false); setPanel(undefined); };
+  const showAgent = (item: InboxItem) => { setOpened(item); setSelected(item.session.key); setPanel(undefined); };
+  const otherAgents = waitingAgents.filter(item => item.session.key !== selected);
+  /** Opens the waiting agent after (1) or before (-1) the open one, round from the last to the first; the first when none is open. */
+  const turnTo = (by: 1 | -1) => {
+    const at = waitingAgents.findIndex(item => item.session.key === selected), next = otherAgents.at(at < 0 ? 0 : by > 0 ? at % otherAgents.length : at - 1);
+    if (next) showAgent(next);
   };
-  useBack(backToInbox, () => setSelected("inbox"));
-  useKeys({ i: () => showInbox(!inboxShown) }, true);
-  const inboxWaiting = [...inbox.places.needs, ...inbox.places.finished], inboxAt = inboxWaiting.findIndex(item => item.session.key === selected);
-  const openWaiting = (key: string) => { if (phone) setFromInbox(key); setSelected(key); setPanel(undefined); };
+  useBack(!!fromInbox, showInbox);
+  useKeys({ i: () => homeShown ? turnTo(1) : showInbox() }, true);
+  /** What takes back the closing of the open agent, if it is among these. */
+  const reopens = (items: readonly InboxItem[]) => { const open = fromInbox && items.find(item => item.session.key === selected); return open && (() => showAgent(open)); };
+  const tickOff = (items: readonly InboxItem[]) => { const undone = reopens(items); inbox.done(items, undone); if (undone) showInbox(); };
+  const inboxList = state.host && { host: state.host, inbox, group, waiting: waitingAgents, show: showAgent, tick: tickOff, report: setError };
   useQuestionAlerts(state.host?.sessions, selected, conversationTitle);
   /** When a notification from Home was last pressed: a phone opens Home's conversation for it. */
   const [homeNotified, setHomeNotified] = useState(0);
@@ -430,7 +439,7 @@ export function App({ account }: { account?: BrowserAccount }) {
       if (newest.block.type === "shown" && newest.at > seen.opened - 5000) hideWork(false);
     }
   }, [selected, loadedWork]);
-  const showWorkPane = !homeSelected && (wideWorkspace || mobileWorkOpen) && !!session && !workHidden && paneItems.length + loadedLinks.length > 0 && !panel;
+  const showWorkPane = !homeShown && (wideWorkspace || mobileWorkOpen) && !!session && !workHidden && paneItems.length + loadedLinks.length > 0 && !panel;
   useEffect(() => {
     if (panel === "view" && focusedView === "subagents") openAgentPane();
     if (panel === "view" && agentViews.some(view => view.id === focusedView)) { chooseAgent(focusedView); setPanel("agents"); }
@@ -439,7 +448,7 @@ export function App({ account }: { account?: BrowserAccount }) {
       autoAgents.current = activation;
       // Working agents open beside the conversation wherever the panel fits beside it (not as a dialog) and that
       // side is free: no other panel, and no changes shown there.
-      if (!panel && !showWorkPane && !document.activeElement?.matches("input,textarea,[contenteditable=true]")
+      if (!panel && !showWorkPane && !overHome && !document.activeElement?.matches("input,textarea,[contenteditable=true]")
         && matchMedia("(min-width:1181px)").matches) openAgentPane();
     }
   }, [panel, focusedView, activeAgents, selected, session?.activation, ui, showWorkPane]);
@@ -448,7 +457,7 @@ export function App({ account }: { account?: BrowserAccount }) {
   }, [loadedWork, workModal]);
   const openWork = (item: WorkItem) => {
     if (item.id.startsWith("part:") && !loadedWork.some(known => known.id === item.id)) { setWorkModal({ ...item, id: `history:${item.message}` }); return; }
-    if (wideWorkspace && !homeSelected) {
+    if (wideWorkspace && !homeShown) {
       // A brief is listed from its own state, which a copy here would leave behind.
       if (item.block.type !== "brief" && !loadedWork.some(known => known.id === item.id)) setWorkExtra(item);
       setWorkSelected(item.id); hideWork(false);
@@ -535,8 +544,8 @@ export function App({ account }: { account?: BrowserAccount }) {
     const stored = localStorage.getItem(draftKey(selected)) ?? "";
     setDraft(inFlight(selected, stored) ? "" : stored);
     setState(previous => ({ ...previous, focused: [selected] }));
-    localStorage.setItem("pi-desk:selected", selected);
   }, [selected]);
+  useEffect(() => { localStorage.setItem("pi-desk:selected", overHome ? "home" : selected); }, [selected, overHome]);
 
   async function command<T = unknown>(command: WorkerCommand, id: string = crypto.randomUUID()) {
     if (!session?.ui) throw new Error("Session is still starting.");
@@ -671,24 +680,23 @@ export function App({ account }: { account?: BrowserAccount }) {
       } }}><div className={`app ${sidebar ? "sidebar-open" : ""}`}>
       <DeskStatusBar />
       <Sidebar open={sidebar} close={() => setSidebar(false)} host={host} connected={connected} transportConnected={transportConnected}
-        selected={selected} sending={sending} select={key => { setDashboardChosen(false); setFromInbox(""); setSelected(key); setSidebar(false); setPanel(undefined); }}
-        group={group} setGroup={setGroup} inbox={{ count: inbox.count, shown: inboxShown, show: showInbox }}
+        selected={selected} home={homeShown} sending={sending} select={key => { setDashboardChosen(false); setOpened(undefined); setSelected(key); setSidebar(false); setPanel(undefined); }}
+        group={group} setGroup={setGroup} waiting={inbox.count} openInbox={phone ? showInbox : undefined}
         newConversation={newConversation.open} resume={() => { setResumeOpen(true); setSidebar(false); }}
         openSettings={openSettings}
         move={setMoving} moves={moves} report={setError} closed={key => { if (selectedRef.current === key) setPanel(undefined); }} />
-      {!phone && inboxShown && <InboxList host={host} inbox={inbox} group={group} selected={selected} phone={false} open={openWaiting} openNavigation={() => setSidebar(true)} report={setError} />}
       <main className="main" data-primary-focus tabIndex={-1} onInput={typed}>
         {phone && <CallStrip />}
-        {(homeSelected || homeOpen) && <Home shown={homeSelected} notified={homeNotified} host={host} connected={connected} openNavigation={() => setSidebar(true)} startConversation={text => new Promise(resolve => newConversation.open(undefined, undefined, undefined, "", text, resolve))}
+        {(homeSelected || homeOpen) && <Home shown={homeShown} covered={overHome} notified={homeNotified} host={host} connected={connected} openNavigation={() => setSidebar(true)} startConversation={text => new Promise(resolve => newConversation.open(undefined, undefined, undefined, "", text, resolve))}
           openConversation={(key, view) => { setSelected(key); setSidebar(false); setPanel(view ? "view" : undefined); if (view) setFocusedView(view); }}
-          waiting={{ needs: inbox.places.needs.length, finished: inbox.places.finished.length, working: inbox.places.working.length }} openInbox={() => showInbox(true)}
+          agents={!phone && inboxList && <HomeAgents {...inboxList} opened={overHome ? selected : undefined} active={homeShown} next={turnTo} />} needs={inbox.places.needs.length} openInbox={showInbox}
           openDashboards={chosen => { setDashboardChosen(chosen); setSelected("dashboards"); setPanel(undefined); }} />}
-        {homeSelected ? null : phone && inboxShown ? <InboxList host={host} inbox={inbox} group={group} selected="" phone open={openWaiting} openNavigation={() => setSidebar(true)} report={setError} />
+        {homeSelected ? null : selected === "inbox" ? inboxList && <InboxPage {...inboxList} openNavigation={() => setSidebar(true)} />
           : selected === "dashboards" ? <Dashboards host={host} connected={connected} start={dashboardChosen} openNavigation={() => setSidebar(true)}
-          openConversation={key => { setSelected(key); setPanel(undefined); }} /> : <>
+          openConversation={key => { setSelected(key); setPanel(undefined); }} /> : <div className={overHome ? "over-home" : "whole-page"}>
         <header className="topbar">
           <Banner session={session} className="topbar-picture" />
-          {backToInbox ? <button type="button" className="icon-button mobile-nav" aria-label="Back to the inbox" onClick={() => setSelected("inbox")}><Icon name="back" /></button>
+          {phone && fromInbox ? <button type="button" className="icon-button mobile-nav" aria-label="Back to the inbox" onClick={showInbox}><Icon name="back" /></button>
             : <button
             className="icon-button mobile-nav"
             aria-label="Open navigation"
@@ -700,7 +708,7 @@ export function App({ account }: { account?: BrowserAccount }) {
             const name = session ? <ConversationTitle key={`${session.key}:${session.activation}`} title={conversationTitle(session)}
               disabled={!connected || session.state !== "ready" || closing}
               control={titleControl} rename={name => command({ kind: "name", name })} /> : <strong>{waiting ? "" : "Welcome"}</strong>;
-            return headerPlan ? <PlanHeader view={headerPlan} title={name} disabled={!connected || closing}
+            return headerPlan && !overHome ? <PlanHeader view={headerPlan} title={name} disabled={!connected || closing}
               invoke={action => run({ kind: "action", view: headerPlan.id, revision: headerPlan.revision, action: action.id })} />
               : <div className="conversation-heading">
                 {phone && <span>{session ? `${currentComputer ? `${currentComputer.name} · ` : ""}${folderName(session.cwd)}` : "Pi Desk"}</span>}
@@ -708,32 +716,35 @@ export function App({ account }: { account?: BrowserAccount }) {
               </div>;
           })()}
           <div className="top-actions">
-            {(backToInbox || !phone && inboxShown) && inboxAt >= 0 && <InboxActions key={selected} item={inboxWaiting[inboxAt]!} inbox={inbox} phone={phone}
-              next={inboxWaiting[inboxAt + 1] && (() => openWaiting(inboxWaiting[inboxAt + 1]!.session.key))}
-              leave={() => { const near = inboxWaiting[inboxAt + 1] ?? inboxWaiting[inboxAt - 1]; if (phone) setSelected("inbox"); else if (near) openWaiting(near.session.key); }} />}
             {session && <span className="conversation-activity" title={activityLabel(sessionActivity(session))}>
               <span className={`status-dot ${sessionActivity(session)}`} /><span>{activityLabel(sessionActivity(session))}</span>
             </span>}
-            {!phone && !homeSelected && session?.workerRuntime?.learn && <button type="button" className={`header-chip${session.snapshot?.learn?.enabled ? " selected" : ""}`}
+            {(() => {
+              if (!session || !fromInbox) return;
+              const item = waitingAgents.find(item => item.session.key === selected);
+              return <InboxActions key={selected} item={item} phone={phone} next={otherAgents.length ? () => turnTo(1) : undefined} tick={() => tickOff([item!])}
+                snooze={until => { inbox.snooze(item!, until, reopens([item!])); showInbox(); }} reply={() => composerInput.current?.focus()} whole={() => setOpened(undefined)} leave={showInbox} />;
+            })()}
+            {!phone && !overHome && session?.workerRuntime?.learn && <button type="button" className={`header-chip${session.snapshot?.learn?.enabled ? " selected" : ""}`}
               aria-pressed={!!session.snapshot?.learn?.enabled} aria-label="Learn mode" disabled={!connected || session.state !== "ready" || controlBusy}
               title={`Learn mode${session.snapshot?.learn?.writing ? ": writing an explanation…" : session.snapshot?.learn?.enabled ? ": on" : ""}. Explains the theory behind recent work outside the agent’s context. Uses extra model calls.`}
               onClick={() => run({ kind: "learn", enabled: !session.snapshot?.learn?.enabled })}>
               <Icon name="learn" /></button>}
-            {!phone && (totalAgents > 0 || agentHistory) && <button type="button" className={`header-chip${panel === "agents" ? " selected" : ""}`} aria-pressed={panel === "agents"}
+            {!phone && !overHome && (totalAgents > 0 || agentHistory) && <button type="button" className={`header-chip${panel === "agents" ? " selected" : ""}`} aria-pressed={panel === "agents"}
               title={`${activeAgents} working · ${totalAgents} in all`} onClick={() => panel === "agents" ? setPanel(undefined) : openAgentPane()}>
               <span className={`status-dot ${activeAgents ? "running" : "idle"}`} />Helpers{activeAgents ? <b>{activeAgents}</b> : null}</button>}
-            {messagesView && <button type="button" className={`header-chip${panel === "view" && focusedView === "messages" ? " selected" : ""}`}
+            {messagesView && !overHome && <button type="button" className={`header-chip${panel === "view" && focusedView === "messages" ? " selected" : ""}`}
               aria-label={`Messages: ${(messagesView.data as UiDetails).items!.length}`}
               title={(messagesView.data as UiDetails).summary ?? "Agent messages"} onClick={() => { setFocusedView("messages"); setPanel(panel === "view" && focusedView === "messages" ? undefined : "view"); }}>
               <Icon name="party" />{!phone && "Messages "}<b>{(messagesView.data as UiDetails).items!.length}</b></button>}
-            {paneItems.length + loadedLinks.length > 0 && !homeSelected && <button type="button" className="icon-button"
+            {paneItems.length + loadedLinks.length > 0 && !overHome && <button type="button" className="icon-button"
               title={showWorkPane ? "Hide Work" : "Show Work"} aria-label="Work" aria-pressed={showWorkPane}
               onClick={() => { const hidden = showWorkPane; setMobileWorkOpen(!hidden); hideWork(hidden); if (!hidden && panel) setPanel(undefined); }}>
               <Icon name="panel-right" /></button>}
-            <button type="button" className="icon-button" title={session ? "Conversation settings" : "Settings"}
+            {!overHome && <button type="button" className="icon-button" title={session ? "Conversation settings" : "Settings"}
               aria-label={session ? "Conversation settings" : "Settings"} aria-pressed={settings}
-              onClick={() => settings ? setPanel(undefined) : openSettings(session ? "conversation" : "index")}><Icon name="settings" /></button>
-            {phone && !backToInbox && session?.activation && <CloseConversationButton icon session={session} name={conversationTitle(session)}
+              onClick={() => settings ? setPanel(undefined) : openSettings(session ? "conversation" : "index")}><Icon name="settings" /></button>}
+            {phone && !fromInbox && session?.activation && <CloseConversationButton icon session={session} name={conversationTitle(session)}
               computer={currentComputer?.name ?? host.name} connected={connected} disabled={sending} report={setError}
               confirmed={() => setPanel(undefined)} />}
           </div>
@@ -809,7 +820,7 @@ export function App({ account }: { account?: BrowserAccount }) {
                     : session ? "New conversation" : "No conversation open"}
                 </h1>
                 {session && !canCompose && <p>{session.error || (session.file ? "Resume to carry on. Nothing has been resent." : "Resume Pi to load this conversation. Nothing has been resent.")}</p>}
-                {!session && !inboxShown && (
+                {!session && (
                   <button className="primary" onClick={() => newConversation.open()}>
                     Start a conversation <span>↗</span>
                   </button>
@@ -862,7 +873,7 @@ export function App({ account }: { account?: BrowserAccount }) {
                 ? (queue, id) => { setLatestRequest(value => value + 1); run({ kind: "queue_now", queue, id }); } : undefined}
               cancel={connected && session.state === "ready" && session.workerRuntime?.queueTargets
                 ? (queue, id) => void cancelWaiting(queue, id) : undefined} />}
-            <CommentTool scope=".main:not(.main-home)" comments={comments} phone={phone} added={() => { if (!phone) composerInput.current?.focus({ preventScroll: true }); }} />
+            <CommentTool scope=".whole-page, .over-home" comments={comments} phone={phone} added={() => { if (!phone) composerInput.current?.focus({ preventScroll: true }); }} />
             <Composer session={session} selected={selected} selectedRef={selectedRef} composerInput={composerInput} recall={recall} messages={messages}
               draft={draft} setDraft={setDraft} attachments={attachments} comments={comments} completion={completion} deliveryMode={deliveryMode} setDeliveryMode={setDeliveryMode}
               send={send} command={command} run={run} commandPromise={commandPromise} busy={busy} controlBusy={controlBusy} settingBusy={settingBusy}
@@ -876,7 +887,7 @@ export function App({ account }: { account?: BrowserAccount }) {
 
           </div>
         )}
-        </>}
+        </div>}
       </main>
 
       {showWorkPane && <SendText value={sendText}><WorkPane items={paneItems} links={loadedLinks} selected={workSelected} select={setWorkSelected} expand={setWorkModal} session={selected}
@@ -895,7 +906,7 @@ export function App({ account }: { account?: BrowserAccount }) {
           messages={state.messages} onLatest={(source, page) => storeHistory(source, page, target.key)} run={execute}
           openAgents={() => { setSelected(target.key); openAgentPane(); }} />} /></Suspense>
         : panel && !settingsView && (
-        <Inspector className={panel === "agents" ? "agents-panel" : focusedView === "plan" ? "plan-panel" : ""}
+        <Inspector over={overHome} className={panel === "agents" ? "agents-panel" : focusedView === "plan" ? "plan-panel" : ""}
           title={panel === "agents" ? "Helpers" : visibleViews[0]?.title ?? "Details"}
           close={() => setPanel(undefined)} back={panel === "agents" && focusedAgent ? () => setFocusedAgent("") : undefined}>
           <div className="panel-title">

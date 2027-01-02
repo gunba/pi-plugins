@@ -69,16 +69,17 @@ function SidebarRename({ title, rename, close }: { title: string; rename: (name:
  * The conversation list: Home, then each computer's conversations, all of them or one group's, with copies of an off
  * computer's conversations to move elsewhere; a drawer on phones.
  */
-export function Sidebar({ open, close, host, connected, transportConnected, selected, sending, select, group: filter, setGroup, inbox, newConversation, resume, openSettings, move, moves, report, closed }: {
+export function Sidebar({ open, close, host, connected, transportConnected, selected, home, sending, select, group: filter, setGroup, waiting, openInbox, newConversation, resume, openSettings, move, moves, report, closed }: {
   open: boolean; close: () => void; host: WorkspaceState; connected: boolean;
   /** This browser's own connection, for a workspace without separate computers. */
   transportConnected: boolean;
-  selected: string; sending: boolean;
+  selected: string; /** Home is on show, perhaps with the selected conversation over it. */ home: boolean; sending: boolean;
   /** Shows a conversation or Home. */
   select: (key: string) => void;
   /** The chosen group's key: only its conversations are listed. One that is gone is no filter. */
   group: string; setGroup: (key: string) => void;
-  inbox: { count: number; shown: boolean; show: (open: boolean) => void };
+  /** How many agents wait for the user. Home lists them; on a phone they have a page of their own, which openInbox shows. */
+  waiting: number; openInbox?: () => void;
   newConversation: (computer?: string, folder?: string, model?: ModelChoice, group?: string) => void; resume: () => void; openSettings: (section: string, key?: string, provider?: string, computer?: string) => void;
   move: (request: MoveRequest) => void; report: (error: string) => void;
   /** Conversations on their way to a computer, by that computer's id. */
@@ -86,7 +87,7 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
   /** A conversation was closed from its row. */
   closed: (key: string) => void;
 }) {
-  const homeSelected = selected === "home", appUpdate = useAppUpdate();
+  const appUpdate = useAppUpdate(), count = waiting > 0 && <span className="inbox-count">{waiting}</span>;
   /** The conversation being renamed. */
   const [renaming, setRenaming] = useState("");
   /** An off computer's conversations that another computer keeps copies of, for recovery. */
@@ -176,13 +177,14 @@ export function Sidebar({ open, close, host, connected, transportConnected, sele
           disabled={!connected} onClick={() => setHandbook(true)}><Icon name="book" /></button></span>}
     </div>
     <div className="sidebar-actions">
-      <button className={`icon-button home-button${homeSelected ? " selected" : ""}`} aria-label="Home" title="Home"
-        aria-current={homeSelected ? "page" : undefined} onClick={() => select("home")}>
+      <button className={`icon-button home-button${home ? " selected" : ""}`} aria-label={!openInbox && waiting ? `Home: ${waiting} waiting for you` : "Home"} title={openInbox ? "Home" : "Home (Alt+I, and again for the next agent that waits for you)"}
+        aria-current={home ? "page" : undefined} onClick={() => select("home")}>
         <Icon name="home" />
         {host.sessions.some(item => item.home && unseen(item)) && <span className="home-unread" title="New in Home" />}
+        {!openInbox && count}
       </button>
-      <button className={`icon-button home-button${inbox.shown ? " selected" : ""}`} aria-label={inbox.count ? `Inbox: ${inbox.count} waiting` : "Inbox"} title="Inbox (Alt+I): what needs you, what finished and what each agent is doing"
-        aria-pressed={inbox.shown} onClick={() => inbox.show(!inbox.shown)}><Icon name="inbox" />{inbox.count > 0 && <span className="inbox-count">{inbox.count}</span>}</button>
+      {openInbox && <button className={`icon-button home-button${selected === "inbox" ? " selected" : ""}`} aria-label={waiting ? `Inbox: ${waiting} waiting` : "Inbox"} title="Inbox: what waits for you and what each agent is doing"
+        aria-current={selected === "inbox" ? "page" : undefined} onClick={openInbox}><Icon name="inbox" />{count}</button>}
       <button className={`icon-button home-button${selected === "dashboards" ? " selected" : ""}`} aria-label="Dashboards" title="Dashboards"
         aria-current={selected === "dashboards" ? "page" : undefined} onClick={() => select("dashboards")}><Icon name="dashboards" /></button>
       <button className="new-chat" aria-label="New conversation" title="New conversation (Ctrl+T)" onClick={() => create()}>

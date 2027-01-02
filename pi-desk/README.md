@@ -153,9 +153,9 @@ Home is Jordan's tasks and live work on one page. A
 persistent conversation runs on the workspace server, keeps the
 tasks in a Markdown file (`~/.pi/agent/home/tasks.md`), answers the
 composer and keeps that file organised as Jordan's page, which Home shows in
-columns below the live work. Agents add work for Jordan by messaging it.
+columns, with [the agents that wait for him and those at work](#inbox) at the right. Agents add work for Jordan by messaging it.
 
-Live work opens its conversation. Compact replies sit
+Compact replies sit
 above the composer, with attachments and dictation; History opens the complete
 native Pi conversation and its approvals. Jordan can also [talk with it](HOME.md#voice-calls). The header shows the last run's cost.
 
@@ -164,22 +164,27 @@ agent messaging, and runs Jordan's scheduled jobs. See [Home](HOME.md).
 
 ## Inbox
 
-The button beside Home, or Alt+I, lists what waits for Jordan across every agent: on a computer beside the conversation,
-on a phone as a page that Back returns to. Its count is how many need him or have an answer he hasn't read. The
-sidebar's group filter applies to it.
+The **Agents** panel on Home lists the agents that wait for Jordan, on every computer, and what the others are doing. The
+count on the Home button is how many wait. On a phone the list is a page of its own, behind the button beside Home and
+behind **need you** in Home's top bar. The sidebar's group filter applies to it.
 
-- **Needs you:** questions, which a row's buttons answer when they are yes or no or two or three short choices; answers
-  that ask for something, with the sentence that does in bold; errors and refused sign-ins.
-- **Finished:** what each agent said last, as its turn ended.
-- **Working:** what each is doing now, in the words of its latest call, or what it waits for, and the step of its plan.
-- Folded: those snoozed, waiting for a time or a watch, and done today.
+- First those that need him: questions, which a row's buttons answer when they are yes or no or two or three short choices;
+  answers that ask for something, with the sentence that does in bold; errors and refused sign-ins.
+- Then those that finished, each with what it said as its turn ended.
+- Then those at work: what each is doing now, in the words of its latest call, or what it waits for, and the step of its plan.
+- Behind one line, those snoozed and those that wait for a time or a watch.
 
-A row leaves once Jordan has looked at the conversation, replied, ticked it off (**Done**) or snoozed it; a question stays
-until it is answered. Done and Snooze change only the
+Pressing a row opens the agent's conversation over Home, beside the list: everything works there as on its own page.
+**Next** goes on to the next agent that waits, the arrows make it the whole page, and Esc closes it. On a phone it opens as
+a page that Back returns from.
+
+A row leaves the list once Jordan has looked at the conversation, replied, ticked it off or snoozed it; a question stays
+until it is answered, ticked off or snoozed. Ticks and Snooze change only the
 list: the conversation stays open and its watches go on. Snoozed, a row comes back at its time, or earlier with a new
 question or error. Pressed for a computer that is off, they are kept in the browser until it is back.
 
-Keys while nothing is being typed, or with Alt in the message box: J next, K previous, E done, S snooze, Z undo.
+Alt+I goes to Home and, there, opens the next agent that waits. Keys on Home while nothing is being typed, or with Alt in a
+message box: J next, K previous, R reply, E tick off, S snooze, O the whole page, Z undo.
 
 An answer is for Jordan when it follows a message of his, goes on with work it had called unfinished, asks him for
 something, fails, or leaves nothing that would wake the agent; what a standing watch or another agent wakes it for isn't.

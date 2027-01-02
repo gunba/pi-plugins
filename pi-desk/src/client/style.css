@@ -303,12 +303,17 @@ details[open] > summary:before {
   flex-direction: column;
   gap: 6px;
 }
-/* Home, the inbox and Dashboards, then New chat and Resume, in one row above the computers. */
-.sidebar-actions { display:grid; grid-template-columns:auto auto auto 1fr 1fr; gap:6px; container-type:inline-size; }
+/* Home and Dashboards, then New chat and Resume, in one row above the computers; on a phone the inbox too. */
+.sidebar-actions { display:grid; grid-template-columns:auto auto 1fr 1fr; gap:6px; container-type:inline-size; }
+.sidebar-actions:has(> :nth-child(5)) { grid-template-columns:auto auto auto 1fr 1fr; }
 .sidebar-actions > button { min-width:0; justify-content:center; padding:8px; font-size:12px; background:var(--surface); font-weight:550; white-space:nowrap; }
 .sidebar-actions .ui-icon { width:16px; height:16px; color:var(--muted); }
-/* Too narrow for five icons and two words, the words go without theirs. */
+/* Too narrow for the icons and two words, the words go without theirs. */
 @container (max-width:330px) {
+  .sidebar-actions:has(> :nth-child(5)) > :is(.new-chat, .resume-chat) { padding:8px 2px; }
+  .sidebar-actions:has(> :nth-child(5)) > :is(.new-chat, .resume-chat) .ui-icon { display:none; }
+}
+@container (max-width:290px) {
   .sidebar-actions > :is(.new-chat, .resume-chat) { padding:8px 2px; }
   .sidebar-actions > :is(.new-chat, .resume-chat) .ui-icon { display:none; }
 }
@@ -317,6 +322,7 @@ details[open] > summary:before {
 .sidebar-actions > .home-button.selected .ui-icon, .sidebar-actions > button:hover .ui-icon { color:var(--text); }
 /* Something new in Home that nobody has looked at. */
 .home-unread { position:absolute; top:5px; right:5px; width:7px; height:7px; border-radius:50%; background:var(--accent); }
+.home-unread:has(+ .inbox-count) { top:auto; bottom:5px; }
 /* The opaque background lets Chrome composite this scroller at any display scale, so the animated status rings, which
    get layers of their own, scroll in step with the computer headings and rows. */
 .sidebar-scroll { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; margin:2px -6px 0; padding:0 6px; background:var(--sidebar); }
@@ -399,7 +405,7 @@ details[open] > summary:before {
 .group-naming button { flex:none; white-space:nowrap; }
 .computer-remote-active { color:var(--accent); }
 .transcript-scroll { container-type:size; }
-.inline-question { flex:none; margin:12px 28px; padding:16px; border:1px solid var(--border); border-radius:12px; background:var(--surface); max-height:min(42dvh,440px); overflow:hidden; overscroll-behavior:contain; }
+.inline-question { flex:0 1 auto; min-height:150px; margin:12px 28px; padding:16px; border:1px solid var(--border); border-radius:12px; background:var(--surface); max-height:min(42dvh,440px); overflow:hidden; overscroll-behavior:contain; }
 .inline-question > header { display:flex; align-items:flex-start; gap:9px; margin-bottom:14px; position:sticky; top:0; z-index:2; background:var(--surface); padding:6px 0; }
 .inline-question .dialog-actions { position:sticky; bottom:0; z-index:2; background:var(--surface); padding-top:8px; }
 .inline-question > header .ui-icon { flex:none; margin-top:2px; }
@@ -607,6 +613,8 @@ details[open] > summary:before {
   min-width: 0;
   position: relative;
 }
+/* A conversation as the page on show; one opened from Home's list is a panel over Home instead (home.css .over-home). */
+.whole-page { display: contents; }
 .topbar {
   position: relative;
   height: 56px;
@@ -629,12 +637,12 @@ details[open] > summary:before {
 .topbar:has(> .topbar-picture) .top-actions :is(.header-chip, .icon-button, .conversation-activity) { background:color-mix(in srgb, var(--bg) 85%, transparent); }
 .topbar:has(> .topbar-picture) .top-actions :is(.header-chip, .icon-button):is(:hover, .selected) { background:var(--hover); }
 .topbar:has(> .topbar-picture) .conversation-activity { padding:0 10px; margin-right:0; }
-.topbar:has(> .topbar-picture) .top-actions > .header-chip { border-color:transparent; }
+.topbar:has(> .topbar-picture) :is(.top-actions, .inbox-actions) > .header-chip { border-color:transparent; }
 /* The header's controls are one size and shape, which shows once the banner gives each a backing; larger for touch. */
 .top-actions { --top-control:32px; }
 @media (pointer:coarse) { .top-actions { --top-control:38px; } }
-.top-actions > :is(.conversation-activity, .header-chip, .icon-button) { height:var(--top-control); min-height:0; border-radius:8px; }
-.top-actions > .icon-button { width:var(--top-control); min-width:0; padding:0; }
+:is(.top-actions, .inbox-actions) > :is(.conversation-activity, .header-chip, .icon-button) { height:var(--top-control); min-height:0; border-radius:8px; }
+:is(.top-actions, .inbox-actions) > .icon-button { width:var(--top-control); min-width:0; padding:0; }
 @media (max-width:700px) { .topbar:has(> .topbar-picture) .conversation-activity { width:var(--top-control); padding:0; justify-content:center; } }
 .settings-banner { flex:none; width:150px; height:50px; object-fit:cover; border-radius:6px; }
 .conversation-heading {
@@ -661,7 +669,7 @@ details[open] > summary:before {
   align-items: center;
 }
 .transcript {
-  overflow-y: auto;
+  overflow: hidden auto;
   flex: 1;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -1430,7 +1438,7 @@ details[open] > summary:before {
 .question-modal .panel-title h2 { min-width:0; font-size:16px; line-height:1.4; overflow-wrap:anywhere; }
 .question-form { display:flex; flex-direction:column; min-height:0; overflow:hidden; }
 @media(max-width:760px) { .question-modal textarea, .question-modal input, .question-modal select { font-size:16px; } }
-.question-scroll { min-height:0; overflow:auto; overscroll-behavior:contain; overflow-wrap:anywhere; }
+.question-scroll { min-height:0; overflow:auto; overscroll-behavior:contain; overflow-wrap:anywhere; scrollbar-width:thin; scrollbar-color:var(--border) transparent; }
 .question-scroll .question-owner { font-size:11px; margin:0 0 8px; }
 .question-scroll .choices { gap:4px; margin:8px 0; }
 .question-scroll .choose-all { display:block; margin:0 0 -4px auto; }

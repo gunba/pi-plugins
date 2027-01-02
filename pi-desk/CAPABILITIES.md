@@ -18,7 +18,7 @@ and controls; it does not run a second agent or copy plugin stores.
 | Questions | Native forms for one question or several, with the agent's recommendation selected and notes on a choice; a question chooser, drafts, deadlines and child attribution; mobile dialogs stay above the composer and within the keyboard viewport |
 | Briefs and reviews | Every reply that ends a turn offers **What do I need to know?** and, when the turn changed files, **Review the changes**: buttons on the latest reply, icons beside copy and rewind on earlier ones. A brief on an earlier turn is written from the conversation up to that reply, without the prompt cache |
 | Presence and notifications | Away after 15 minutes without use of Desk on any device, shown under **Settings → Notifications**; the switch there sends questions and finished work to a phone at any time |
-| What needs the user | **Inbox** (Alt+I): questions, last answers and errors of every agent, with what each is doing; answer, snooze or be done with each (README.md) |
+| What needs the user | **Agents** on Home (Alt+I; on a phone **Inbox**): questions, last answers and errors of every agent, and what each is doing; answer, read, reply, snooze or tick off each there (README.md) |
 | Finished conversations | Sidebar and Tasks mark a conversation **Finished** when its turn ends with nothing left to wake it, until someone looks at it on any device |
 | Slash commands | The installed worker’s full Pi catalog plus registered extension/template/skill commands and browser handlers; parameters and qualified aliases retained, unbridged capabilities labelled |
 | Resource failures | Startup banner and extension inventory; failed loads block prompts |

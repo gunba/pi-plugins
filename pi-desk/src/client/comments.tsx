@@ -148,20 +148,24 @@ export function CommentLabels({ comments }: { comments: Comments }) {
 		</div>)}</div> : null;
 }
 
-const HIGHLIGHT = "reply-comments", CURRENT = "reply-comment-current";
+/** What each place that takes comments has marked: a highlight's name is the whole page's, and two such places can be on show. */
+const marked = new Map<string, { words: Range[]; current?: Range }>();
+function mark(scope: string, ranges?: { words: Range[]; current?: Range }): void {
+	if (ranges) marked.set(scope, ranges); else marked.delete(scope);
+	const all = [...marked.values()];
+	CSS.highlights.set("reply-comments", new Highlight(...all.flatMap(item => item.words)));
+	CSS.highlights.set("reply-comment-current", new Highlight(...all.flatMap(item => item.current ?? [])));
+}
 /** Marks the commented words in the replies, and those being commented on. */
 function useMarkedWords(scope: string, list: readonly ReplyComment[], current: Range | undefined): void {
 	useEffect(() => {
-		const highlights = typeof Highlight === "undefined" ? undefined : CSS.highlights, root = document.querySelector(scope);
-		if (!highlights || !root || !list.length && !current) return;
-		const paint = () => {
-			highlights.set(HIGHLIGHT, new Highlight(...list.flatMap(comment => findWords(root, comment) ?? [])));
-			if (current) highlights.set(CURRENT, new Highlight(current));
-		};
+		const root = document.querySelector(scope);
+		if (typeof Highlight === "undefined" || !root || !list.length && !current) return;
+		const paint = () => mark(scope, { words: list.flatMap(comment => findWords(root, comment) ?? []), current });
 		let frame = 0; paint();
 		const drawn = new MutationObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(paint); });
 		drawn.observe(root, { childList: true, characterData: true, subtree: true });
-		return () => { drawn.disconnect(); cancelAnimationFrame(frame); highlights.delete(HIGHLIGHT); highlights.delete(CURRENT); };
+		return () => { drawn.disconnect(); cancelAnimationFrame(frame); mark(scope); };
 	}, [scope, list, current]);
 }
 

@@ -85,5 +85,5 @@ export function settle(managed: { view: SessionView; settling?: boolean }, now =
 	}
 }
 
-/** It finished after anyone last looked at it, on any device. */
-export const unseen = (view: Pick<SessionView, "finished" | "seen">): boolean => !!view.finished && (view.seen ?? 0) < view.finished;
+/** It finished after anyone last looked at it or ticked it off, on any device. */
+export const unseen = (view: Pick<SessionView, "finished" | "seen" | "done">): boolean => !!view.finished && Math.max(view.seen ?? 0, view.done ?? 0) < view.finished;

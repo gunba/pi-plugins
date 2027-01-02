@@ -75,37 +75,35 @@ function working(view: SessionView, now: number): boolean {
 export const newsAt = (view: SessionView, now = Date.now()): number =>
 	Math.max(view.news?.at ?? 0, view.finished ?? 0, view.snoozed && view.snoozed.until <= now ? view.snoozed.until : 0);
 
-export type InboxPlace = "needs" | "finished" | "working" | "snoozed" | "waiting" | "done";
+export type InboxPlace = "needs" | "finished" | "working" | "snoozed" | "waiting";
 export interface InboxItem<View extends SessionView = SessionView> {
 	session: View; place: InboxPlace;
 	/** Since when: the question, the answer, or the work; 0 when a computer on an older Desk doesn't say. */
 	at: number;
-	/** He hasn't looked at it since. */
-	unread: boolean;
+	/** Those he hasn't ticked off. */
 	questions: InteractionSnapshot[];
 }
 /**
  * Where the inbox lists a conversation, if at all. Questions, errors and answers that ask for something come first, then
  * answers that only report, then those at work or waiting for a time or a watch. An answer leaves once he has looked at
- * it, replied, ticked it off or put it off; a question stays until it is answered, and one put off comes back early for
- * a new question or error.
+ * it, replied, ticked it off or put it off; a question leaves once it is answered, ticked off or put off. One put off
+ * comes back early for a new question or error.
  */
 export function inboxItem<View extends SessionView>(session: View, now = Date.now()): InboxItem<View> | undefined {
 	// A computer on an older Desk tells only that a conversation finished.
-	const questions = openQuestions(session), news: News | undefined = session.news ?? (session.finished ? { at: session.finished, text: "" } : undefined), removed = session.state === "closed" && !session.kept;
+	const news: News | undefined = session.news ?? (session.finished ? { at: session.finished, text: "" } : undefined), removed = session.state === "closed" && !session.kept;
+	const ticked = (at: number) => !!session.done && session.done >= at, put = session.snoozed && session.snoozed.until > now ? session.snoozed : undefined;
+	const questions = openQuestions(session).filter(question => !ticked(question.asked ?? 0));
 	if (session.home || session.moved || removed || !followed(session) && !questions.length) return;
-	const unread = (session.seen ?? 0) < newsAt(session, now);
-	const since = (at: number) => (session.done ?? 0) < at, put = session.snoozed && session.snoozed.until > now ? session.snoozed : undefined;
-	const open = !!news && (session.written?.last ?? 0) <= news.at && since(news.at) && (unread || !!put);
-	const asked = questions.length ? Math.min(...questions.map(item => item.asked ?? 0)) : undefined;
-	const item = (place: InboxPlace, at: number): InboxItem<View> => ({ session, place, at, unread, questions });
+	const open = !!news && (session.written?.last ?? 0) <= news.at && !ticked(news.at) && (!!put || (session.seen ?? 0) < newsAt(session, now));
+	const item = (place: InboxPlace, at: number): InboxItem<View> => ({ session, place, at, questions });
 	// One whose process didn't start, or whose sign-in is refused, can do nothing until he has seen to it.
-	const stopped = session.signIn && !working(session, now) ? session.signIn.at : session.state === "failed" ? news?.at ?? session.created : 0;
-	const needs = asked ?? (since(stopped) ? stopped : open && (news.error || news.asks) ? news.at : undefined);
+	const stopped = session.signIn && !working(session, now) ? session.signIn.at : session.state === "failed" ? news?.at ?? session.created : undefined;
+	const needs = questions.length ? Math.min(...questions.map(question => question.asked ?? 0))
+		: stopped !== undefined && !ticked(stopped) ? stopped : open && (news.error || news.asks) ? news.at : undefined;
 	if (needs !== undefined) return item(put && needs <= put.at ? "snoozed" : "needs", needs);
 	if (working(session, now)) return item("working", session.snapshot?.doing?.since ?? news?.at ?? now);
 	if (open) return item(put ? "snoozed" : "finished", news.at);
-	if (news && session.done && session.done >= news.at && new Date(session.done).toDateString() === new Date(now).toDateString()) return item("done", session.done);
 	if (session.wakes || session.watching) return item("waiting", session.wakes ?? news?.at ?? session.created);
 }
 const ORDER: Record<InboxPlace, (a: InboxItem, b: InboxItem) => number> = {
@@ -115,13 +113,14 @@ const ORDER: Record<InboxPlace, (a: InboxItem, b: InboxItem) => number> = {
 	working: (a, b) => a.at - b.at,
 	snoozed: (a, b) => a.session.snoozed!.until - b.session.snoozed!.until,
 	waiting: (a, b) => (a.session.wakes ?? Infinity) - (b.session.wakes ?? Infinity) || b.at - a.at,
-	done: (a, b) => b.at - a.at,
 };
 export function inbox<View extends SessionView>(sessions: readonly View[], now = Date.now()): Record<InboxPlace, InboxItem<View>[]> {
-	const places: Record<InboxPlace, InboxItem<View>[]> = { needs: [], finished: [], working: [], snoozed: [], waiting: [], done: [] };
+	const places: Record<InboxPlace, InboxItem<View>[]> = { needs: [], finished: [], working: [], snoozed: [], waiting: [] };
 	for (const session of sessions) { const item = inboxItem(session, now); if (item) places[item.place].push(item); }
 	for (const place of Object.keys(places) as InboxPlace[]) places[place].sort(ORDER[place]);
 	return places;
 }
+/** A place's list with one more item, where it belongs. */
+export const withItem = <View extends SessionView>(items: readonly InboxItem<View>[], item: InboxItem<View>): InboxItem<View>[] => [...items, item].sort(ORDER[item.place]);
 /** How many wait for him. */
 export const waitingCount = (places: Record<InboxPlace, InboxItem[]>): number => places.needs.length + places.finished.length;

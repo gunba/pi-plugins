@@ -6,14 +6,13 @@
    hidden: Chrome drops the picture of a hidden frame, which then shows blank at first. */
 .main-home[inert] { position:absolute; inset:0 auto 0 0; width:calc(100vw - min(var(--sidebar-width, var(--sidebar-pane)), 45vw)); opacity:0; pointer-events:none; }
 .main-home:not(.drawn) :is(.home-body, .dashboard-links, .home-pill, .home-next, .home-run) { opacity:0; }
-/* Meanwhile the conversation takes no room, so the page finds a place for it in the width it will have. */
-@media(min-width:761px) { .main-home:not(.drawn) .home-body.chat-open .home-chat { position:absolute; } }
+/* Meanwhile the side column takes no room, so the page finds a place for it in the width it will have. */
+.main-home:not(.drawn) .home-side { position:absolute; }
 .main-home .home-topbar { flex:none; gap:12px; background:var(--home-bg); border-bottom:0; }
 .home-topbar .conversation-heading { flex:none; display:flex; align-items:center; gap:8px; }
 .home-topbar .conversation-heading strong { margin-right:6px; font-size:17px; font-weight:650; letter-spacing:-.017em; }
-.home-topbar .home-pill { display:inline-flex; align-items:center; gap:6px; height:23px; margin:0; padding:0 9px; border-radius:12px; color:var(--accent); background:color-mix(in srgb,currentColor 14%,transparent); font-size:12px; font-weight:550; white-space:nowrap; }
+.home-topbar .home-pill { display:inline-flex; align-items:center; gap:6px; height:23px; margin:0; padding:0 9px; border-radius:12px; color:var(--input-needed); background:color-mix(in srgb,currentColor 14%,transparent); font-size:12px; font-weight:550; white-space:nowrap; }
 .home-pill::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; }
-.home-topbar .home-pill.needs { color:var(--input-needed); }
 /* Two lines of jobs; those that don't fit are hidden. */
 .home-next { flex:1 0 170px; min-width:0; display:flex; flex-wrap:wrap; justify-content:flex-end; align-content:center; gap:0 16px; height:40px; overflow:hidden; }
 .home-next:empty { display:none; }
@@ -26,24 +25,31 @@
 .home-notice small { color:var(--muted); }
 .home-file { width:min(980px,94vw); max-width:none; }
 .home-file textarea { width:100%; height:66vh; font:13px/1.5 ui-monospace,monospace; resize:none; }
-.home-body { flex:1; min-height:0; display:flex; flex-direction:column; position:relative; }
-.home-chat { flex:none; width:min(760px,100%); margin:0 auto; padding:8px 22px 18px; }
-/* Open, the conversation is a pane beside the canvas, the box at its foot. */
-.home-body.chat-open { flex-direction:row; }
-.home-body.chat-open .home-canvas { flex:1; min-width:0; }
+.home-body { flex:1; min-height:0; display:flex; position:relative; }
+/* The agents, and under them the conversation with the box at its foot: where the page leaves room for them, or beside it. */
 :root { --home-chat:clamp(380px,40vw,760px); --home-side:346px; }
-.home-body.chat-open .home-chat { position:relative; width:var(--home-chat); max-width:calc(100% - 240px); margin:0; padding:0 0 14px; display:flex; flex-direction:column; border-left:1px solid var(--border); background:var(--bg); }
-.home-body.chat-placed .home-chat { position:absolute; max-width:none; min-height:0; padding-bottom:10px; border:1px solid var(--home-edge); border-radius:11px; background:var(--home-panel); box-shadow:0 1px 2px #0000000a; }
-.home-body.chat-placed .home-compose { margin:0 10px; border-radius:10px; background:var(--home-bg); box-shadow:none; }
+.home-side { position:relative; flex:none; width:var(--home-chat); max-width:calc(100% - 240px); min-height:0; display:flex; flex-direction:column; gap:10px; padding:0 12px 12px; background:var(--home-bg); }
+.home-side.placed { position:absolute; max-width:none; padding:0; background:none; }
+.home-side > section { min-height:0; display:flex; flex-direction:column; border:1px solid var(--home-edge); border-radius:11px; background:var(--home-panel); box-shadow:0 1px 2px #0000000a; }
+.home-side > .home-agents { flex:0 1 auto; max-height:54%; }
+.home-side > .home-chat { flex:1; padding-bottom:10px; }
+/* Without its log, the conversation is the latest reply and the box. */
+.home-side > .home-chat.folded { flex:none; padding-top:10px; }
+.home-side:has(> .folded) > .home-agents { flex:1; max-height:none; }
+/* An agent opened from the list: its conversation as a panel beside the column, over the rest of the page. */
+.over-home { position:absolute; z-index:1; top:56px; bottom:12px; right:calc(var(--home-column, var(--home-chat)) + 10px); width:clamp(520px, 40%, 1100px); max-width:calc(100% - var(--home-column, var(--home-chat)) - 22px); display:flex; flex-direction:column; overflow:hidden; border:1px solid var(--focus-border); border-radius:11px; background:var(--bg); box-shadow:0 10px 40px #0005; }
+/* In a narrow window it covers the list too. */
+@media (max-width:1180px) { .over-home { left:12px; right:12px; width:auto; max-width:none; } }
 .home-log { flex:1; min-height:0; overflow:auto; padding:12px 16px 4px; scrollbar-width:thin; }
 .home-log .message { margin-bottom:12px; }
 .home-log .message-assistant > .message-body { padding-left:0; }
 .home-log-empty, .home-log-busy { color:var(--muted); font-size:13px; }
-.home-body.chat-open .home-compose, .home-body.chat-open .home-pending, .home-body.chat-open .attachment-list { margin:0 12px; }
+.home-chat > :is(.home-compose, .home-pending, .question-banner) { margin:0 10px; }
 .home-reply { max-height:118px; overflow:auto; font-size:13px; line-height:1.5; padding:0 12px 10px; color:var(--text); scrollbar-width:thin; }
 .home-reply > :first-child { margin-top:0; }
 .home-reply > :last-child { margin-bottom:0; }
 .home-compose { display:flex; align-items:flex-end; gap:7px; border:1px solid var(--border); border-radius:20px; background:var(--surface); padding:7px 9px; box-shadow:0 3px 12px #00000004; }
+.home-chat .home-compose { border-radius:10px; background:var(--home-bg); box-shadow:none; }
 .home-compose:focus-within { border-color:var(--focus-border); }
 .home-compose textarea { flex:1; min-width:0; border:0; outline:none; resize:none; background:transparent; box-shadow:none; padding:7px 0; min-height:34px; max-height:150px; font:inherit; font-size:13px; line-height:20px; color:var(--text); }
 .home-compose textarea:focus { outline:none; box-shadow:none; }
@@ -63,8 +69,6 @@
  .main-home .home-topbar { gap:6px; height:50px; }
  .home-topbar .conversation-heading { flex:0 1 auto; margin-right:auto; overflow:hidden; }
  .home-topbar .conversation-heading strong { margin-right:0; font-size:15px; }
- /* The page lists the agents; there is room here only for those that need him. */
- .home-topbar .home-pill:not(.needs) { display:none; }
  .home-topbar .dashboard-links { margin-right:0; }
  dialog.home-talking { position:fixed; inset:var(--surface-top, 0) 0 auto; width:100%; max-width:none; height:var(--surface-height, 100dvh); max-height:none; margin:0; padding:0 0 max(10px, env(safe-area-inset-bottom)); border:0; background:var(--bg); }
  dialog.home-talking[open] { display:flex; flex-direction:column; }

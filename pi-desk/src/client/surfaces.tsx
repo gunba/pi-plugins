@@ -123,10 +123,10 @@ export function Navigation({ open, close, children }: { open: boolean; close: ()
 			onPointerDown={event => dragPaneWidth(event, event.currentTarget.parentElement, "--sidebar-width")}
 			onDoubleClick={() => resetPaneWidth("--sidebar-width")} /></aside>;
 }
-export function Inspector({ title, close, back, children, className = "", settings = false }: {
-	title: string; close: () => void; back?: () => void; children: ReactNode; className?: string; settings?: boolean;
+export function Inspector({ title, close, back, children, className = "", settings = false, over = false }: {
+	title: string; close: () => void; back?: () => void; children: ReactNode; className?: string; settings?: boolean; /** Over the page, however wide that is. */ over?: boolean;
 }) {
-	const modal = useMedia("(max-width: 1180px)");
+	const narrow = useMedia("(max-width: 1180px)"), modal = narrow || over;
 	const frame = <SurfaceFrame label={title} className={`${settings ? "modal settings-modal" : "detail-panel"} ${className}`}
 		modal={settings || modal} close={close} back={back}>{children}</SurfaceFrame>;
 	// Beside the conversation, its left edge sets the width every side panel shares. The edge sits outside the panel,

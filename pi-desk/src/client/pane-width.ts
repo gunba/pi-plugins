@@ -11,7 +11,6 @@ const panes = {
 	"--home-side": { key: "pi-desk:home-side-width", edge: "left", min: 300, max: 0.5, rest: 480 },
 	"--home-chat": { key: "pi-desk:home-chat-width", edge: "left", min: 320, max: 0.7, rest: 240 },
 	"--sidebar-width": { key: "pi-desk:sidebar-width", edge: "right", min: 200, max: 0.45, rest: 0 },
-	"--inbox-width": { key: "pi-desk:inbox-width", edge: "right", min: 260, max: 0.4, rest: 0 },
 } as const;
 export type PaneWidth = keyof typeof panes;
 

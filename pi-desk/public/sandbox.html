@@ -57,7 +57,7 @@ addEventListener("message", function render(event) {
     addEventListener("focusin", typing); addEventListener("focusout", typing);
     // Desk's own shortcuts work while the page has the focus.
     addEventListener("keydown", function (event) {
-      if (!event.defaultPrevented && (event.ctrlKey || event.metaKey) && event.key.length === 1)
+      if (!event.defaultPrevented && (event.ctrlKey || event.metaKey || event.altKey) && event.key.length === 1)
         tell({ type: "key", key: event.key, code: event.code, ctrlKey: event.ctrlKey, metaKey: event.metaKey, altKey: event.altKey, shiftKey: event.shiftKey });
     });
   }
