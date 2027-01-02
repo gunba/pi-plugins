@@ -55,10 +55,11 @@ News stories can be sent to an open or closed conversation
 
 The data files, newest first:
 
-- `news.json`: `{ days: [{ date: "2027-01-01", stories: [{ url, title, site, icon, gist, text, to, why, score }] }] }`.
+- `news.json`: `{ days: [{ date: "2027-01-01", stories: [{ url, title, site, icon, gist, text, to, why, score, part }] }] }`.
   gist is two or three plain sentences with the result in bold, text the full summary, to the
-  title of the conversation it suits, why what it may change there, and score 0 to 1 from the
-  ranker. The page shows three days, most interesting first.
+  title of the conversation it suits, why what it may change there, score 0 to 1 from the
+  ranker, and part the heading it stands under, "Roundup" unless it says otherwise. The page shows
+  three days, each part's most interesting stories first.
 - `watch.json`: `{ items: [{ title, detail, url, picture, added: "2027-01-01", why }] }`, shown for five days.
 - `mail.json`: `{ items: [{ title, detail, url, added }] }`, shown for seven days.
 
